@@ -272,31 +272,36 @@ def test_material_texture_references_are_validated(field, value):
 
 
 @pytest.mark.parametrize(
-    ("configure", "field"),
+    ("configure", "field", "expected"),
     [
         (
             lambda model: setattr(model.bones[1], "parent_index", 1),
             "bones[1].parent_index",
+            "non-self reference or -1 sentinel",
         ),
         (
             lambda model: setattr(model.bones[1], "tail_bone_index", 1),
             "bones[1].tail",
+            "non-self reference or -1 sentinel",
         ),
         (
             lambda model: _set_inherit(model.bones[1], 1),
             "bones[1].inherit_parent_index",
+            "non-self reference or -1 sentinel",
         ),
         (
             lambda model: _set_ik(model.bones[1], target=1, link=0),
             "bones[1].ik_target_index",
+            "non-self reference",
         ),
         (
             lambda model: _set_ik(model.bones[1], target=0, link=1),
             "bones[1].ik_links[0].bone_index",
+            "non-self reference",
         ),
     ],
 )
-def test_bone_self_references_are_rejected(configure, field):
+def test_bone_self_references_are_rejected(configure, field, expected):
     model = _valid_model()
     configure(model)
 
@@ -304,7 +309,7 @@ def test_bone_self_references_are_rejected(configure, field):
         model.validate()
 
     assert caught.value.field == field
-    assert caught.value.expected == "non-self reference or -1 sentinel"
+    assert caught.value.expected == expected
 
 
 def _set_inherit(bone: PmxBone, parent: int) -> None:
@@ -319,6 +324,104 @@ def _set_ik(bone: PmxBone, *, target: int, link: int) -> None:
     bone.ik_loop_count = 1
     bone.ik_angle_limit = 0.5
     bone.ik_links = [PmxBoneIkLink(bone_index=link)]
+
+
+@pytest.mark.parametrize(
+    ("target", "link", "field"),
+    [
+        (-1, 0, "bones[1].ik_target_index"),
+        (2, 0, "bones[1].ik_target_index"),
+        (0, -1, "bones[1].ik_links[0].bone_index"),
+        (0, 2, "bones[1].ik_links[0].bone_index"),
+    ],
+)
+def test_ik_target_and_link_require_existing_bones(target, link, field):
+    model = _valid_model()
+    _set_ik(model.bones[1], target=target, link=link)
+
+    with pytest.raises(PmxValidationError) as caught:
+        model.validate()
+
+    assert caught.value.field == field
+
+
+def test_ik_requires_a_nonempty_unique_link_sequence():
+    model = _valid_model()
+    _set_ik(model.bones[1], target=0, link=0)
+    model.bones[1].ik_links = []
+
+    with pytest.raises(PmxValidationError) as caught:
+        model.validate()
+
+    assert caught.value.field == "bones[1].ik_links"
+
+    model.bones[1].ik_links = [
+        PmxBoneIkLink(bone_index=0),
+        PmxBoneIkLink(bone_index=0),
+    ]
+    with pytest.raises(PmxValidationError) as caught:
+        model.validate()
+
+    assert caught.value.field == "bones[1].ik_links[1].bone_index"
+    assert caught.value.expected == "unique IK link bone index"
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("ik_loop_count", -1),
+        ("ik_angle_limit", math.nan),
+        ("ik_angle_limit", math.inf),
+    ],
+)
+def test_ik_iteration_fields_reject_invalid_numbers(field, value):
+    model = _valid_model()
+    _set_ik(model.bones[1], target=0, link=0)
+    setattr(model.bones[1], field, value)
+
+    with pytest.raises(PmxValidationError) as caught:
+        model.validate()
+
+    assert caught.value.field == f"bones[1].{field}"
+
+
+@pytest.mark.parametrize("invalid_value", [math.nan, math.inf])
+def test_ik_limits_require_finite_components(invalid_value):
+    model = _valid_model()
+    _set_ik(model.bones[1], target=0, link=0)
+    link = model.bones[1].ik_links[0]
+    link.has_limits = True
+    link.limit_min = [-0.5, invalid_value, -0.25]
+    link.limit_max = [0.5, 0.5, 0.25]
+
+    with pytest.raises(PmxValidationError) as caught:
+        model.validate()
+
+    assert caught.value.field == "bones[1].ik_links[0].limit_min[1]"
+
+
+def test_disabled_ik_limit_layout_rejects_stale_vectors():
+    model = _valid_model()
+    _set_ik(model.bones[1], target=0, link=0)
+    link = model.bones[1].ik_links[0]
+    link.limit_min = [-0.5, -0.5, -0.5]
+    link.limit_max = [0.5, 0.5, 0.5]
+
+    with pytest.raises(PmxValidationError) as caught:
+        model.validate()
+
+    assert caught.value.field == "bones[1].ik_links[0].limits"
+
+
+def test_parent_and_ik_edges_cannot_form_a_dependency_cycle():
+    model = _valid_model()
+    _set_ik(model.bones[0], target=1, link=1)
+
+    with pytest.raises(PmxValidationError) as caught:
+        model.validate()
+
+    assert caught.value.field == "bones[1].parent_index"
+    assert caught.value.expected == "acyclic parent/IK dependency graph"
 
 
 def test_inherit_cycle_has_actionable_origin_path():

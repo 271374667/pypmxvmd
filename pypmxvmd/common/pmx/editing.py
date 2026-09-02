@@ -269,6 +269,27 @@ class PmxBoneEditor:
         angle_limit: float,
         links: Sequence[PmxBoneIkLink],
     ) -> "PmxBoneEditor":
+        """Replace the explicit IK fields of one existing Bone record.
+
+        Args:
+            bone_index: Existing IK controller Bone index.
+            target_index: Existing target Bone index.
+            loop_count: Non-negative IK iteration count.
+            angle_limit: Finite per-iteration angle limit in radians.
+            links: Ordered, unique existing IK link Bones.
+
+        Returns:
+            This isolated editor transaction.
+
+        Raises:
+            PmxBoneEditError: An argument has the wrong structural type.
+            PmxValidationError: Encoding finds an invalid reference, value, or
+                parent/IK dependency cycle.
+
+        Note:
+            The caller supplies the complete IK intent. This method does not
+            infer a repair from Bone names, Rigid Bodies, or model topology.
+        """
         if not isinstance(links, Sequence) or isinstance(links, (str, bytes)):
             raise PmxBoneEditError("bone.ik_links must be a sequence")
         copied_links = []
@@ -1996,7 +2017,20 @@ def ik_link(
     limit_min: Optional[Sequence[float]] = None,
     limit_max: Optional[Sequence[float]] = None,
 ) -> PmxBoneIkLink:
-    """Build one IK link while keeping the paired-limit invariant explicit."""
+    """Build one explicit IK link with a paired-limit invariant.
+
+    Args:
+        bone_index: Existing Bone index resolved when the transaction validates.
+        limit_min: Optional lower rotation limits in radians.
+        limit_max: Optional upper rotation limits in radians.
+
+    Returns:
+        A detached IK link record suitable for :meth:`PmxBoneEditor.set_ik`.
+
+    Raises:
+        PmxBoneEditError: Limits are unpaired, non-finite, malformed, or
+            component-wise inverted.
+    """
     if (limit_min is None) != (limit_max is None):
         raise PmxBoneEditError("IK link limits require both limit_min and limit_max")
     if limit_min is None:

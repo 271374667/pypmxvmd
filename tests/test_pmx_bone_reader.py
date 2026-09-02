@@ -4,8 +4,8 @@ import struct
 
 import pytest
 
+from pypmxvmd.common.parsers.pmx_parser import _CYTHON_AVAILABLE, PmxParser
 from pypmxvmd.common.pmx import PmxFormatError
-from pypmxvmd.common.parsers.pmx_parser import PmxParser, _CYTHON_AVAILABLE
 
 
 def _pmx_string(value: str) -> bytes:
@@ -18,7 +18,7 @@ def _bone_index(value: int, size: int) -> bytes:
 
 
 def _pmx20_with_bones(bone_index_size: int) -> tuple[bytes, dict[str, int]]:
-    """Build two bones covering every conditional PMX 2.x Bone field."""
+    """Build a small valid IK chain covering every conditional Bone field."""
     data = bytearray(b"PMX ")
     data.extend(struct.pack("<f", 2.0))
     data.extend(bytes((8, 1, 0, 1, 1, 1, bone_index_size, 1, 1)))
@@ -29,7 +29,7 @@ def _pmx20_with_bones(bone_index_size: int) -> tuple[bytes, dict[str, int]]:
     data.extend(struct.pack("<4i", 0, 0, 0, 0))
 
     offsets = {"bone_count": len(data)}
-    data.extend(struct.pack("<i", 2))
+    data.extend(struct.pack("<i", 4))
 
     # An offset-tail root bone verifies the PMXEditor “relative” tail mode.
     data.extend(_pmx_string("センター"))
@@ -52,7 +52,7 @@ def _pmx20_with_bones(bone_index_size: int) -> tuple[bytes, dict[str, int]]:
     data.extend(struct.pack("<3f", 1.0, 0.0, 0.0))
     data.extend(struct.pack("<3f3f", 1.0, 0.0, 0.0, 0.0, 0.0, 1.0))
     data.extend(struct.pack("<i", 1234))
-    data.extend(_bone_index(0, bone_index_size))
+    data.extend(_bone_index(2, bone_index_size))
     data.extend(struct.pack("<if", 40, 0.25))
     offsets["ik_link_count"] = len(data)
     data.extend(struct.pack("<i", 2))
@@ -61,12 +61,27 @@ def _pmx20_with_bones(bone_index_size: int) -> tuple[bytes, dict[str, int]]:
     offsets["first_link_flag"] = len(data)
     data.extend(struct.pack("<B", 0))
 
-    data.extend(_bone_index(0, bone_index_size))
+    data.extend(_bone_index(3, bone_index_size))
     offsets["second_link_flag"] = len(data)
     data.extend(struct.pack("<B", 1))
     offsets["second_link_limits"] = len(data)
     data.extend(struct.pack("<3f", -0.5, -0.25, -0.125))
     data.extend(struct.pack("<3f", 0.5, 0.25, 0.125))
+
+    # The target is a separate root; its child supplies the second unique link.
+    data.extend(_pmx_string("ＩＫターゲット"))
+    data.extend(_pmx_string("IK Target"))
+    data.extend(struct.pack("<3f", 1.0, 0.0, 0.0))
+    data.extend(_bone_index(-1, bone_index_size))
+    data.extend(struct.pack("<iH", 0, 0x001A))
+    data.extend(struct.pack("<3f", 0.0, 1.0, 0.0))
+
+    data.extend(_pmx_string("ＩＫリンク"))
+    data.extend(_pmx_string("IK Link"))
+    data.extend(struct.pack("<3f", 1.0, 1.0, 0.0))
+    data.extend(_bone_index(2, bone_index_size))
+    data.extend(struct.pack("<iH", 0, 0x001A))
+    data.extend(struct.pack("<3f", 0.0, 1.0, 0.0))
 
     # Morphs, display frames, rigid bodies and joints remain for later stages.
     data.extend(struct.pack("<4i", 0, 0, 0, 0))
@@ -102,10 +117,10 @@ def test_bone_reader_preserves_every_conditional_field(
     bone_section = next(
         section for section in result.report.sections if section.name == "bones"
     )
-    assert bone_section.record_count == 2
+    assert bone_section.record_count == 4
     assert result.report.is_complete
 
-    root, ik_bone = result.model.bones
+    root, ik_bone, target_bone, link_bone = result.model.bones
     assert root.name_jp == "センター"
     assert root.deform_layer == 2
     assert root.parent_index == -1
@@ -125,17 +140,21 @@ def test_bone_reader_preserves_every_conditional_field(
     assert ik_bone.local_axis_x == pytest.approx([1.0, 0.0, 0.0])
     assert ik_bone.local_axis_z == pytest.approx([0.0, 0.0, 1.0])
     assert ik_bone.external_parent_index == 1234
-    assert ik_bone.ik_target_index == 0
+    assert ik_bone.ik_target_index == 2
     assert ik_bone.ik_loop_count == 40
     assert ik_bone.ik_angle_limit == pytest.approx(0.25)
 
     no_limits, limited = ik_bone.ik_links
+    assert no_limits.bone_index == 0
     assert not no_limits.has_limits
     assert no_limits.limit_min is None
     assert no_limits.limit_max is None
     assert limited.has_limits
+    assert limited.bone_index == 3
     assert limited.limit_min == pytest.approx([-0.5, -0.25, -0.125])
     assert limited.limit_max == pytest.approx([0.5, 0.25, 0.125])
+    assert target_bone.parent_index == -1
+    assert link_bone.parent_index == 2
     assert result.model.validate()
 
 
@@ -169,6 +188,24 @@ def test_bone_reader_rejects_negative_ik_link_count(tmp_path):
 
     assert caught.value.section == "bones"
     assert caught.value.offset == offsets["ik_link_count"]
+
+
+@pytest.mark.parametrize("declared_count", [0, 3])
+def test_bone_reader_rejects_ik_link_count_payload_mismatch(tmp_path, declared_count):
+    payload, offsets = _pmx20_with_bones(2)
+    source = bytearray(payload)
+    source[offsets["ik_link_count"] : offsets["ik_link_count"] + 4] = struct.pack(
+        "<i", declared_count
+    )
+    path = tmp_path / f"mismatched-ik-link-count-{declared_count}.pmx"
+    path.write_bytes(source)
+
+    with pytest.raises(PmxFormatError) as caught:
+        PmxParser().parse_file_partial(path)
+
+    assert caught.value.section == "bones"
+    assert caught.value.report is not None
+    assert caught.value.report.failed_section == "bones"
 
 
 def test_bone_reader_rejects_non_boolean_ik_limit_flag(tmp_path):

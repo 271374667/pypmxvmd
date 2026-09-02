@@ -102,7 +102,10 @@ def _reference(
     if not _is_int(value) or not lower <= value < count:
         _fail(field, f"{lower}..{count - 1}", value)
     if self_index is not None and value == self_index:
-        _fail(field, "non-self reference or -1 sentinel", value)
+        expected = "non-self reference"
+        if allow_sentinel:
+            expected += " or -1 sentinel"
+        _fail(field, expected, value)
 
 
 def _check_strings(
@@ -134,6 +137,45 @@ def _validate_cycle(
                 _fail(f"bones[{start}].{field}", expected, current)
             visited.add(current)
             current = next_index(bones[current])
+
+
+def _validate_parent_ik_cycles(bones: list[Any]) -> None:
+    """Reject cycles formed by parent and active IK dependency edges."""
+    edges: list[list[tuple[str, int]]] = []
+    for index, bone in enumerate(bones):
+        bone_edges: list[tuple[str, int]] = []
+        if bone.parent_index != -1:
+            bone_edges.append((f"bones[{index}].parent_index", bone.parent_index))
+        if bone.bone_flags.ik:
+            bone_edges.append((f"bones[{index}].ik_target_index", bone.ik_target_index))
+            bone_edges.extend(
+                (
+                    f"bones[{index}].ik_links[{link_index}].bone_index",
+                    link.bone_index,
+                )
+                for link_index, link in enumerate(bone.ik_links)
+            )
+        edges.append(bone_edges)
+
+    states = [0] * len(bones)
+    for start in range(len(bones)):
+        if states[start] != 0:
+            continue
+        states[start] = 1
+        stack: list[tuple[int, int]] = [(start, 0)]
+        while stack:
+            current, edge_index = stack[-1]
+            if edge_index >= len(edges[current]):
+                states[current] = 2
+                stack.pop()
+                continue
+            field, target = edges[current][edge_index]
+            stack[-1] = (current, edge_index + 1)
+            if states[target] == 1:
+                _fail(field, "acyclic parent/IK dependency graph", target)
+            if states[target] == 0:
+                states[target] = 1
+                stack.append((target, 0))
 
 
 class PmxValidator:
@@ -575,7 +617,7 @@ class PmxValidator:
                     bone.ik_target_index,
                     f"{path}.ik_target_index",
                     bone_count,
-                    allow_sentinel=True,
+                    allow_sentinel=False,
                     self_index=index,
                 )
                 _int32(
@@ -584,14 +626,28 @@ class PmxValidator:
                     non_negative=True,
                 )
                 _finite(bone.ik_angle_limit, f"{path}.ik_angle_limit")
+                if not bone.ik_links:
+                    _fail(
+                        f"{path}.ik_links",
+                        "at least one IK link when IK is enabled",
+                        bone.ik_links,
+                    )
+                seen_link_indices: set[int] = set()
                 for link_index, link in enumerate(bone.ik_links):
                     _reference(
                         link.bone_index,
                         f"{path}.ik_links[{link_index}].bone_index",
                         bone_count,
-                        allow_sentinel=True,
+                        allow_sentinel=False,
                         self_index=index,
                     )
+                    if link.bone_index in seen_link_indices:
+                        _fail(
+                            f"{path}.ik_links[{link_index}].bone_index",
+                            "unique IK link bone index",
+                            link.bone_index,
+                        )
+                    seen_link_indices.add(link.bone_index)
             else:
                 for name in ("ik_target_index", "ik_loop_count", "ik_angle_limit"):
                     value = getattr(bone, name)
@@ -620,6 +676,7 @@ class PmxValidator:
                 else -1
             ),
         )
+        _validate_parent_ik_cycles(model.bones)
 
     def _validate_morphs(self, model: Any) -> None:
         from pypmxvmd.common.models.pmx import (
