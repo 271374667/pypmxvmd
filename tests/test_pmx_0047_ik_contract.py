@@ -209,6 +209,49 @@ def test_hand_toe_foot_and_knee_ik_operations_commit_and_strict_reparse(
     assert _sha256(source) == source_hash
 
 
+def test_transaction_updates_ik_target_with_existing_index_and_reparses(
+    tmp_path: Path,
+) -> None:
+    source, source_bytes = _write_source(tmp_path)
+    output = tmp_path / "0047-ik-target-output.pmx"
+
+    with pypmxvmd.edit_pmx(source, output_path=output) as transaction:
+        transaction.update_bone(
+            _INDICES.toe_ik,
+            ik_target_index=pypmxvmd.ExistingIndex(_INDICES.ankle),
+        )
+
+    assert transaction.result is not None
+    assert transaction.result.model.bones[_INDICES.toe_ik].ik_target_index == (
+        _INDICES.ankle
+    )
+    assert pypmxvmd.load_pmx(output).bones[_INDICES.toe_ik].ik_target_index == (
+        _INDICES.ankle
+    )
+    assert source.read_bytes() == source_bytes
+
+
+@pytest.mark.parametrize("invalid_target", [-1, _INDICES.toe_ik])
+def test_invalid_ik_target_update_rolls_back_without_touching_target(
+    tmp_path: Path, invalid_target: int
+) -> None:
+    source, source_bytes = _write_source(tmp_path)
+    target = tmp_path / "invalid-target-output.pmx"
+    target.write_bytes(b"keep-existing-target")
+
+    with pytest.raises(pypmxvmd.PmxTransactionError):
+        with pypmxvmd.edit_pmx(source, output_path=target) as transaction:
+            transaction.update_bone(
+                _INDICES.toe_ik,
+                ik_target_index=invalid_target,
+            )
+
+    assert transaction.rolled_back
+    assert transaction.result is None
+    assert source.read_bytes() == source_bytes
+    assert target.read_bytes() == b"keep-existing-target"
+
+
 def test_invalid_ik_operation_rolls_back_all_prior_changes_and_preserves_files(
     tmp_path: Path,
 ) -> None:
@@ -234,9 +277,7 @@ def test_invalid_ik_operation_rolls_back_all_prior_changes_and_preserves_files(
     assert target.read_bytes() == b"keep-existing-target"
 
 
-def test_ik_transaction_keeps_target_and_collection_changes_fail_closed(
-    tmp_path: Path,
-) -> None:
+def test_unsupported_ik_transaction_fields_fail_closed(tmp_path: Path) -> None:
     source, source_bytes = _write_source(tmp_path)
     target = tmp_path / "unsupported-target.pmx"
     target.write_bytes(b"keep-existing-target")
@@ -245,7 +286,7 @@ def test_ik_transaction_keeps_target_and_collection_changes_fail_closed(
         with pypmxvmd.edit_pmx(source, output_path=target) as transaction:
             transaction.update_bone(
                 _INDICES.toe_ik,
-                ik_target_index=_INDICES.ankle,
+                ik_target_bone=_INDICES.ankle,
             )
 
     assert transaction.rolled_back

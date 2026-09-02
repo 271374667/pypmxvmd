@@ -1263,6 +1263,7 @@ class PmxEditTransaction:
             "flags",
             "inherit_parent_index",
             "inherit_ratio",
+            "ik_target_index",
             "ik_loop_count",
             "ik_angle_limit",
             "ik_links",
@@ -1308,6 +1309,14 @@ class PmxEditTransaction:
             if "inherit_ratio" in updates:
                 bone.inherit_ratio = _require_number(
                     updates["inherit_ratio"], "bone.inherit_ratio"
+                )
+            if "ik_target_index" in updates:
+                bone.ik_target_index = self._resolve_reference(
+                    updates["ik_target_index"],
+                    kind="bone",
+                    count=len(self.model.bones),
+                    field="bone.ik_target_index",
+                    allow_sentinel=False,
                 )
             if "ik_loop_count" in updates:
                 bone.ik_loop_count = _require_int_range(
