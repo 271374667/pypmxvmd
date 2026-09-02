@@ -10,15 +10,19 @@ from __future__ import annotations
 
 import math
 import tempfile
+import uuid
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Literal, Mapping, Sequence, cast
 
 from pypmxvmd.common.models.pmx import (
+    BoneFlags,
     PmxBone,
+    PmxBoneIkLink,
     PmxFrame,
     PmxFrameItem,
+    PmxJoint,
     PmxModel,
     PmxMorph,
     PmxMorphItemBone,
@@ -28,13 +32,236 @@ from pypmxvmd.common.models.pmx import (
     PmxMorphItemMaterial,
     PmxMorphItemUv,
     PmxMorphItemVertex,
+    PmxRigidBody,
     PmxVertex,
 )
 from pypmxvmd.common.pmx.document import PmxDocument
 from pypmxvmd.common.pmx.errors import PmxTransactionError, PmxValidationError
 from pypmxvmd.common.pmx.limits import DEFAULT_PMX_LIMITS
-from pypmxvmd.common.pmx.types import MorphPanel, MorphType, WeightMode
+from pypmxvmd.common.pmx.types import (
+    JointType,
+    MorphPanel,
+    MorphType,
+    RigidBodyPhysMode,
+    RigidBodyShape,
+    SphMode,
+    WeightMode,
+)
 from pypmxvmd.common.pmx.validator import validate_pmx_model
+
+
+@dataclass(frozen=True, slots=True)
+class TemporaryRef:
+    """A transaction-local reference that is resolved at commit time."""
+
+    kind: str
+    token: str
+
+    def __post_init__(self) -> None:
+        if not self.kind or not self.token:
+            raise ValueError("TemporaryRef kind and token cannot be empty")
+
+    def __str__(self) -> str:
+        return f"{self.kind}:{self.token}"
+
+
+@dataclass(frozen=True, slots=True)
+class ExistingIndex:
+    """Explicit wrapper for an index that already exists in the model."""
+
+    index: int
+
+    def __post_init__(self) -> None:
+        if isinstance(self.index, bool) or not isinstance(self.index, int):
+            raise TypeError("ExistingIndex.index must be an integer")
+        if self.index < 0:
+            raise ValueError("ExistingIndex.index cannot be negative")
+
+    def __int__(self) -> int:
+        return self.index
+
+
+# PMX-prefixed spelling keeps the type discoverable beside ``PmxTemporaryRef``.
+PmxExistingIndex = ExistingIndex
+
+
+# The longer spelling is useful to callers that want an explicitly PMX-named type.
+PmxTemporaryRef = TemporaryRef
+
+
+@dataclass
+class AddedRigidBodyRef:
+    """Reference returned by :meth:`PmxEditTransaction.add_rigid_body`."""
+
+    temporary_ref: TemporaryRef
+    final_index: int | None
+    stable_id: str
+    metadata: Mapping[str, object] | None = None
+    source: str = "transaction"
+
+
+@dataclass
+class AddedBoneRef:
+    """Reference to a bone added as part of a physics component."""
+
+    temporary_ref: TemporaryRef
+    final_index: int | None
+    stable_id: str
+    metadata: Mapping[str, object] | None = None
+    source: str = "transaction"
+
+
+@dataclass
+class AddedJointRef:
+    """Reference returned by :meth:`PmxEditTransaction.add_spring6dof_joint`."""
+
+    temporary_ref: TemporaryRef
+    final_index: int | None
+    stable_id: str
+    metadata: Mapping[str, object] | None = None
+    source: str = "transaction"
+
+
+@dataclass(frozen=True, slots=True)
+class PmxIndexMap:
+    """Old-to-new collection indexes produced by a model transaction."""
+
+    vertices: Mapping[int, int]
+    materials: Mapping[int, int]
+    bones: Mapping[int, int]
+    morphs: Mapping[int, int]
+    display_frames: Mapping[int, int]
+    rigid_bodies: Mapping[int, int]
+    joints: Mapping[int, int]
+    soft_bodies: Mapping[int, int]
+    stable_ids: Mapping[str, int] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        # Make mappings immutable-by-convention and prevent accidental mutation of
+        # a result after commit.  ``dict`` remains convenient for JSON adapters.
+        for name in (
+            "vertices",
+            "materials",
+            "bones",
+            "morphs",
+            "display_frames",
+            "rigid_bodies",
+            "joints",
+            "soft_bodies",
+            "stable_ids",
+        ):
+            value = getattr(self, name)
+            if not isinstance(value, Mapping):
+                raise TypeError(f"{name} must be a mapping")
+
+    @property
+    def display_frames_map(self) -> Mapping[int, int]:
+        """Compatibility alias for consumers using the PMX section name."""
+        return self.display_frames
+
+    def index_for(self, stable_id: str) -> int:
+        try:
+            return self.stable_ids[stable_id]
+        except KeyError as exc:
+            raise KeyError(f"Unknown transaction stable_id {stable_id!r}") from exc
+
+
+@dataclass(frozen=True, slots=True)
+class PhysicsBodySpec:
+    """Declarative body description accepted by ``PhysicsComponentSpec``."""
+
+    body: PmxRigidBody | None = None
+    name_jp: str = ""
+    name_en: str = ""
+    bone: object = -1
+    collision_group: int = 0
+    collision_mask: int = 0xFFFF
+    shape: RigidBodyShape | int = RigidBodyShape.SPHERE
+    size: Sequence[float] = (0.05, 0.05, 0.05)
+    position: Sequence[float] = (0.0, 0.0, 0.0)
+    rotation: Sequence[float] = (0.0, 0.0, 0.0)
+    physics_mode: RigidBodyPhysMode | int = RigidBodyPhysMode.PHYSICS
+    mass: float = 1.0
+    move_damping: float = 0.5
+    rotation_damping: float = 0.5
+    repulsion: float = 0.0
+    friction: float = 0.5
+    stable_id: str | None = None
+    metadata: Mapping[str, object] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PhysicsJointSpec:
+    """Declarative Spring 6DOF Joint description."""
+
+    joint: PmxJoint | None = None
+    name_jp: str = ""
+    name_en: str = ""
+    rigid_body_a: object = -1
+    rigid_body_b: object = -1
+    position: Sequence[float] = (0.0, 0.0, 0.0)
+    rotation: Sequence[float] = (0.0, 0.0, 0.0)
+    position_min: Sequence[float] = (0.0, 0.0, 0.0)
+    position_max: Sequence[float] = (0.0, 0.0, 0.0)
+    rotation_min: Sequence[float] = (0.0, 0.0, 0.0)
+    rotation_max: Sequence[float] = (0.0, 0.0, 0.0)
+    position_spring: Sequence[float] = (0.0, 0.0, 0.0)
+    rotation_spring: Sequence[float] = (0.0, 0.0, 0.0)
+    stable_id: str | None = None
+    metadata: Mapping[str, object] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PhysicsBoneRequest:
+    """Optional bone request used by a component before its physics records."""
+
+    bone: PmxBone | None = None
+    stable_id: str | None = None
+    metadata: Mapping[str, object] | None = None
+    fields: Mapping[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class PhysicsWeightOperation:
+    """Declarative vertex-weight operation for a physics component."""
+
+    vertex_ref: object
+    weight_mode: WeightMode | int
+    weights: Sequence[Sequence[object]]
+    sdef_c: Sequence[float] | None = None
+    sdef_r0: Sequence[float] | None = None
+    sdef_r1: Sequence[float] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PhysicsComponentSpec:
+    """A complete, auditable physics component recipe."""
+
+    anchor_bodies: Sequence[object] = ()
+    dynamic_bodies: Sequence[object] = ()
+    joints: Sequence[object] = ()
+    bone_requests: Sequence[object] = ()
+    weight_operations: Sequence[object] = ()
+    collision_policy: Mapping[str, object] | None = None
+    validation_policy: Mapping[str, object] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PhysicsComponentResult:
+    """Audited references and metadata returned for a committed component."""
+
+    stable_id: str
+    region: str
+    side: str
+    confidence: str
+    source_template: str | None
+    anchor_bodies: tuple[AddedRigidBodyRef, ...]
+    dynamic_bodies: tuple[AddedRigidBodyRef, ...]
+    joints: tuple[AddedJointRef, ...]
+    bones: tuple[AddedBoneRef, ...] = ()
+    weight_operations: tuple[dict[str, object], ...] = ()
+    changes: tuple[dict[str, object], ...] = ()
+    metadata: Mapping[str, object] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,6 +271,10 @@ class PmxTransactionResult:
     output_bytes: bytes
     model: PmxModel
     output_path: Path | None = None
+    index_map: PmxIndexMap = field(
+        default_factory=lambda: PmxIndexMap({}, {}, {}, {}, {}, {}, {}, {})
+    )
+    components: tuple[PhysicsComponentResult, ...] = ()
 
 
 def _require_index(value: int, count: int, field: str) -> int:
@@ -65,6 +296,106 @@ def _require_weight(value: float, field: str = "weight") -> float:
             f"{field} must be finite and in 0..1", field_path=field
         )
     return result
+
+
+def _require_number(
+    value: object,
+    field: str,
+    *,
+    minimum: float | None = None,
+    maximum: float | None = None,
+) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise PmxTransactionError(f"{field} must be a number", field_path=field)
+    result = float(value)
+    if not math.isfinite(result):
+        raise PmxTransactionError(f"{field} must be finite", field_path=field)
+    if minimum is not None and result < minimum:
+        raise PmxTransactionError(
+            f"{field} must be at least {minimum}", field_path=field
+        )
+    if maximum is not None and result > maximum:
+        raise PmxTransactionError(
+            f"{field} must be at most {maximum}", field_path=field
+        )
+    return result
+
+
+def _require_int_range(value: object, field: str, minimum: int, maximum: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise PmxTransactionError(f"{field} must be an integer", field_path=field)
+    if not minimum <= value <= maximum:
+        raise PmxTransactionError(
+            f"{field} must be in {minimum}..{maximum}", field_path=field
+        )
+    return value
+
+
+def _require_vec3(value: object, field: str) -> list[float]:
+    if (
+        not isinstance(value, Sequence)
+        or isinstance(value, (str, bytes))
+        or len(value) != 3
+    ):
+        raise PmxTransactionError(f"{field} must be a finite vec3", field_path=field)
+    return [
+        _require_number(component, f"{field}[{index}]")
+        for index, component in enumerate(value)
+    ]
+
+
+def _require_rigid_body_size(
+    value: object,
+    shape: RigidBodyShape,
+    field: str = "rigid_body.size",
+) -> list[float]:
+    """Validate only the PMX dimensions consumed by the selected body shape."""
+    result = _require_vec3(value, field)
+    required_axes = {
+        RigidBodyShape.SPHERE: (0,),
+        RigidBodyShape.BOX: (0, 1, 2),
+        RigidBodyShape.CAPSULE: (0, 1),
+    }[shape]
+    if any(result[axis] <= 0.0 for axis in required_axes):
+        raise PmxTransactionError(
+            f"{field} must have positive dimensions required by {shape.name}",
+            field_path=field,
+        )
+    return result
+
+
+def _require_limit_order(
+    minimum: Sequence[float], maximum: Sequence[float], field: str
+) -> None:
+    for axis, (lower, upper) in enumerate(zip(minimum, maximum)):
+        if lower > upper:
+            raise PmxTransactionError(
+                f"{field}[{axis}] minimum must not exceed maximum",
+                field_path=f"{field}[{axis}]",
+            )
+
+
+def _require_enum(value: object, enum_type: type[Any], field: str) -> Any:
+    if isinstance(value, bool):
+        raise PmxTransactionError(
+            f"{field} must be a valid enum value", field_path=field
+        )
+    try:
+        return enum_type(value)
+    except (TypeError, ValueError) as exc:
+        raise PmxTransactionError(
+            f"{field} must be a valid {enum_type.__name__} value", field_path=field
+        ) from exc
+
+
+def _spec_values(value: object, spec_type: type[Any], field: str) -> dict[str, object]:
+    if isinstance(value, spec_type):
+        return {name: getattr(value, name) for name in value.__dataclass_fields__}
+    if isinstance(value, Mapping):
+        return dict(value)
+    raise PmxTransactionError(
+        f"{field} must be a {spec_type.__name__} or mapping", field_path=field
+    )
 
 
 def _part_model(value: PmxModel | PmxDocument | str | Path) -> PmxModel:
@@ -129,12 +460,12 @@ def _transaction_mismatch(
 
 def _name_match(targets: Sequence[Any], item: Any) -> int | None:
     """Match a record by a non-empty Japanese or English name."""
-    for field in ("name_jp", "name_en"):
-        name = getattr(item, field, "")
+    for name_field in ("name_jp", "name_en"):
+        name = getattr(item, name_field, "")
         if not name:
             continue
         for index, target in enumerate(targets):
-            if getattr(target, field, "") == name:
+            if getattr(target, name_field, "") == name:
                 return index
     return None
 
@@ -227,9 +558,22 @@ class PmxEditTransaction:
 
         self.model = deepcopy(model)
         self._baseline_model = deepcopy(model)
+        self._baseline_counts = self._collection_counts(model)
+        self._index_maps = {
+            name: {index: index for index in range(count)}
+            for name, count in self._baseline_counts.items()
+        }
         self._limits = (
             self._document.limits if self._document is not None else DEFAULT_PMX_LIMITS
         )
+        self._temporary_indices: dict[TemporaryRef, int] = {}
+        self._stable_refs: dict[str, tuple[str, int]] = {}
+        self._stable_temporary_refs: dict[str, TemporaryRef] = {}
+        self._added_bones: list[AddedBoneRef] = []
+        self._added_rigid_bodies: list[AddedRigidBodyRef] = []
+        self._added_joints: list[AddedJointRef] = []
+        self._components: list[PhysicsComponentResult] = []
+        self._component_stable_ids: set[str] = set()
         self.output_path = Path(output_path) if output_path is not None else None
         self._closed = False
         self._rolled_back = False
@@ -280,6 +624,39 @@ class PmxEditTransaction:
         self._rolled_back = True
         self._closed = True
 
+    @staticmethod
+    def _collection_counts(model: PmxModel) -> dict[str, int]:
+        return {
+            "vertices": len(model.vertices),
+            "materials": len(model.materials),
+            "bones": len(model.bones),
+            "morphs": len(model.morphs),
+            "display_frames": len(model.frames),
+            "rigid_bodies": len(model.rigidbodies),
+            "joints": len(model.joints),
+            "soft_bodies": len(model.softbodies),
+        }
+
+    def _index_map(self) -> PmxIndexMap:
+        return PmxIndexMap(
+            vertices=dict(self._index_maps["vertices"]),
+            materials=dict(self._index_maps["materials"]),
+            bones=dict(self._index_maps["bones"]),
+            morphs=dict(self._index_maps["morphs"]),
+            display_frames=dict(self._index_maps["display_frames"]),
+            rigid_bodies=dict(self._index_maps["rigid_bodies"]),
+            joints=dict(self._index_maps["joints"]),
+            soft_bodies=dict(self._index_maps["soft_bodies"]),
+            stable_ids={key: index for key, (_, index) in self._stable_refs.items()},
+        )
+
+    def _compose_index_map(self, name: str, current_to_new: Mapping[int, int]) -> None:
+        self._index_maps[name] = {
+            original: current_to_new[current]
+            for original, current in self._index_maps[name].items()
+            if current in current_to_new
+        }
+
     def commit(self) -> PmxTransactionResult:
         """Validate, strict-reparse, and atomically write the transaction result."""
         self._ensure_open()
@@ -303,7 +680,30 @@ class PmxEditTransaction:
             raise PmxTransactionError(f"PMX transaction commit failed: {exc}") from exc
 
         self.model = reparsed
-        self._result = PmxTransactionResult(output_bytes, reparsed, self.output_path)
+        for bone_reference in self._added_bones:
+            bone_reference.final_index = self._temporary_indices[
+                bone_reference.temporary_ref
+            ]
+        for body_reference in self._added_rigid_bodies:
+            body_reference.final_index = self._temporary_indices[
+                body_reference.temporary_ref
+            ]
+        for joint_reference in self._added_joints:
+            joint_reference.final_index = self._temporary_indices[
+                joint_reference.temporary_ref
+            ]
+        for component in self._components:
+            for change in component.changes:
+                stable_id = change.get("stable_id")
+                if isinstance(stable_id, str) and stable_id in self._stable_refs:
+                    change["final_index"] = self._stable_refs[stable_id][1]
+        self._result = PmxTransactionResult(
+            output_bytes,
+            reparsed,
+            self.output_path,
+            self._index_map(),
+            tuple(self._components),
+        )
         self._closed = True
         return self._result
 
@@ -350,6 +750,1022 @@ class PmxEditTransaction:
             )
         return output_bytes, reparsed
 
+    def _register_stable_id(
+        self, stable_id: str | None, kind: str, index: int
+    ) -> tuple[str, TemporaryRef]:
+        if stable_id is None:
+            stable_id = f"{kind}:{uuid.uuid4().hex}"
+        if not isinstance(stable_id, str) or not stable_id.strip():
+            raise PmxTransactionError("stable_id must be a non-empty string")
+        if stable_id in self._stable_refs or stable_id in self._component_stable_ids:
+            raise PmxTransactionError(
+                f"Duplicate transaction stable_id {stable_id!r}",
+                field_path="stable_id",
+            )
+        reference = TemporaryRef(kind, uuid.uuid4().hex)
+        self._stable_refs[stable_id] = (kind, index)
+        self._stable_temporary_refs[stable_id] = reference
+        self._temporary_indices[reference] = index
+        return stable_id, reference
+
+    def _resolve_reference(
+        self,
+        value: object,
+        *,
+        kind: str,
+        count: int,
+        field: str,
+        allow_sentinel: bool = True,
+    ) -> int:
+        if isinstance(value, ExistingIndex):
+            value = value.index
+        if isinstance(value, (AddedBoneRef, AddedRigidBodyRef, AddedJointRef)):
+            value = value.temporary_ref
+        if isinstance(value, TemporaryRef):
+            if value.kind != kind:
+                raise PmxTransactionError(
+                    f"{field} expected a {kind} reference, got {value.kind}",
+                    field_path=field,
+                )
+            try:
+                result = self._temporary_indices[value]
+            except KeyError as exc:
+                raise PmxTransactionError(
+                    f"{field} contains an unresolved temporary reference",
+                    field_path=field,
+                ) from exc
+        elif isinstance(value, str):
+            try:
+                actual_kind, result = self._stable_refs[value]
+            except KeyError as exc:
+                raise PmxTransactionError(
+                    f"{field} contains an unknown stable_id {value!r}",
+                    field_path=field,
+                ) from exc
+            if actual_kind != kind:
+                raise PmxTransactionError(
+                    f"{field} expected a {kind} stable_id, got {actual_kind}",
+                    field_path=field,
+                )
+        else:
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise PmxTransactionError(
+                    f"{field} must be an index or transaction reference",
+                    field_path=field,
+                )
+            result = value
+        if allow_sentinel and result == -1:
+            return result
+        if not 0 <= result < count:
+            raise PmxTransactionError(
+                f"{field} {result} is outside 0..{count - 1}", field_path=field
+            )
+        return result
+
+    def add_rigid_body(
+        self,
+        body: PmxRigidBody | None = None,
+        *,
+        name_jp: str = "",
+        name_en: str = "",
+        bone: object = -1,
+        collision_group: int = 0,
+        collision_mask: int = 0xFFFF,
+        shape: RigidBodyShape | int = RigidBodyShape.SPHERE,
+        size: Sequence[float] = (0.05, 0.05, 0.05),
+        position: Sequence[float] = (0.0, 0.0, 0.0),
+        rotation: Sequence[float] = (0.0, 0.0, 0.0),
+        physics_mode: RigidBodyPhysMode | int = RigidBodyPhysMode.PHYSICS,
+        mass: float = 1.0,
+        move_damping: float = 0.5,
+        rotation_damping: float = 0.5,
+        repulsion: float = 0.0,
+        friction: float = 0.5,
+        stable_id: str | None = None,
+        metadata: Mapping[str, object] | None = None,
+    ) -> AddedRigidBodyRef:
+        """Append one validated PMX Rigid Body and return a stable reference."""
+        self._ensure_open()
+        self._require_physics_extension_contract()
+        if body is not None:
+            if not isinstance(body, PmxRigidBody):
+                raise PmxTransactionError("body must be a PmxRigidBody")
+            defaults_used = (
+                not name_jp
+                and not name_en
+                and bone == -1
+                and collision_group == 0
+                and collision_mask == 0xFFFF
+                and shape == RigidBodyShape.SPHERE
+                and tuple(size) == (0.05, 0.05, 0.05)
+                and tuple(position) == (0.0, 0.0, 0.0)
+                and tuple(rotation) == (0.0, 0.0, 0.0)
+                and physics_mode == RigidBodyPhysMode.PHYSICS
+                and mass == 1.0
+                and move_damping == 0.5
+                and rotation_damping == 0.5
+                and repulsion == 0.0
+                and friction == 0.5
+            )
+            if not defaults_used:
+                raise PmxTransactionError(
+                    "Pass either a PmxRigidBody or rigid-body keyword fields"
+                )
+            candidate = deepcopy(body)
+            candidate.bone_index = self._resolve_reference(
+                candidate.bone_index,
+                kind="bone",
+                count=len(self.model.bones),
+                field="rigid_body.bone_index",
+            )
+        else:
+            resolved_bone = self._resolve_reference(
+                bone,
+                kind="bone",
+                count=len(self.model.bones),
+                field="rigid_body.bone_index",
+            )
+            selected_shape = _require_enum(shape, RigidBodyShape, "rigid_body.shape")
+            selected_mode = _require_enum(
+                physics_mode, RigidBodyPhysMode, "rigid_body.physics_mode"
+            )
+            selected_size = _require_rigid_body_size(size, selected_shape)
+            candidate = PmxRigidBody(
+                name_jp=name_jp,
+                name_en=name_en,
+                bone_index=resolved_bone,
+                collision_group=_require_int_range(
+                    collision_group, "rigid_body.collision_group", 0, 15
+                ),
+                collision_mask=_require_int_range(
+                    collision_mask, "rigid_body.collision_mask", 0, 0xFFFF
+                ),
+                shape=selected_shape,
+                size=selected_size,
+                position=_require_vec3(position, "rigid_body.position"),
+                rotation=_require_vec3(rotation, "rigid_body.rotation"),
+                physics_mode=selected_mode,
+                mass=_require_number(mass, "rigid_body.mass", minimum=0.0),
+                move_damping=_require_number(move_damping, "rigid_body.move_damping"),
+                rotation_damping=_require_number(
+                    rotation_damping, "rigid_body.rotation_damping"
+                ),
+                repulsion=_require_number(repulsion, "rigid_body.repulsion"),
+                friction=_require_number(friction, "rigid_body.friction"),
+            )
+        _require_rigid_body_size(candidate.size, candidate.shape)
+        try:
+            candidate.validate()
+            validate_pmx_model(
+                self._model_with_appended("rigidbodies", candidate), limits=self._limits
+            )
+        except PmxValidationError as exc:
+            raise PmxTransactionError(str(exc)) from exc
+
+        index = len(self.model.rigidbodies)
+        selected_id, temporary_ref = self._register_stable_id(
+            stable_id, "rigid_body", index
+        )
+        self.model.rigidbodies.append(candidate)
+        reference = AddedRigidBodyRef(
+            temporary_ref, None, selected_id, deepcopy(metadata)
+        )
+        self._added_rigid_bodies.append(reference)
+        return reference
+
+    append_rigid_body = add_rigid_body
+
+    def _model_with_appended(self, collection: str, value: object) -> PmxModel:
+        candidate = deepcopy(self.model)
+        getattr(candidate, collection).append(deepcopy(value))
+        candidate.parse_report = None
+        return candidate
+
+    def _validate_current_model(self) -> None:
+        candidate = deepcopy(self.model)
+        candidate.parse_report = None
+        try:
+            validate_pmx_model(candidate, limits=self._limits)
+        except PmxValidationError as exc:
+            raise PmxTransactionError(str(exc), field_path=exc.field) from exc
+
+    def _require_physics_extension_contract(self) -> None:
+        if not math.isclose(float(self.model.header.version), 2.0, abs_tol=1e-6):
+            raise PmxTransactionError(
+                "Physics component transactions currently require PMX 2.0; "
+                "PMX 2.1 must be handled explicitly by a future contract",
+                field_path="header.version",
+            )
+        if self.model.softbodies:
+            raise PmxTransactionError(
+                "Physics component transactions do not support Soft Body records",
+                field_path="soft_bodies",
+            )
+        if any(
+            joint.joint_type is not JointType.SPRING6DOF for joint in self.model.joints
+        ):
+            raise PmxTransactionError(
+                "Physics component transactions require Spring 6DOF Joints",
+                field_path="joints",
+            )
+
+    def add_spring6dof_joint(
+        self,
+        joint: PmxJoint | None = None,
+        *,
+        name_jp: str = "",
+        name_en: str = "",
+        rigid_body_a: object = -1,
+        rigid_body_b: object = -1,
+        position: Sequence[float] = (0.0, 0.0, 0.0),
+        rotation: Sequence[float] = (0.0, 0.0, 0.0),
+        position_min: Sequence[float] = (0.0, 0.0, 0.0),
+        position_max: Sequence[float] = (0.0, 0.0, 0.0),
+        rotation_min: Sequence[float] = (0.0, 0.0, 0.0),
+        rotation_max: Sequence[float] = (0.0, 0.0, 0.0),
+        position_spring: Sequence[float] = (0.0, 0.0, 0.0),
+        rotation_spring: Sequence[float] = (0.0, 0.0, 0.0),
+        stable_id: str | None = None,
+        metadata: Mapping[str, object] | None = None,
+    ) -> AddedJointRef:
+        """Append one PMX 2.0-compatible Spring 6DOF Joint."""
+        self._ensure_open()
+        self._require_physics_extension_contract()
+        if joint is not None:
+            if not isinstance(joint, PmxJoint):
+                raise PmxTransactionError("joint must be a PmxJoint")
+            defaults_used = (
+                not name_jp
+                and not name_en
+                and rigid_body_a == -1
+                and rigid_body_b == -1
+                and all(
+                    tuple(value) == (0.0, 0.0, 0.0)
+                    for value in (
+                        position,
+                        rotation,
+                        position_min,
+                        position_max,
+                        rotation_min,
+                        rotation_max,
+                        position_spring,
+                        rotation_spring,
+                    )
+                )
+            )
+            if not defaults_used:
+                raise PmxTransactionError(
+                    "Pass either a PmxJoint or joint keyword fields"
+                )
+            candidate = deepcopy(joint)
+            if candidate.joint_type is not JointType.SPRING6DOF:
+                raise PmxTransactionError(
+                    "add_spring6dof_joint only accepts JointType.SPRING6DOF"
+                )
+            candidate.rigidbody1_index = self._resolve_reference(
+                candidate.rigidbody1_index,
+                kind="rigid_body",
+                count=len(self.model.rigidbodies),
+                field="joint.rigidbody1_index",
+            )
+            candidate.rigidbody2_index = self._resolve_reference(
+                candidate.rigidbody2_index,
+                kind="rigid_body",
+                count=len(self.model.rigidbodies),
+                field="joint.rigidbody2_index",
+            )
+        else:
+            selected_position_min = _require_vec3(position_min, "joint.position_min")
+            selected_position_max = _require_vec3(position_max, "joint.position_max")
+            selected_rotation_min = _require_vec3(rotation_min, "joint.rotation_min")
+            selected_rotation_max = _require_vec3(rotation_max, "joint.rotation_max")
+            _require_limit_order(
+                selected_position_min, selected_position_max, "joint.position_limits"
+            )
+            _require_limit_order(
+                selected_rotation_min, selected_rotation_max, "joint.rotation_limits"
+            )
+            candidate = PmxJoint(
+                name_jp=name_jp,
+                name_en=name_en,
+                joint_type=JointType.SPRING6DOF,
+                rigidbody1_index=self._resolve_reference(
+                    rigid_body_a,
+                    kind="rigid_body",
+                    count=len(self.model.rigidbodies),
+                    field="joint.rigidbody1_index",
+                ),
+                rigidbody2_index=self._resolve_reference(
+                    rigid_body_b,
+                    kind="rigid_body",
+                    count=len(self.model.rigidbodies),
+                    field="joint.rigidbody2_index",
+                ),
+                position=_require_vec3(position, "joint.position"),
+                rotation=_require_vec3(rotation, "joint.rotation"),
+                position_min=selected_position_min,
+                position_max=selected_position_max,
+                rotation_min=selected_rotation_min,
+                rotation_max=selected_rotation_max,
+                position_spring=_require_vec3(position_spring, "joint.position_spring"),
+                rotation_spring=_require_vec3(rotation_spring, "joint.rotation_spring"),
+            )
+        _require_limit_order(
+            candidate.position_min, candidate.position_max, "joint.position_limits"
+        )
+        _require_limit_order(
+            candidate.rotation_min, candidate.rotation_max, "joint.rotation_limits"
+        )
+        try:
+            validate_pmx_model(
+                self._model_with_appended("joints", candidate), limits=self._limits
+            )
+        except PmxValidationError as exc:
+            raise PmxTransactionError(str(exc)) from exc
+
+        index = len(self.model.joints)
+        selected_id, temporary_ref = self._register_stable_id(stable_id, "joint", index)
+        self.model.joints.append(candidate)
+        reference = AddedJointRef(temporary_ref, None, selected_id, deepcopy(metadata))
+        self._added_joints.append(reference)
+        return reference
+
+    append_spring6dof_joint = add_spring6dof_joint
+
+    def update_rigid_body(self, ref: object, **updates: object) -> "PmxEditTransaction":
+        """Update an existing or newly-added Rigid Body with shared validation."""
+        self._ensure_open()
+        self._require_physics_extension_contract()
+        allowed = {
+            "bone",
+            "collision_group",
+            "collision_mask",
+            "shape",
+            "size",
+            "position",
+            "rotation",
+            "physics_mode",
+            "mass",
+            "move_damping",
+            "rotation_damping",
+            "repulsion",
+            "friction",
+        }
+        unknown = set(updates) - allowed
+        if unknown:
+            raise PmxTransactionError(
+                f"Unknown Rigid Body fields: {', '.join(sorted(unknown))}"
+            )
+        index = self._resolve_reference(
+            ref,
+            kind="rigid_body",
+            count=len(self.model.rigidbodies),
+            field="rigid_body",
+            allow_sentinel=False,
+        )
+        baseline = deepcopy(self.model)
+        try:
+            body = self.model.rigidbodies[index]
+            if "bone" in updates:
+                body.bone_index = self._resolve_reference(
+                    updates["bone"],
+                    kind="bone",
+                    count=len(self.model.bones),
+                    field="rigid_body.bone_index",
+                )
+            if "collision_group" in updates:
+                body.collision_group = _require_int_range(
+                    updates["collision_group"], "rigid_body.collision_group", 0, 15
+                )
+            if "collision_mask" in updates:
+                body.collision_mask = _require_int_range(
+                    updates["collision_mask"], "rigid_body.collision_mask", 0, 0xFFFF
+                )
+            if "shape" in updates:
+                body.shape = _require_enum(
+                    updates["shape"], RigidBodyShape, "rigid_body.shape"
+                )
+            for field_name in ("size", "position", "rotation"):
+                if field_name in updates:
+                    setattr(
+                        body,
+                        field_name,
+                        _require_vec3(updates[field_name], f"rigid_body.{field_name}"),
+                    )
+            if "physics_mode" in updates:
+                body.physics_mode = _require_enum(
+                    updates["physics_mode"],
+                    RigidBodyPhysMode,
+                    "rigid_body.physics_mode",
+                )
+            for field_name in (
+                "mass",
+                "move_damping",
+                "rotation_damping",
+                "repulsion",
+                "friction",
+            ):
+                if field_name in updates:
+                    setattr(
+                        body,
+                        field_name,
+                        _require_number(
+                            updates[field_name],
+                            f"rigid_body.{field_name}",
+                            minimum=0.0 if field_name == "mass" else None,
+                        ),
+                    )
+            _require_rigid_body_size(body.size, body.shape)
+            self._validate_current_model()
+        except BaseException:
+            self.model = baseline
+            raise
+        return self
+
+    def update_joint(self, ref: object, **updates: object) -> "PmxEditTransaction":
+        """Update one Spring 6DOF Joint using shared reference/limit checks."""
+        self._ensure_open()
+        self._require_physics_extension_contract()
+        allowed = {
+            "rigid_body_a",
+            "rigid_body_b",
+            "position",
+            "rotation",
+            "position_min",
+            "position_max",
+            "rotation_min",
+            "rotation_max",
+            "position_spring",
+            "rotation_spring",
+        }
+        unknown = set(updates) - allowed
+        if unknown:
+            raise PmxTransactionError(
+                f"Unknown Joint fields: {', '.join(sorted(unknown))}"
+            )
+        index = self._resolve_reference(
+            ref,
+            kind="joint",
+            count=len(self.model.joints),
+            field="joint",
+            allow_sentinel=False,
+        )
+        baseline = deepcopy(self.model)
+        try:
+            joint = self.model.joints[index]
+            if "rigid_body_a" in updates:
+                joint.rigidbody1_index = self._resolve_reference(
+                    updates["rigid_body_a"],
+                    kind="rigid_body",
+                    count=len(self.model.rigidbodies),
+                    field="joint.rigidbody1_index",
+                )
+            if "rigid_body_b" in updates:
+                joint.rigidbody2_index = self._resolve_reference(
+                    updates["rigid_body_b"],
+                    kind="rigid_body",
+                    count=len(self.model.rigidbodies),
+                    field="joint.rigidbody2_index",
+                )
+            for field_name in (
+                "position",
+                "rotation",
+                "position_min",
+                "position_max",
+                "rotation_min",
+                "rotation_max",
+                "position_spring",
+                "rotation_spring",
+            ):
+                if field_name in updates:
+                    setattr(
+                        joint,
+                        field_name,
+                        _require_vec3(updates[field_name], f"joint.{field_name}"),
+                    )
+            _require_limit_order(
+                joint.position_min, joint.position_max, "joint.position_limits"
+            )
+            _require_limit_order(
+                joint.rotation_min, joint.rotation_max, "joint.rotation_limits"
+            )
+            self._validate_current_model()
+        except BaseException:
+            self.model = baseline
+            raise
+        return self
+
+    def update_bone(self, ref: object, **updates: object) -> "PmxEditTransaction":
+        """Update Bone fields without exposing an unvalidated model backdoor."""
+        self._ensure_open()
+        allowed = {
+            "parent_index",
+            "flags",
+            "inherit_parent_index",
+            "inherit_ratio",
+            "ik_loop_count",
+            "ik_angle_limit",
+            "ik_links",
+        }
+        unknown = set(updates) - allowed
+        if unknown:
+            raise PmxTransactionError(
+                f"Unknown Bone fields: {', '.join(sorted(unknown))}"
+            )
+        index = self._resolve_reference(
+            ref,
+            kind="bone",
+            count=len(self.model.bones),
+            field="bone",
+            allow_sentinel=False,
+        )
+        baseline = deepcopy(self.model)
+        try:
+            bone = self.model.bones[index]
+            if "parent_index" in updates:
+                bone.parent_index = self._resolve_reference(
+                    updates["parent_index"],
+                    kind="bone",
+                    count=len(self.model.bones),
+                    field="bone.parent_index",
+                )
+            if "flags" in updates:
+                value = updates["flags"]
+                bone.bone_flags = (
+                    value
+                    if isinstance(value, BoneFlags)
+                    else BoneFlags(
+                        value=_require_int_range(value, "bone.flags", 0, 0xFFFF)
+                    )
+                )
+            if "inherit_parent_index" in updates:
+                bone.inherit_parent_index = self._resolve_reference(
+                    updates["inherit_parent_index"],
+                    kind="bone",
+                    count=len(self.model.bones),
+                    field="bone.inherit_parent_index",
+                )
+            if "inherit_ratio" in updates:
+                bone.inherit_ratio = _require_number(
+                    updates["inherit_ratio"], "bone.inherit_ratio"
+                )
+            if "ik_loop_count" in updates:
+                bone.ik_loop_count = _require_int_range(
+                    updates["ik_loop_count"], "bone.ik_loop_count", 0, 2**31 - 1
+                )
+            if "ik_angle_limit" in updates:
+                bone.ik_angle_limit = _require_number(
+                    updates["ik_angle_limit"], "bone.ik_angle_limit"
+                )
+            if "ik_links" in updates:
+                if not isinstance(updates["ik_links"], Sequence):
+                    raise PmxTransactionError("bone.ik_links must be a sequence")
+                links: list[PmxBoneIkLink] = []
+                for link in updates["ik_links"]:
+                    if not isinstance(link, PmxBoneIkLink):
+                        raise PmxTransactionError(
+                            "bone.ik_links must contain PmxBoneIkLink"
+                        )
+                    copied = deepcopy(link)
+                    copied.bone_index = self._resolve_reference(
+                        copied.bone_index,
+                        kind="bone",
+                        count=len(self.model.bones),
+                        field="bone.ik_links.bone_index",
+                    )
+                    links.append(copied)
+                bone.ik_links = links
+            self._validate_current_model()
+        except BaseException:
+            self.model = baseline
+            raise
+        return self
+
+    def set_vertex_weight(
+        self,
+        vertex_ref: object,
+        weight_mode: WeightMode | int,
+        weights: Sequence[Sequence[object]],
+        *,
+        sdef_c: Sequence[float] | None = None,
+        sdef_r0: Sequence[float] | None = None,
+        sdef_r1: Sequence[float] | None = None,
+    ) -> "PmxEditTransaction":
+        vertex_index = self._resolve_reference(
+            vertex_ref,
+            kind="vertex",
+            count=len(self.model.vertices),
+            field="vertex_ref",
+            allow_sentinel=False,
+        )
+        resolved: list[list[int | float]] = [
+            [
+                self._resolve_reference(
+                    pair[0],
+                    kind="bone",
+                    count=len(self.model.bones),
+                    field="vertex.weight.bone_index",
+                    allow_sentinel=True,
+                ),
+                _require_number(pair[1], "vertex.weight.value"),
+            ]
+            for pair in weights
+        ]
+        baseline = deepcopy(self.model)
+        try:
+            result = self.set_weight(
+                vertex_index,
+                weight_mode,
+                resolved,
+                sdef_c=sdef_c,
+                sdef_r0=sdef_r0,
+                sdef_r1=sdef_r1,
+            )
+            self._validate_current_model()
+            return result
+        except BaseException:
+            self.model = baseline
+            raise
+
+    def update_material_texture(
+        self, ref: int, **updates: object
+    ) -> "PmxEditTransaction":
+        """Update Material texture references and sphere mode in this transaction."""
+        self._ensure_open()
+        index = _require_index(ref, len(self.model.materials), "material_index")
+        allowed = {"texture_index", "sphere_texture_index", "sphere_mode"}
+        unknown = set(updates) - allowed
+        if unknown:
+            raise PmxTransactionError(
+                f"Unknown Material texture fields: {', '.join(sorted(unknown))}"
+            )
+        baseline = deepcopy(self.model)
+        try:
+            material = self.model.materials[index]
+            if "texture_index" in updates:
+                resolved = self._resolve_reference(
+                    updates["texture_index"],
+                    kind="texture",
+                    count=len(self.model.textures),
+                    field="material.texture_index",
+                )
+                material.texture_index = resolved
+                material.texture_path = (
+                    "" if resolved == -1 else self.model.textures[resolved]
+                )
+            if "sphere_texture_index" in updates:
+                resolved = self._resolve_reference(
+                    updates["sphere_texture_index"],
+                    kind="texture",
+                    count=len(self.model.textures),
+                    field="material.sphere_texture_index",
+                )
+                material.sphere_texture_index = resolved
+                material.sphere_path = (
+                    "" if resolved == -1 else self.model.textures[resolved]
+                )
+            if "sphere_mode" in updates:
+                material.sphere_mode = _require_enum(
+                    updates["sphere_mode"], SphMode, "material.sphere_mode"
+                )
+            self._validate_current_model()
+            return self
+        except BaseException:
+            self.model = baseline
+            raise
+
+    def add_physics_component(
+        self,
+        component: PhysicsComponentSpec,
+        *,
+        stable_id: str,
+        region: str,
+        side: str,
+        confidence: str,
+        source_template: str | None = None,
+    ) -> PhysicsComponentResult:
+        """Append a complete physics component as one rollback-safe operation."""
+        self._ensure_open()
+        self._require_physics_extension_contract()
+        if not all(
+            isinstance(value, str) and value
+            for value in (stable_id, region, side, confidence)
+        ):
+            raise PmxTransactionError(
+                "stable_id, region, side, and confidence must be non-empty strings"
+            )
+        baseline = deepcopy(self.model)
+        stable_baseline = dict(self._stable_refs)
+        stable_temporary_baseline = dict(self._stable_temporary_refs)
+        component_ids_baseline = set(self._component_stable_ids)
+        temporary_baseline = dict(self._temporary_indices)
+        added_bones_baseline = len(self._added_bones)
+        added_bodies_baseline = len(self._added_rigid_bodies)
+        added_joints_baseline = len(self._added_joints)
+        components_baseline = len(self._components)
+        try:
+            if not isinstance(component, PhysicsComponentSpec):
+                if isinstance(component, Mapping):
+                    component = PhysicsComponentSpec(**dict(component))
+                else:
+                    raise PmxTransactionError(
+                        "component must be a PhysicsComponentSpec or mapping"
+                    )
+            if (
+                stable_id in self._stable_refs
+                or stable_id in self._component_stable_ids
+            ):
+                raise PmxTransactionError(
+                    f"Duplicate transaction stable_id {stable_id!r}"
+                )
+            self._component_stable_ids.add(stable_id)
+            bone_references: list[AddedBoneRef] = []
+            for request_index, request in enumerate(component.bone_requests):
+                fields: dict[str, object] = {}
+                request_stable: str | None = None
+                request_metadata: Mapping[str, object] | None = None
+                if isinstance(request, PmxBone):
+                    bone = deepcopy(request)
+                elif isinstance(request, PhysicsBoneRequest):
+                    bone = deepcopy(request.bone) if request.bone is not None else None
+                    fields = dict(request.fields)
+                    request_stable = request.stable_id
+                    request_metadata = request.metadata
+                elif isinstance(request, Mapping):
+                    values = dict(request)
+                    request_stable = values.pop("stable_id", None)
+                    request_metadata = values.pop("metadata", None)
+                    nested = values.pop("bone", None)
+                    bone = deepcopy(nested) if isinstance(nested, PmxBone) else None
+                    fields = values
+                else:
+                    raise PmxTransactionError(
+                        f"bone_requests[{request_index}] is not a bone request"
+                    )
+                if bone is None:
+                    values = dict(fields)
+                    values.setdefault("name_jp", "")
+                    values.setdefault("name_en", "")
+                    bone = PmxBone(**values)
+                selected_bone_id = request_stable or f"{stable_id}:bone:{request_index}"
+                self.add_bone(
+                    bone,
+                    stable_id=selected_bone_id,
+                    metadata=request_metadata,
+                )
+                bone_reference = AddedBoneRef(
+                    self._stable_temporary_refs[selected_bone_id],
+                    None,
+                    selected_bone_id,
+                    deepcopy(request_metadata),
+                )
+                self._added_bones.append(bone_reference)
+                bone_references.append(bone_reference)
+
+            anchors: list[AddedRigidBodyRef] = []
+            dynamics: list[AddedRigidBodyRef] = []
+            all_bodies = (anchors, dynamics)
+            for descriptors, output in zip(
+                (component.anchor_bodies, component.dynamic_bodies), all_bodies
+            ):
+                for descriptor_index, descriptor in enumerate(descriptors):
+                    if isinstance(descriptor, PmxRigidBody):
+                        output.append(self.add_rigid_body(descriptor))
+                        continue
+                    values = (
+                        dict(descriptor)
+                        if isinstance(descriptor, Mapping)
+                        else {
+                            name: getattr(descriptor, name)
+                            for name in descriptor.__dataclass_fields__  # type: ignore[attr-defined]
+                        }
+                    )
+                    nested_body = values.pop("body", None)
+                    output.append(
+                        self.add_rigid_body(
+                            nested_body,
+                            **{
+                                key: value
+                                for key, value in values.items()
+                                if key
+                                in {
+                                    "name_jp",
+                                    "name_en",
+                                    "bone",
+                                    "collision_group",
+                                    "collision_mask",
+                                    "shape",
+                                    "size",
+                                    "position",
+                                    "rotation",
+                                    "physics_mode",
+                                    "mass",
+                                    "move_damping",
+                                    "rotation_damping",
+                                    "repulsion",
+                                    "friction",
+                                    "stable_id",
+                                    "metadata",
+                                }
+                            },
+                        )
+                    )
+            joints: list[AddedJointRef] = []
+            for joint_index, descriptor in enumerate(component.joints):
+                if isinstance(descriptor, PmxJoint):
+                    joints.append(self.add_spring6dof_joint(descriptor))
+                    continue
+                values = (
+                    dict(descriptor)
+                    if isinstance(descriptor, Mapping)
+                    else {
+                        name: getattr(descriptor, name)
+                        for name in descriptor.__dataclass_fields__  # type: ignore[attr-defined]
+                    }
+                )
+                nested_joint = values.pop("joint", None)
+                joints.append(
+                    self.add_spring6dof_joint(
+                        nested_joint,
+                        **{
+                            key: value
+                            for key, value in values.items()
+                            if key
+                            in {
+                                "name_jp",
+                                "name_en",
+                                "rigid_body_a",
+                                "rigid_body_b",
+                                "position",
+                                "rotation",
+                                "position_min",
+                                "position_max",
+                                "rotation_min",
+                                "rotation_max",
+                                "position_spring",
+                                "rotation_spring",
+                                "stable_id",
+                                "metadata",
+                            }
+                        },
+                    )
+                )
+
+            weight_reports: list[dict[str, object]] = []
+            for weight_index, operation in enumerate(component.weight_operations):
+                values = (
+                    {
+                        name: getattr(operation, name)
+                        for name in operation.__dataclass_fields__  # type: ignore[attr-defined]
+                    }
+                    if not isinstance(operation, Mapping)
+                    else dict(operation)
+                )
+                vertex_ref = values.pop("vertex_ref", values.pop("vertex_index", None))
+                if vertex_ref is None:
+                    raise PmxTransactionError(
+                        f"weight_operations[{weight_index}] has no vertex_ref"
+                    )
+                vertex_index = self._resolve_reference(
+                    vertex_ref,
+                    kind="vertex",
+                    count=len(self.model.vertices),
+                    field=f"weight_operations[{weight_index}].vertex_ref",
+                    allow_sentinel=False,
+                )
+                weights = []
+                for pair in values.get("weights", ()):
+                    if len(pair) != 2:
+                        raise PmxTransactionError(
+                            f"weight_operations[{weight_index}].weights item must have two values"
+                        )
+                    weights.append(
+                        [
+                            self._resolve_reference(
+                                pair[0],
+                                kind="bone",
+                                count=len(self.model.bones),
+                                field=f"weight_operations[{weight_index}].bone_index",
+                                allow_sentinel=True,
+                            ),
+                            pair[1],
+                        ]
+                    )
+                self.set_weight(
+                    vertex_index,
+                    values["weight_mode"],
+                    weights,
+                    sdef_c=values.get("sdef_c"),
+                    sdef_r0=values.get("sdef_r0"),
+                    sdef_r1=values.get("sdef_r1"),
+                )
+                weight_reports.append(
+                    {
+                        "operation_index": weight_index,
+                        "vertex_index": vertex_index,
+                        "weight_mode": int(
+                            self.model.vertices[vertex_index].weight_mode
+                        ),
+                        "weights": deepcopy(self.model.vertices[vertex_index].weight),
+                    }
+                )
+
+            self._validate_component_policy(
+                component,
+                tuple(anchors) + tuple(dynamics),
+                tuple(joints),
+            )
+            result = PhysicsComponentResult(
+                stable_id=stable_id,
+                region=region,
+                side=side,
+                confidence=confidence,
+                source_template=source_template,
+                anchor_bodies=tuple(anchors),
+                dynamic_bodies=tuple(dynamics),
+                joints=tuple(joints),
+                bones=tuple(bone_references),
+                weight_operations=tuple(weight_reports),
+                changes=tuple(
+                    {
+                        "kind": kind,
+                        "stable_id": reference.stable_id,
+                        "final_index": reference.final_index,
+                        "source": reference.source,
+                        "metadata": deepcopy(reference.metadata),
+                    }
+                    for kind, references in (
+                        ("bone", bone_references),
+                        ("rigid_body", anchors + dynamics),
+                        ("joint", joints),
+                    )
+                    for reference in references
+                ),
+                metadata={
+                    "collision_policy": deepcopy(component.collision_policy),
+                    "validation_policy": deepcopy(component.validation_policy),
+                },
+            )
+            self._components.append(result)
+            return result
+        except BaseException:
+            self.model = baseline
+            self._stable_refs = stable_baseline
+            self._stable_temporary_refs = stable_temporary_baseline
+            self._component_stable_ids = component_ids_baseline
+            self._temporary_indices = temporary_baseline
+            del self._added_bones[added_bones_baseline:]
+            del self._added_rigid_bodies[added_bodies_baseline:]
+            del self._added_joints[added_joints_baseline:]
+            del self._components[components_baseline:]
+            raise
+
+    append_physics_component = add_physics_component
+
+    def _validate_component_policy(
+        self,
+        component: PhysicsComponentSpec,
+        bodies: Sequence[AddedRigidBodyRef],
+        joints: Sequence[AddedJointRef],
+    ) -> None:
+        policy = dict(component.validation_policy or {})
+        if "max_bodies" in policy and len(bodies) > int(policy["max_bodies"]):
+            raise PmxTransactionError("physics component exceeds validation max_bodies")
+        if "max_joints" in policy and len(joints) > int(policy["max_joints"]):
+            raise PmxTransactionError("physics component exceeds validation max_joints")
+        collision = dict(component.collision_policy or {})
+        allowed = collision.get("allowed_groups", collision.get("collision_groups"))
+        if allowed is not None:
+            allowed_set = {
+                _require_int_range(value, "collision_policy.allowed_groups", 0, 15)
+                for value in allowed
+            }
+            for reference in bodies:
+                index = self._temporary_indices[reference.temporary_ref]
+                if self.model.rigidbodies[index].collision_group not in allowed_set:
+                    raise PmxTransactionError(
+                        "physics component collision group violates collision_policy"
+                    )
+        if bodies and not joints and not policy.get("allow_orphans", False):
+            raise PmxTransactionError(
+                "physics component contains rigid bodies but no Joint; orphan records are not allowed"
+            )
+        body_indices = {
+            self._temporary_indices[reference.temporary_ref] for reference in bodies
+        }
+        connected: set[int] = set()
+        for reference in joints:
+            index = self._temporary_indices[reference.temporary_ref]
+            joint = self.model.joints[index]
+            if joint.rigidbody1_index != -1:
+                connected.add(joint.rigidbody1_index)
+            if joint.rigidbody2_index != -1:
+                connected.add(joint.rigidbody2_index)
+        if body_indices - connected and not policy.get("allow_orphans", False):
+            raise PmxTransactionError(
+                "physics component contains a rigid body not referenced by a Joint"
+            )
+
     def add_bone(
         self,
         bone: PmxBone | None = None,
@@ -357,7 +1773,9 @@ class PmxEditTransaction:
         name_jp: str = "",
         name_en: str = "",
         position: Sequence[float] | None = None,
-        parent_index: int = -1,
+        parent_index: object = -1,
+        stable_id: str | None = None,
+        metadata: Mapping[str, object] | None = None,
         **kwargs: Any,
     ) -> int:
         """Append a bone and return its new global index."""
@@ -377,8 +1795,22 @@ class PmxEditTransaction:
             bone = PmxBone(**values)
         elif not isinstance(bone, PmxBone):
             raise PmxTransactionError("bone must be a PmxBone")
+        if bone.parent_index != -1:
+            bone.parent_index = self._resolve_reference(
+                bone.parent_index,
+                kind="bone",
+                count=len(self.model.bones),
+                field="bone.parent_index",
+            )
+        index = len(self.model.bones)
+        if stable_id is not None:
+            selected_id, temporary_ref = self._register_stable_id(
+                stable_id, "bone", index
+            )
+            del selected_id
+            del temporary_ref
         self.model.bones.append(deepcopy(bone))
-        return len(self.model.bones) - 1
+        return index
 
     append_bone = add_bone
 
@@ -607,6 +2039,7 @@ class PmxEditTransaction:
         """
         self._ensure_open()
         baseline_model = deepcopy(self.model)
+        baseline_maps = deepcopy(self._index_maps)
         try:
             return self._remove_part_impl(
                 material_indices,
@@ -615,6 +2048,7 @@ class PmxEditTransaction:
             )
         except BaseException:
             self.model = baseline_model
+            self._index_maps = baseline_maps
             raise
 
     remove_materials = remove_part
@@ -769,6 +2203,8 @@ class PmxEditTransaction:
 
         self.model.faces = retained_faces
         self.model.materials = new_materials
+        self._compose_index_map("materials", material_map)
+        self._compose_index_map("vertices", vertex_map)
         return {
             "materials": material_map,
             "faces": {
@@ -791,6 +2227,7 @@ class PmxEditTransaction:
         """Remove a Material-defined part, then merge its replacement atomically."""
         self._ensure_open()
         baseline_model = deepcopy(self.model)
+        baseline_maps = deepcopy(self._index_maps)
         try:
             removed = self.remove_part(
                 material_indices,
@@ -801,6 +2238,7 @@ class PmxEditTransaction:
             return {"removed": removed, "merged": merged}
         except BaseException:
             self.model = baseline_model
+            self._index_maps = baseline_maps
             raise
 
     replace = replace_part
@@ -814,10 +2252,12 @@ class PmxEditTransaction:
         """Merge a PMX part atomically into the transaction-local model."""
         self._ensure_open()
         baseline_model = deepcopy(self.model)
+        baseline_maps = deepcopy(self._index_maps)
         try:
             return self._merge_part_impl(part, include_frames=include_frames)
         except BaseException:
             self.model = baseline_model
+            self._index_maps = baseline_maps
             raise
 
     def _merge_part_impl(
@@ -1004,8 +2444,17 @@ class PmxEditTransaction:
                     )
                 elif len(special_targets) < 2:
                     copied.is_special = True
-                    self.model.frames.insert(len(special_targets), copied)
-                    special_targets.append(len(special_targets))
+                    insertion_index = len(special_targets)
+                    self.model.frames.insert(insertion_index, copied)
+                    self._index_maps["display_frames"] = {
+                        original: (
+                            current + 1 if current >= insertion_index else current
+                        )
+                        for original, current in self._index_maps[
+                            "display_frames"
+                        ].items()
+                    }
+                    special_targets.append(insertion_index)
                 else:
                     raise PmxTransactionError(
                         "Cannot merge more than two special Display Frames"
@@ -1025,8 +2474,712 @@ def edit_pmx(
     return PmxEditTransaction(source, output_path=output_path)
 
 
+def validate_physics_component(
+    model: PmxModel,
+    component: PhysicsComponentSpec | PhysicsComponentResult,
+    *,
+    limits: Any | None = None,
+) -> tuple[Any, ...]:
+    """Return structural diagnostics for one physics component.
+
+    This deliberately performs no Bullet/runtime simulation.  A non-empty result
+    means the candidate needs attention before it can be treated as structurally
+    safe; callers remain responsible for runtime and visual validation.
+    """
+    from pypmxvmd.common.pmx.outfit import PmxDiagnostic, PmxInspectionLimits
+
+    if not isinstance(model, PmxModel):
+        return (
+            PmxDiagnostic(
+                "error",
+                "invalid_model",
+                "model must be a PmxModel",
+                "model",
+                action_required=True,
+            ),
+        )
+    diagnostics: list[PmxDiagnostic] = []
+    if not math.isclose(float(model.header.version), 2.0, abs_tol=1e-6):
+        diagnostics.append(
+            PmxDiagnostic(
+                "error",
+                "unsupported_version",
+                "physics component validation currently requires PMX 2.0",
+                "header.version",
+                action_required=True,
+            )
+        )
+    try:
+        validate_pmx_model(model, limits=DEFAULT_PMX_LIMITS)
+    except PmxValidationError as exc:
+        diagnostics.append(
+            PmxDiagnostic(
+                "error", "invalid_model", str(exc), exc.field, action_required=True
+            )
+        )
+
+    body_indices: set[int] = set()
+    joint_indices: set[int] = set()
+    if isinstance(component, PhysicsComponentResult):
+        for reference in component.anchor_bodies + component.dynamic_bodies:
+            if reference.final_index is None:
+                diagnostics.append(
+                    PmxDiagnostic(
+                        "error",
+                        "unresolved_reference",
+                        f"Rigid Body {reference.stable_id!r} has no final index",
+                        action_required=True,
+                    )
+                )
+            elif not 0 <= reference.final_index < len(model.rigidbodies):
+                diagnostics.append(
+                    PmxDiagnostic(
+                        "error",
+                        "rigid_body_reference",
+                        f"Rigid Body index {reference.final_index} is outside the model",
+                        "rigid_bodies",
+                        action_required=True,
+                    )
+                )
+            else:
+                body_indices.add(reference.final_index)
+        for reference in component.joints:
+            if reference.final_index is None:
+                diagnostics.append(
+                    PmxDiagnostic(
+                        "error",
+                        "unresolved_reference",
+                        f"Joint {reference.stable_id!r} has no final index",
+                        action_required=True,
+                    )
+                )
+            elif not 0 <= reference.final_index < len(model.joints):
+                diagnostics.append(
+                    PmxDiagnostic(
+                        "error",
+                        "joint_reference",
+                        f"Joint index {reference.final_index} is outside the model",
+                        "joints",
+                        action_required=True,
+                    )
+                )
+            else:
+                joint_indices.add(reference.final_index)
+    else:
+        # A declarative spec has no final indexes yet.  Validate every descriptor
+        # and reference instead of returning after the first body pass; this gives
+        # Rebuilder a complete fail-closed report before it opens a transaction.
+        body_descriptors = list(component.anchor_bodies) + list(
+            component.dynamic_bodies
+        )
+        bone_descriptors = list(component.bone_requests)
+        weight_descriptors = list(component.weight_operations)
+        body_ids: set[str] = set()
+        bone_ids: set[str] = set()
+        component_ids: set[str] = set()
+        referenced_body_ids: set[str] = set()
+
+        def values_for(descriptor: object) -> Mapping[str, object] | None:
+            if isinstance(descriptor, PmxRigidBody):
+                return {
+                    "body": descriptor,
+                    "bone": descriptor.bone_index,
+                    "collision_group": descriptor.collision_group,
+                    "collision_mask": descriptor.collision_mask,
+                    "shape": descriptor.shape,
+                    "size": descriptor.size,
+                    "position": descriptor.position,
+                    "rotation": descriptor.rotation,
+                    "physics_mode": descriptor.physics_mode,
+                    "mass": descriptor.mass,
+                    "move_damping": descriptor.move_damping,
+                    "rotation_damping": descriptor.rotation_damping,
+                    "repulsion": descriptor.repulsion,
+                    "friction": descriptor.friction,
+                }
+            if isinstance(descriptor, Mapping):
+                values = dict(descriptor)
+                nested = values.get("body")
+                if isinstance(nested, PmxRigidBody):
+                    base = values_for(nested) or {}
+                    base = dict(base)
+                    base.update(
+                        {key: value for key, value in values.items() if key != "body"}
+                    )
+                    return base
+                nested_joint = values.get("joint")
+                if isinstance(nested_joint, PmxJoint):
+                    base = {
+                        "joint_type": nested_joint.joint_type,
+                        "rigid_body_a": nested_joint.rigidbody1_index,
+                        "rigid_body_b": nested_joint.rigidbody2_index,
+                        "position": nested_joint.position,
+                        "rotation": nested_joint.rotation,
+                        "position_min": nested_joint.position_min,
+                        "position_max": nested_joint.position_max,
+                        "rotation_min": nested_joint.rotation_min,
+                        "rotation_max": nested_joint.rotation_max,
+                        "position_spring": nested_joint.position_spring,
+                        "rotation_spring": nested_joint.rotation_spring,
+                    }
+                    base.update(
+                        {key: value for key, value in values.items() if key != "joint"}
+                    )
+                    return base
+                return values
+            if hasattr(descriptor, "__dataclass_fields__"):
+                return {
+                    name: getattr(descriptor, name)
+                    for name in descriptor.__dataclass_fields__  # type: ignore[attr-defined]
+                }
+            return None
+
+        def add_diagnostic(code: str, message: str, path: str) -> None:
+            diagnostics.append(
+                PmxDiagnostic("error", code, message, path, action_required=True)
+            )
+
+        def finite_vec(value: object, path: str) -> bool:
+            if (
+                not isinstance(value, Sequence)
+                or isinstance(value, (str, bytes))
+                or len(value) != 3
+                or any(
+                    isinstance(item, bool)
+                    or not isinstance(item, (int, float))
+                    or not math.isfinite(float(item))
+                    for item in value
+                )
+            ):
+                add_diagnostic("invalid_vector", "expected a finite vec3", path)
+                return False
+            return True
+
+        for index, descriptor in enumerate(bone_descriptors):
+            values = (
+                dict(descriptor)
+                if isinstance(descriptor, Mapping)
+                else (
+                    {
+                        name: getattr(descriptor, name)
+                        for name in descriptor.__dataclass_fields__  # type: ignore[attr-defined]
+                    }
+                    if hasattr(descriptor, "__dataclass_fields__")
+                    else None
+                )
+            )
+            if values is None:
+                add_diagnostic(
+                    "invalid_bone",
+                    "descriptor is not a Bone request",
+                    f"component.bones[{index}]",
+                )
+                continue
+            stable = values.get("stable_id")
+            if stable is not None:
+                if not isinstance(stable, str) or not stable:
+                    add_diagnostic(
+                        "invalid_stable_id",
+                        "stable_id must be non-empty",
+                        f"component.bones[{index}].stable_id",
+                    )
+                elif stable in component_ids:
+                    add_diagnostic(
+                        "duplicate_stable_id",
+                        f"duplicate stable_id {stable!r}",
+                        f"component.bones[{index}].stable_id",
+                    )
+                else:
+                    bone_ids.add(stable)
+                    component_ids.add(stable)
+
+        for index, descriptor in enumerate(body_descriptors):
+            path = f"component.bodies[{index}]"
+            values = values_for(descriptor)
+            if values is None:
+                add_diagnostic("invalid_rigid_body", "descriptor is not a body", path)
+                continue
+            stable = values.get("stable_id")
+            if stable is not None:
+                if not isinstance(stable, str) or not stable:
+                    add_diagnostic(
+                        "invalid_stable_id",
+                        "stable_id must be non-empty",
+                        f"{path}.stable_id",
+                    )
+                elif stable in body_ids:
+                    add_diagnostic(
+                        "duplicate_stable_id",
+                        f"duplicate stable_id {stable!r}",
+                        f"{path}.stable_id",
+                    )
+                else:
+                    body_ids.add(stable)
+                    component_ids.add(stable)
+            for field_name in ("size", "position", "rotation"):
+                finite_vec(values.get(field_name), f"{path}.{field_name}")
+            bone_reference = values.get("bone", values.get("bone_index", -1))
+            if isinstance(bone_reference, ExistingIndex):
+                bone_reference = bone_reference.index
+            if isinstance(bone_reference, str):
+                if bone_reference not in bone_ids:
+                    add_diagnostic(
+                        "unresolved_reference",
+                        f"unknown bone stable_id {bone_reference!r}",
+                        f"{path}.bone",
+                    )
+            elif isinstance(bone_reference, TemporaryRef):
+                add_diagnostic(
+                    "unresolved_reference",
+                    "temporary bone reference requires an open transaction",
+                    f"{path}.bone",
+                )
+            elif (
+                isinstance(bone_reference, bool)
+                or not isinstance(bone_reference, int)
+                or (bone_reference != -1 and not 0 <= bone_reference < len(model.bones))
+            ):
+                add_diagnostic(
+                    "bone_reference",
+                    "bone reference is outside the model/component",
+                    f"{path}.bone",
+                )
+            group = values.get("collision_group", 0)
+            if (
+                isinstance(group, bool)
+                or not isinstance(group, int)
+                or not 0 <= group <= 15
+            ):
+                add_diagnostic(
+                    "invalid_collision_group",
+                    "collision_group must be in 0..15",
+                    f"{path}.collision_group",
+                )
+            mask = values.get("collision_mask", 0xFFFF)
+            if (
+                isinstance(mask, bool)
+                or not isinstance(mask, int)
+                or not 0 <= mask <= 0xFFFF
+            ):
+                add_diagnostic(
+                    "invalid_collision_mask",
+                    "collision_mask must be in 0..65535",
+                    f"{path}.collision_mask",
+                )
+            selected_shape: RigidBodyShape | None = None
+            for field_name, enum_type in (
+                ("shape", RigidBodyShape),
+                ("physics_mode", RigidBodyPhysMode),
+            ):
+                try:
+                    enum_value = enum_type(values.get(field_name, enum_type(0)))
+                    if field_name == "shape":
+                        selected_shape = cast(RigidBodyShape, enum_value)
+                except (TypeError, ValueError):
+                    add_diagnostic(
+                        "invalid_rigid_body",
+                        f"{field_name} is not supported",
+                        f"{path}.{field_name}",
+                    )
+            if selected_shape is not None:
+                try:
+                    _require_rigid_body_size(
+                        values.get("size", ()), selected_shape, f"{path}.size"
+                    )
+                except PmxTransactionError as exc:
+                    add_diagnostic("invalid_rigid_body", str(exc), f"{path}.size")
+            for field_name in (
+                "mass",
+                "move_damping",
+                "rotation_damping",
+                "repulsion",
+                "friction",
+            ):
+                value = values.get(field_name, 0.0)
+                if (
+                    isinstance(value, bool)
+                    or not isinstance(value, (int, float))
+                    or not math.isfinite(float(value))
+                ):
+                    add_diagnostic(
+                        "invalid_number", "value must be finite", f"{path}.{field_name}"
+                    )
+                elif field_name == "mass" and float(value) < 0:
+                    add_diagnostic(
+                        "invalid_number",
+                        "mass must be non-negative",
+                        f"{path}.{field_name}",
+                    )
+
+        joint_descriptors = list(component.joints)
+        for index, descriptor in enumerate(joint_descriptors):
+            path = f"component.joints[{index}]"
+            values = values_for(descriptor)
+            if values is None:
+                if isinstance(descriptor, PmxJoint):
+                    values = {
+                        "joint": descriptor,
+                        "rigid_body_a": descriptor.rigidbody1_index,
+                        "rigid_body_b": descriptor.rigidbody2_index,
+                        "joint_type": descriptor.joint_type,
+                        "position": descriptor.position,
+                        "rotation": descriptor.rotation,
+                        "position_min": descriptor.position_min,
+                        "position_max": descriptor.position_max,
+                        "rotation_min": descriptor.rotation_min,
+                        "rotation_max": descriptor.rotation_max,
+                        "position_spring": descriptor.position_spring,
+                        "rotation_spring": descriptor.rotation_spring,
+                    }
+                else:
+                    add_diagnostic("invalid_joint", "descriptor is not a Joint", path)
+                    continue
+            stable = values.get("stable_id")
+            if stable is not None:
+                if not isinstance(stable, str) or not stable:
+                    add_diagnostic(
+                        "invalid_stable_id",
+                        "stable_id must be non-empty",
+                        f"{path}.stable_id",
+                    )
+                elif stable in body_ids or stable in component_ids:
+                    add_diagnostic(
+                        "duplicate_stable_id",
+                        f"duplicate stable_id {stable!r}",
+                        f"{path}.stable_id",
+                    )
+                else:
+                    component_ids.add(stable)
+            joint_type = values.get("joint_type", JointType.SPRING6DOF)
+            try:
+                if JointType(joint_type) is not JointType.SPRING6DOF:
+                    raise ValueError
+            except (TypeError, ValueError):
+                add_diagnostic(
+                    "unsupported_joint_type",
+                    "PMX 2.0 components require Spring 6DOF",
+                    f"{path}.joint_type",
+                )
+            for field_name in (
+                "position",
+                "rotation",
+                "position_min",
+                "position_max",
+                "rotation_min",
+                "rotation_max",
+                "position_spring",
+                "rotation_spring",
+            ):
+                finite_vec(values.get(field_name), f"{path}.{field_name}")
+            for minimum_name, maximum_name, label in (
+                ("position_min", "position_max", "position"),
+                ("rotation_min", "rotation_max", "rotation"),
+            ):
+                minimum = values.get(minimum_name)
+                maximum = values.get(maximum_name)
+                if (
+                    isinstance(minimum, Sequence)
+                    and isinstance(maximum, Sequence)
+                    and len(minimum) == len(maximum) == 3
+                ):
+                    for axis, (lower, upper) in enumerate(zip(minimum, maximum)):
+                        if (
+                            isinstance(lower, (int, float))
+                            and isinstance(upper, (int, float))
+                            and lower > upper
+                        ):
+                            add_diagnostic(
+                                "inverted_limit",
+                                f"{label} minimum exceeds maximum",
+                                f"{path}.{minimum_name}[{axis}]",
+                            )
+            for ref_name in ("rigid_body_a", "rigid_body_b"):
+                reference = values.get(ref_name, -1)
+                if isinstance(reference, str):
+                    if reference not in body_ids:
+                        add_diagnostic(
+                            "unresolved_reference",
+                            f"unknown body stable_id {reference!r}",
+                            f"{path}.{ref_name}",
+                        )
+                    else:
+                        referenced_body_ids.add(reference)
+                elif isinstance(reference, TemporaryRef):
+                    add_diagnostic(
+                        "unresolved_reference",
+                        "temporary reference requires an open transaction",
+                        f"{path}.{ref_name}",
+                    )
+                elif (
+                    isinstance(reference, bool)
+                    or not isinstance(reference, int)
+                    or (reference != -1 and not 0 <= reference < len(model.rigidbodies))
+                ):
+                    add_diagnostic(
+                        "rigid_body_reference",
+                        "body reference is outside the model/component",
+                        f"{path}.{ref_name}",
+                    )
+
+        for index, descriptor in enumerate(weight_descriptors):
+            path = f"component.weight_operations[{index}]"
+            values = (
+                dict(descriptor)
+                if isinstance(descriptor, Mapping)
+                else (
+                    {
+                        name: getattr(descriptor, name)
+                        for name in descriptor.__dataclass_fields__  # type: ignore[attr-defined]
+                    }
+                    if hasattr(descriptor, "__dataclass_fields__")
+                    else None
+                )
+            )
+            if values is None:
+                add_diagnostic(
+                    "invalid_weight", "descriptor is not a weight operation", path
+                )
+                continue
+            vertex_reference = values.get("vertex_ref", values.get("vertex_index"))
+            if isinstance(vertex_reference, ExistingIndex):
+                vertex_reference = vertex_reference.index
+            if (
+                isinstance(vertex_reference, bool)
+                or not isinstance(vertex_reference, int)
+                or not 0 <= vertex_reference < len(model.vertices)
+            ):
+                add_diagnostic(
+                    "vertex_reference",
+                    "vertex reference is outside the model",
+                    f"{path}.vertex_ref",
+                )
+            try:
+                mode = WeightMode(values.get("weight_mode"))
+                if mode is WeightMode.QDEF and model.header.version < 2.1:
+                    raise ValueError("QDEF requires PMX 2.1")
+                expected_weights = {
+                    WeightMode.BDEF1: 1,
+                    WeightMode.BDEF2: 2,
+                    WeightMode.BDEF4: 4,
+                    WeightMode.SDEF: 2,
+                    WeightMode.QDEF: 4,
+                }[mode]
+                weights = values.get("weights", ())
+                if (
+                    not isinstance(weights, Sequence)
+                    or isinstance(weights, (str, bytes))
+                    or len(weights) != expected_weights
+                ):
+                    raise ValueError(
+                        f"{mode.name} requires exactly {expected_weights} weight records"
+                    )
+                for pair_index, pair in enumerate(weights):
+                    if (
+                        not isinstance(pair, Sequence)
+                        or isinstance(pair, (str, bytes))
+                        or len(pair) != 2
+                    ):
+                        raise ValueError("weight item must contain bone and value")
+                    bone_reference = pair[0]
+                    if isinstance(bone_reference, ExistingIndex):
+                        bone_reference = bone_reference.index
+                    if isinstance(bone_reference, str):
+                        if bone_reference not in bone_ids:
+                            add_diagnostic(
+                                "unresolved_reference",
+                                f"unknown bone stable_id {bone_reference!r}",
+                                f"{path}.weights[{pair_index}]",
+                            )
+                    elif (
+                        isinstance(bone_reference, bool)
+                        or not isinstance(bone_reference, int)
+                        or (
+                            bone_reference != -1
+                            and not 0 <= bone_reference < len(model.bones)
+                        )
+                    ):
+                        add_diagnostic(
+                            "bone_reference",
+                            "weight bone is outside the model/component",
+                            f"{path}.weights[{pair_index}]",
+                        )
+                    if (
+                        isinstance(pair[1], bool)
+                        or not isinstance(pair[1], (int, float))
+                        or not math.isfinite(float(pair[1]))
+                    ):
+                        add_diagnostic(
+                            "invalid_weight",
+                            "weight value must be finite",
+                            f"{path}.weights[{pair_index}]",
+                        )
+            except (TypeError, ValueError, KeyError) as exc:
+                add_diagnostic("invalid_weight", str(exc), f"{path}.weight_mode")
+
+        policy = dict(component.validation_policy or {})
+        try:
+            max_items = int(policy["max_items"]) if "max_items" in policy else None
+            if (
+                max_items is not None
+                and len(body_descriptors)
+                + len(joint_descriptors)
+                + len(bone_descriptors)
+                + len(weight_descriptors)
+                > max_items
+            ):
+                add_diagnostic(
+                    "component_limit",
+                    "component exceeds validation max_items",
+                    "component",
+                )
+        except (TypeError, ValueError):
+            add_diagnostic(
+                "component_limit",
+                "validation max_items must be an integer",
+                "component.validation_policy.max_items",
+            )
+        if limits is not None and isinstance(limits, PmxInspectionLimits):
+            if (
+                len(body_descriptors)
+                + len(joint_descriptors)
+                + len(bone_descriptors)
+                + len(weight_descriptors)
+                > limits.max_items
+            ):
+                add_diagnostic(
+                    "component_limit",
+                    "component exceeds inspection max_items",
+                    "component",
+                )
+        collision = dict(component.collision_policy or {})
+        allowed = collision.get("allowed_groups", collision.get("collision_groups"))
+        if allowed is not None:
+            try:
+                allowed_set = {
+                    _require_int_range(value, "collision_policy.allowed_groups", 0, 15)
+                    for value in allowed
+                }
+            except (PmxTransactionError, TypeError):
+                add_diagnostic(
+                    "collision_policy",
+                    "allowed_groups must contain values in 0..15",
+                    "component.collision_policy",
+                )
+            else:
+                for index, descriptor in enumerate(body_descriptors):
+                    values = values_for(descriptor)
+                    if (
+                        values is not None
+                        and values.get("collision_group", 0) not in allowed_set
+                    ):
+                        add_diagnostic(
+                            "collision_policy",
+                            "body collision_group is not allowed",
+                            f"component.bodies[{index}].collision_group",
+                        )
+        if body_ids - referenced_body_ids and not policy.get("allow_orphans", False):
+            add_diagnostic(
+                "orphan_rigid_body",
+                "component contains a body not referenced by a Joint",
+                "component.rigid_bodies",
+            )
+        return tuple(diagnostics)
+
+    connected: set[int] = set()
+    for joint_index in joint_indices:
+        joint = model.joints[joint_index]
+        if model.header.version < 2.1 and joint.joint_type is not JointType.SPRING6DOF:
+            diagnostics.append(
+                PmxDiagnostic(
+                    "error",
+                    "unsupported_joint_type",
+                    "PMX 2.0 components require Spring 6DOF",
+                    f"joints[{joint_index}].joint_type",
+                    action_required=True,
+                )
+            )
+        for field_name in ("rigidbody1_index", "rigidbody2_index"):
+            value = getattr(joint, field_name)
+            if value != -1:
+                connected.add(value)
+                if not 0 <= value < len(model.rigidbodies):
+                    diagnostics.append(
+                        PmxDiagnostic(
+                            "error",
+                            "rigid_body_reference",
+                            f"{field_name}={value} is outside the model",
+                            f"joints[{joint_index}].{field_name}",
+                            action_required=True,
+                        )
+                    )
+        for axis, (lower, upper) in enumerate(
+            zip(joint.position_min, joint.position_max)
+        ):
+            if lower > upper:
+                diagnostics.append(
+                    PmxDiagnostic(
+                        "error",
+                        "inverted_limit",
+                        "position minimum exceeds maximum",
+                        f"joints[{joint_index}].position_limits[{axis}]",
+                        action_required=True,
+                    )
+                )
+        for axis, (lower, upper) in enumerate(
+            zip(joint.rotation_min, joint.rotation_max)
+        ):
+            if lower > upper:
+                diagnostics.append(
+                    PmxDiagnostic(
+                        "error",
+                        "inverted_limit",
+                        "rotation minimum exceeds maximum",
+                        f"joints[{joint_index}].rotation_limits[{axis}]",
+                        action_required=True,
+                    )
+                )
+
+    if body_indices - connected:
+        diagnostics.append(
+            PmxDiagnostic(
+                "error",
+                "orphan_rigid_body",
+                "component contains a rigid body not connected to a Joint",
+                "component.rigid_bodies",
+                action_required=True,
+            )
+        )
+    if limits is not None and isinstance(limits, PmxInspectionLimits):
+        if len(body_indices) + len(joint_indices) > limits.max_items:
+            diagnostics.append(
+                PmxDiagnostic(
+                    "error",
+                    "component_limit",
+                    "component exceeds inspection max_items",
+                    "component",
+                    action_required=True,
+                )
+            )
+    return tuple(diagnostics)
+
+
 __all__ = [
+    "ExistingIndex",
+    "PmxExistingIndex",
+    "TemporaryRef",
+    "PmxTemporaryRef",
+    "AddedRigidBodyRef",
+    "AddedBoneRef",
+    "AddedJointRef",
+    "PhysicsBodySpec",
+    "PhysicsJointSpec",
+    "PhysicsBoneRequest",
+    "PhysicsWeightOperation",
+    "PhysicsComponentSpec",
+    "PhysicsComponentResult",
+    "PmxIndexMap",
     "PmxEditTransaction",
     "PmxTransactionResult",
+    "validate_physics_component",
     "edit_pmx",
 ]

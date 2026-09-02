@@ -174,6 +174,17 @@ insertion/deletion, global index renumbering, and PMX 2.1-specific high-level
 editing remain unsupported; `preserve_layout` also remains unsupported.
 Lossless mode never silently falls back to canonical output.
 
+Legacy fixed-width consumers can migrate one allowlisted operation at a time
+without adding a runtime dependency in this package. Objects that provide the
+existing `PatchRecord.to_dict()` shape are accepted directly. Use
+`write_legacy_patches(..., mode="dual")` to require byte-for-byte agreement
+between the old algorithm and the registered `PmxDocument` engine before an
+atomic output, then change the explicit mode to `document` for single-write
+cutover. `legacy` remains the rollback mode. All modes reject the source path
+and existing targets unless overwrite is explicitly allowed. The current
+allowlist remains PMX 2.0 `bones[*].parent_index`; other Rebuilder patch
+families fail closed pending field-span and semantic approval.
+
 `PmxBoneEditor` additionally supports all PMX 2.0 fields of existing Bone
 records: variable-length names, position/parent/deform layer, basic flags, both
 tail modes, inheritance, fixed/local axes, external parent, and IK links/limits.
@@ -306,6 +317,8 @@ class VpdPose:
 | `write_pmx(document, path, mode="lossless_patch")` | Audited fixed-field patch |
 | `adapt_legacy_patches(document, records)` | Map approved legacy fixed-width records |
 | `dual_write_legacy_patches(document, records)` | Compare legacy and lossless outputs |
+| `verify_legacy_patch_engines(document, records)` | Compare legacy and document engines without a mirrored model edit |
+| `write_legacy_patches(document, records, path, mode="dual")` | Atomically run the legacy/dual/document migration stage |
 | `load_vpd(path)` | Load VPD file |
 | `save_vpd(pose, path)` | Save VPD file |
 | `load(path)` | Auto-detect and load |

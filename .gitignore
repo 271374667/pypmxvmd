@@ -38,9 +38,11 @@ Thumbs.db
 /tests/data/test_models/
 /tests/data/test_vmds/
 
-# Internal development Markdown requires explicit per-commit approval.
-/.agents/*.md
-/.agents/**/*.md
+# Agent instructions and internal development files are intentionally versioned:
+# AGENTS.md and .agents/ are committed so the knowledge base travels with the repo.
+# They are NOT shipped in the distribution package (see pyproject.toml / MANIFEST.in).
+
+# Internal project documentation requires explicit per-commit approval.
 /docs/*.md
 /docs/**/*.md
 !/docs/API.md
@@ -63,3 +65,7 @@ Thumbs.db
 /tests/test_pose.vpd
 /tests/test_vmd.txt
 /tests/test_vpd.txt
+temp
+
+# Build & run outputs are consolidated under outputs/ (see .agents/rules/13)
+outputs/

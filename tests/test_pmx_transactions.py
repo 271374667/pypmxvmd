@@ -136,6 +136,32 @@ def test_transaction_exposes_existing_bone_for_validated_modification():
     assert transaction.result.model.bones[0].position == pytest.approx([1.0, 2.0, 3.0])
 
 
+def test_transaction_texture_updates_keep_material_paths_in_sync():
+    model = _model("material")
+    model.header.version = 2.0
+    model.textures = ["diffuse.png", "sphere.sph"]
+    material = model.materials[0]
+    material.texture_index = 0
+    material.texture_path = "diffuse.png"
+    material.sphere_texture_index = 1
+    material.sphere_path = "sphere.sph"
+
+    with pypmxvmd.edit_pmx(model) as transaction:
+        transaction.update_material_texture(
+            0,
+            texture_index=1,
+            sphere_texture_index=-1,
+            sphere_mode=0,
+        )
+
+    assert transaction.result is not None
+    updated = transaction.result.model.materials[0]
+    assert updated.texture_index == 1
+    assert updated.texture_path == "sphere.sph"
+    assert updated.sphere_texture_index == -1
+    assert updated.sphere_path == ""
+
+
 def test_transaction_explicit_weight_layouts_are_supported():
     model = _model("weights")
     with pypmxvmd.edit_pmx(model) as transaction:

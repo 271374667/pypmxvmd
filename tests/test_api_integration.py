@@ -12,6 +12,12 @@ PUBLIC_FUNCTIONS = (
     "load_pmx_document",
     "save_pmx",
     "write_pmx",
+    "adapt_legacy_patches",
+    "dual_write_legacy_patches",
+    "verify_legacy_patch_engines",
+    "write_legacy_patches",
+    "edit_pmx",
+    "validate_physics_component",
     "load_vpd",
     "save_vpd",
     "load",
@@ -23,6 +29,11 @@ def test_public_binary_api_is_exported():
     for name in PUBLIC_FUNCTIONS:
         assert callable(getattr(pypmxvmd, name))
     assert issubclass(pypmxvmd.PmxValidationError, ValueError)
+    assert pypmxvmd.PhysicsComponentSpec
+    assert pypmxvmd.PmxIndexMap
+    assert pypmxvmd.PmxFieldSpan
+    assert pypmxvmd.SemanticPatch
+    assert pypmxvmd.ExistingIndex(0).index == 0
 
 
 def test_vmd_public_api_roundtrip(tmp_path, sample_vmd_motion):

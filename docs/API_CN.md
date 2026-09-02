@@ -175,6 +175,15 @@ record 中
 另用于下文 W11a-W11d 事务，新增的四类 span 作为 W12 源证据。Soft Body record
 仍未登记高层编辑。
 
+`document.field_span(section, index, field)` 是跨项目迁移使用的语义定位接口，返回
+`PmxFieldSpan`，其中包含字节偏移、长度、section、记录索引、字段名、源文件 SHA-256
+和精确小端编码。未知字段或变长字段会抛出 `PmxPatchError`，不会猜测 offset。
+
+`semantic_patch(before_model, after_model, operation_id=None)` 会为每个变化的模型字段返回
+JSON 可记录的 `SemanticPatch`。当 `before_model` 是 `PmxDocument` 时，只有已登记且与源字节
+一致的定长 span 才标记为可 lossless patch；仅有模型或集合变化会明确标记为 canonical-only。
+`old_value`、`new_value`、`canonical_reason` 和可选的 operation ID 可直接用于跨项目迁移报告。
+
 ```python
 document = pypmxvmd.load_pmx_document("model.pmx")
 span = document.span_for("bones[0].deform_layer")
@@ -188,7 +197,8 @@ lossless 写入会在落盘前验证模型、`before` 字节、边界、等长�
 
 #### W10 legacy 定长补丁适配层
 
-`LegacyPatchRecord` 是旧 PMX 工具输出的定长补丁结构，可直接序列化为 JSON。
+`LegacyPatchRecord` 是旧 PMX 工具输出的定长补丁结构，可直接序列化为 JSON。适配层也接受
+带 `to_dict()` 方法且不需要安装时依赖的对象，包括当前 PmxPhysicsRebuilder 的 `PatchRecord`。
 `adapt_legacy_patches()` 只把记录映射到 `PmxDocument` 已登记且完全匹配的字段；默认白名单为
 PMX 2.0 的 `bones[*].parent_index`，用于首批腕 IK parent 兼容迁移。适配层不导入旧工具运行时，
 会拒绝未知偏移、`before` 不匹配、变长/重叠补丁、白名单外字段和 PMX 2.1 输入。
@@ -205,6 +215,29 @@ assert audit.outputs_match
 
 `dual_write_legacy_patches()` 返回补丁元数据及 source/output SHA-256。旧式原始补丁结果与
 `PmxDocument.encode_lossless()` 不一致时抛出 `PmxPatchError`；该内存比较函数不会创建目标文件。
+
+如果上层工具仍维护独立语义模型，可用 `verify_legacy_patch_engines()` 比较旧式原始算法与
+已登记的 document patch engine，无需先同步修改 `document.model`。随后用
+`write_legacy_patches()` 进行分阶段切换：
+
+```python
+document = pypmxvmd.load_pmx_document("model.pmx")
+result = pypmxvmd.write_legacy_patches(
+    document,
+    rebuilder_patch_records,  # mapping 或提供 PatchRecord.to_dict() 的对象
+    "model-repaired.pmx",
+    mode="dual",              # legacy -> dual -> document
+)
+```
+
+- `legacy`：在全部适配校验后执行旧定长算法，并严格重读输出。
+- `dual`（默认）：要求旧算法和 document engine 逐字节一致，再原子写出 document 结果。
+- `document`：单写切换，只调用新 engine，不再运行旧算法。
+
+所有模式都拒绝覆盖 source；已有输出默认也拒绝覆盖，只有显式 `overwrite=True` 才允许原子
+替换。消费方至少保留一个版本的 `legacy` 回滚设置。首批发布仍只开放 PMX 2.0 Bone parent；
+顶点权重、变长 record、PMX 2.1 和其他 Rebuilder 补丁族在各自 span 与语义比较获批前继续
+fail closed。
 
 ---
 
@@ -397,6 +430,64 @@ with pypmxvmd.edit_pmx("body.pmx", output_path="skirt.pmx") as tx:
     )
     tx.merge_part("clothes.pmx")
 ```
+
+PMX 2.0 物理组装新增 `add_rigid_body()`、`add_spring6dof_joint()` 和
+`add_physics_component()`。低层追加入口接受既有索引、事务临时引用或 stable ID，返回
+`AddedRigidBodyRef` / `AddedJointRef`；提交前 `final_index` 为 `None`，提交后填入最终 PMX
+索引。组件使用 `PhysicsComponentSpec` 描述锚刚体、动态刚体、Spring 6DOF Joint，以及
+可选的骨骼请求和顶点权重操作：
+
+```python
+from pypmxvmd.common.pmx import RigidBodyPhysMode
+
+component = pypmxvmd.PhysicsComponentSpec(
+    anchor_bodies=(
+        pypmxvmd.PhysicsBodySpec(
+            name_jp="左脚アンカー", bone=12,
+            physics_mode=RigidBodyPhysMode.BONE,
+            stable_id="leg:left:anchor",
+        ),
+    ),
+    dynamic_bodies=(
+        pypmxvmd.PhysicsBodySpec(
+            name_jp="左脚", bone=13, stable_id="leg:left:dynamic"
+        ),
+    ),
+    joints=(
+        pypmxvmd.PhysicsJointSpec(
+            rigid_body_a="leg:left:anchor",
+            rigid_body_b="leg:left:dynamic",
+            stable_id="leg:left:joint",
+        ),
+    ),
+)
+
+with pypmxvmd.edit_pmx("input.pmx", output_path="candidate.pmx") as tx:
+    physics = tx.add_physics_component(
+        component,
+        stable_id="component:leg:left",
+        region="leg",
+        side="left",
+        confidence="confirmed",
+    )
+
+assert tx.result.index_map.index_for("leg:left:dynamic") == 1
+assert pypmxvmd.validate_physics_component(tx.result.model, physics) == ()
+```
+
+组件追加在打开的事务内原子执行：非有限值、越界字段、非正形状尺寸、无法解析或重复的
+stable ID、倒置限位、碰撞策略冲突和组件孤立记录都会恢复事务副本；即使调用方捕获异常，
+也不会残留半成品。首版正式边界为 PMX 2.0 + Spring 6DOF，不会把 PMX 2.1 其他 Joint
+类型静默降级。`PmxTransactionResult.index_map` 对追加场景保留既有记录恒等映射，并提供
+新增 stable ID 到最终索引的反查；canonical 写出会重新计算全部 header 索引宽度后再
+strict reparse。
+
+跨项目适配需要明确表达既有索引时可使用 `ExistingIndex(index)`；为保持兼容，原始整数仍然接受。
+
+统一修改入口 `update_rigid_body()`、`update_joint()`、`update_bone()`、
+`set_vertex_weight()` 和 `update_material_texture()` 复用事务的 finite/range/reference
+校验。`validate_physics_component()` 只检查结构与数值，不代表 Bullet 或目标播放器中的
+运行时物理已经通过。
 
 `add_bone()`/`append_bone()` 追加骨骼并返回新索引；`bone(index)` 返回事务副本中的
 既有骨骼，可在同一个 `with` 块内修改其字段，最终提交会统一验证条件字段与引用。

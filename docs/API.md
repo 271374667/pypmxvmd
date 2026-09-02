@@ -157,9 +157,23 @@ used as W12 source evidence. Soft Body records are not registered for editing.
 ```python
 document = pypmxvmd.load_pmx_document("model.pmx")
 span = document.span_for("bones[0].deform_layer")
+consumer_span = document.field_span("bones", 0, "deform_layer")
 document.model.bones[0].deform_layer = 2
 pypmxvmd.save_pmx(document, "patched.pmx", mode="lossless_patch")
 ```
+
+`field_span(section, index, field)` is the consumer-oriented locator used during
+legacy migration. It returns a `PmxFieldSpan` with byte offset/size, section,
+record index, field name, source SHA-256, and the exact little-endian encoding.
+Unknown or variable-width fields raise `PmxPatchError`; the method never guesses
+an offset.
+
+`semantic_patch(before_model, after_model, operation_id=None)` returns JSON-safe
+`SemanticPatch` entries for every changed model field. Passing a `PmxDocument` as
+the before value enables lossless support only when its registered span matches
+the source bytes; model-only comparisons and collection changes are marked
+canonical-only. `old_value`, `new_value`, `canonical_reason`, and the optional
+operation ID are intended for cross-project migration reports.
 
 Lossless writing checks the model, exact `before` bytes, source bounds, fixed
 length, non-overlap and registered field type before writing. It then strict-
@@ -170,7 +184,9 @@ the target is created or replaced.
 #### W10 legacy fixed-width patch bridge
 
 `LegacyPatchRecord` is a JSON-safe description of a same-length patch emitted
-by an older PMX tool. `adapt_legacy_patches()` maps records only to exact
+by an older PMX tool. The bridge also accepts a dependency-free object with a
+`to_dict()` method, including the current PmxPhysicsRebuilder `PatchRecord`.
+`adapt_legacy_patches()` maps records only to exact
 registered `PmxDocument` spans; the default allowlist is
 `bones[*].parent_index` for PMX 2.0, which covers the initial arm-IK parent
 compatibility migration. It does not import the legacy tool's runtime and
@@ -192,6 +208,36 @@ assert audit.outputs_match
 digests. A mismatch between raw legacy patching and
 `PmxDocument.encode_lossless()` raises `PmxPatchError`; no target file is
 created by this in-memory comparison.
+
+For an integration that still owns a separate semantic model,
+`verify_legacy_patch_engines()` compares the raw legacy algorithm with the
+registered document patch engine without requiring a mirrored edit to
+`document.model`. `write_legacy_patches()` then provides the staged writer
+switch:
+
+```python
+document = pypmxvmd.load_pmx_document("model.pmx")
+result = pypmxvmd.write_legacy_patches(
+    document,
+    rebuilder_patch_records,  # mappings or PatchRecord.to_dict() providers
+    "model-repaired.pmx",
+    mode="dual",              # legacy -> dual -> document
+)
+```
+
+- `legacy` applies the validated old fixed-width algorithm and strict-reparses
+  its output.
+- `dual` (the default) requires byte-for-byte agreement with the document
+  engine, then atomically writes the document-engine result.
+- `document` is the single-write cutover and does not invoke the raw legacy
+  algorithm.
+
+Every mode rejects the source path. Existing outputs are also rejected unless
+`overwrite=True`; failures occur before atomic replacement. Keep `legacy` as
+the rollback setting for at least one consumer release. The initial release
+still accepts only PMX 2.0 Bone parent fields; vertex weights, variable-length
+records, PMX 2.1, and other Rebuilder patch families remain fail-closed until
+their spans and semantic comparisons are separately approved.
 
 ---
 
@@ -413,6 +459,71 @@ with pypmxvmd.edit_pmx("body.pmx", output_path="skirt.pmx") as tx:
 result = tx.result
 assert result is not None
 ```
+
+For PMX 2.0 physics assembly, transactions also provide
+`add_rigid_body()`, `add_spring6dof_joint()`, and
+`add_physics_component()`. The low-level append methods accept existing indexes,
+transaction-local references, or stable IDs and return `AddedRigidBodyRef` /
+`AddedJointRef`. Their `final_index` is populated after commit. A component uses
+`PhysicsComponentSpec` with anchor/dynamic bodies, Spring 6DOF Joints, optional
+bone requests and vertex-weight operations:
+
+```python
+from pypmxvmd.common.pmx import RigidBodyPhysMode
+
+component = pypmxvmd.PhysicsComponentSpec(
+    anchor_bodies=(
+        pypmxvmd.PhysicsBodySpec(
+            name_jp="左脚アンカー", bone=12,
+            physics_mode=RigidBodyPhysMode.BONE,
+            stable_id="leg:left:anchor",
+        ),
+    ),
+    dynamic_bodies=(
+        pypmxvmd.PhysicsBodySpec(
+            name_jp="左脚", bone=13, stable_id="leg:left:dynamic"
+        ),
+    ),
+    joints=(
+        pypmxvmd.PhysicsJointSpec(
+            rigid_body_a="leg:left:anchor",
+            rigid_body_b="leg:left:dynamic",
+            stable_id="leg:left:joint",
+        ),
+    ),
+)
+
+with pypmxvmd.edit_pmx("input.pmx", output_path="candidate.pmx") as tx:
+    physics = tx.add_physics_component(
+        component,
+        stable_id="component:leg:left",
+        region="leg",
+        side="left",
+        confidence="confirmed",
+    )
+
+assert tx.result.index_map.index_for("leg:left:dynamic") == 1
+assert pypmxvmd.validate_physics_component(tx.result.model, physics) == ()
+```
+
+Component addition is atomic inside the open transaction: invalid finite/range
+values, non-positive shape dimensions, unresolved or duplicate stable IDs,
+inverted limits, collision-policy conflicts, and orphan component records restore
+the transaction-local model even if the caller catches the exception. The first
+formal contract is PMX 2.0 plus Spring 6DOF; unsupported PMX 2.1 Joint types are
+not downgraded. `PmxTransactionResult.index_map` contains identity mappings for
+pre-existing append-only records and a stable-ID-to-final-index mapping for all
+new records. Canonical encoding recalculates every header index width before the
+strict reparse.
+
+Use `ExistingIndex(index)` when an integration wants to make an existing-index
+reference explicit; raw integers remain accepted for compatibility.
+
+The unified mutation methods `update_rigid_body()`, `update_joint()`,
+`update_bone()`, `set_vertex_weight()`, and `update_material_texture()` reuse the
+transaction's finite/range/reference checks. `validate_physics_component()` is a
+structural and numeric audit only; it does not claim Bullet or target-player
+runtime behavior.
 
 `add_bone()`/`append_bone()` append a validated Bone and return its index.
 `bone(index)` returns the transaction-local Bone so existing fields can be

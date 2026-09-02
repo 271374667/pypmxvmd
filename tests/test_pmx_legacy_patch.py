@@ -1,6 +1,7 @@
 """W10 legacy fixed-width patch bridge and dual-write contracts."""
 
 import struct
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,24 @@ from pypmxvmd.common.pmx import LegacyPatchRecord, PmxPatchError
 from tests.test_corpus_parsers import corpus_cases
 from tests.test_pmx_integrity import _minimal_complete_pmx21_bytes
 from tests.test_pmx_sections_reader import _pmx20_all_sections
+
+
+@dataclass(slots=True)
+class _RebuilderPatchRecord:
+    """Mirror the dependency-free PatchRecord contract used by Rebuilder."""
+
+    offset: int
+    before: bytes
+    after: bytes
+    description: str
+
+    def to_dict(self):
+        return {
+            "offset": self.offset,
+            "before_hex": self.before.hex(),
+            "after_hex": self.after.hex(),
+            "description": self.description,
+        }
 
 
 def _document(tmp_path: Path, *, index_size: int = 1):
@@ -166,6 +185,101 @@ def test_legacy_bone_parent_helper_rejects_negative_bone_index(tmp_path):
 
     with pytest.raises(ValueError, match="cannot be negative"):
         pypmxvmd.make_legacy_bone_parent_patch(document, -1, -1)
+
+
+def test_rebuilder_record_protocol_can_be_verified_without_runtime_dependency(tmp_path):
+    document = _document(tmp_path)
+    legacy = pypmxvmd.make_legacy_bone_parent_patch(document, 1, -1)
+    rebuilder_record = _RebuilderPatchRecord(
+        offset=legacy.offset,
+        before=legacy.before,
+        after=legacy.after,
+        description=legacy.description,
+    )
+
+    audit = pypmxvmd.verify_legacy_patch_engines(document, [rebuilder_record])
+
+    assert audit.outputs_match
+    assert audit.field_paths == ("bones[1].parent_index",)
+    assert audit.legacy_bytes == audit.document_bytes
+    assert audit.output_sha256 != audit.source_sha256
+    assert audit.to_dict()["outputs_match"] is True
+
+
+@pytest.mark.parametrize("mode", ["legacy", "dual", "document"])
+def test_write_legacy_patches_supports_staged_engine_modes(tmp_path, mode):
+    document = _document(tmp_path)
+    legacy = pypmxvmd.make_legacy_bone_parent_patch(document, 1, -1)
+    rebuilder_record = _RebuilderPatchRecord(
+        offset=legacy.offset,
+        before=legacy.before,
+        after=legacy.after,
+        description=legacy.description,
+    )
+    target = tmp_path / f"{mode}.pmx"
+
+    result = pypmxvmd.write_legacy_patches(
+        document,
+        [rebuilder_record],
+        target,
+        mode=mode,
+    )
+
+    assert result.mode == mode
+    assert result.field_paths == ("bones[1].parent_index",)
+    assert result.dual_write_verified is (mode == "dual")
+    assert result.output_sha256 != result.source_sha256
+    assert result.to_dict()["output_path"] == str(target.resolve())
+    assert pypmxvmd.load_pmx(target).bones[1].parent_index == -1
+
+
+def test_write_legacy_patches_protects_source_and_existing_output(tmp_path):
+    document = _document(tmp_path)
+    legacy = pypmxvmd.make_legacy_bone_parent_patch(document, 1, -1)
+
+    with pytest.raises(PmxPatchError, match="source asset"):
+        pypmxvmd.write_legacy_patches(
+            document,
+            [legacy],
+            document.source_path,
+        )
+
+    target = tmp_path / "existing.pmx"
+    target.write_bytes(b"keep")
+    with pytest.raises(PmxPatchError, match="already exists"):
+        pypmxvmd.write_legacy_patches(document, [legacy], target)
+    assert target.read_bytes() == b"keep"
+
+    result = pypmxvmd.write_legacy_patches(
+        document,
+        [legacy],
+        target,
+        overwrite=True,
+    )
+    assert result.output_path == target.resolve()
+    assert pypmxvmd.load_pmx(target).bones[1].parent_index == -1
+
+
+def test_write_legacy_patches_rejects_unknown_mode_before_creating_target(tmp_path):
+    document = _document(tmp_path)
+    legacy = pypmxvmd.make_legacy_bone_parent_patch(document, 1, -1)
+    target = tmp_path / "unknown.pmx"
+
+    with pytest.raises(ValueError, match="legacy, dual, or document"):
+        pypmxvmd.write_legacy_patches(document, [legacy], target, mode="canonical")
+
+    assert not target.exists()
+
+
+def test_legacy_record_provider_must_return_a_mapping(tmp_path):
+    document = _document(tmp_path)
+
+    class InvalidProvider:
+        def to_dict(self):
+            return None
+
+    with pytest.raises(TypeError, match="to_dict.*mapping"):
+        pypmxvmd.adapt_legacy_patches(document, [InvalidProvider()])
 
 
 @pytest.mark.corpus

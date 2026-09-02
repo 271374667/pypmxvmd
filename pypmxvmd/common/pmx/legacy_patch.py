@@ -11,13 +11,24 @@ import hashlib
 import re
 from dataclasses import dataclass
 from math import isfinite
-from typing import Any, Iterable, Mapping, Sequence
+from pathlib import Path
+from typing import Any, Iterable, Literal, Mapping, Protocol, Sequence, TypeAlias
 
 from pypmxvmd.common.pmx.document import BinaryPatch, BinarySpan, PmxDocument
 from pypmxvmd.common.pmx.errors import PmxPatchError
 
 DEFAULT_LEGACY_FIELD_PATTERNS = ("bones[*].parent_index",)
 """The first legacy operation supported by the adapter."""
+
+LegacyPatchWriteMode: TypeAlias = Literal["legacy", "dual", "document"]
+
+
+class LegacyPatchProvider(Protocol):
+    """Structural input contract used by optional legacy-tool integrations."""
+
+    def to_dict(self) -> Mapping[str, Any]:
+        """Return the serialized legacy patch record."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +97,11 @@ class LegacyPatchRecord:
     from_dict = from_mapping
 
 
+LegacyPatchInput: TypeAlias = (
+    LegacyPatchRecord | Mapping[str, Any] | LegacyPatchProvider
+)
+
+
 @dataclass(frozen=True, slots=True)
 class LegacyPatchAudit:
     """Evidence produced by a successful legacy/new dual-write comparison."""
@@ -123,6 +139,59 @@ class LegacyPatchAudit:
         }
 
 
+@dataclass(frozen=True, slots=True)
+class LegacyPatchEngineAudit:
+    """Evidence that raw legacy and registered document patching agree."""
+
+    patches: tuple[BinaryPatch, ...]
+    field_paths: tuple[str, ...]
+    legacy_bytes: bytes
+    document_bytes: bytes
+    source_sha256: str
+    output_sha256: str
+    pmx_version: float
+
+    @property
+    def outputs_match(self) -> bool:
+        return self.legacy_bytes == self.document_bytes
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "patches": [_patch_to_dict(patch) for patch in self.patches],
+            "field_paths": list(self.field_paths),
+            "source_sha256": self.source_sha256,
+            "output_sha256": self.output_sha256,
+            "pmx_version": self.pmx_version,
+            "outputs_match": self.outputs_match,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class LegacyPatchWriteResult:
+    """Audit metadata for one atomic staged-migration write."""
+
+    output_path: Path
+    mode: LegacyPatchWriteMode
+    patches: tuple[BinaryPatch, ...]
+    field_paths: tuple[str, ...]
+    source_sha256: str
+    output_sha256: str
+    pmx_version: float
+    dual_write_verified: bool
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "output_path": str(self.output_path),
+            "mode": self.mode,
+            "patches": [_patch_to_dict(patch) for patch in self.patches],
+            "field_paths": list(self.field_paths),
+            "source_sha256": self.source_sha256,
+            "output_sha256": self.output_sha256,
+            "pmx_version": self.pmx_version,
+            "dual_write_verified": self.dual_write_verified,
+        }
+
+
 class PmxLegacyPatchAdapter:
     """Map fixed-width legacy records to registered :class:`PmxDocument` fields."""
 
@@ -152,9 +221,7 @@ class PmxLegacyPatchAdapter:
         self.allowed_field_patterns = patterns
         self.allowed_versions = tuple(float(item) for item in versions)
 
-    def adapt(
-        self, records: Iterable[LegacyPatchRecord | Mapping[str, Any]]
-    ) -> tuple[BinaryPatch, ...]:
+    def adapt(self, records: Iterable[LegacyPatchInput]) -> tuple[BinaryPatch, ...]:
         """Validate records and map them to exact registered fixed-width spans."""
         self._check_version()
         normalized = _normalize_records(records)
@@ -177,13 +244,11 @@ class PmxLegacyPatchAdapter:
         _ensure_non_overlapping(patches)
         return tuple(patches)
 
-    def apply(self, records: Iterable[LegacyPatchRecord | Mapping[str, Any]]) -> bytes:
+    def apply(self, records: Iterable[LegacyPatchInput]) -> bytes:
         """Apply adapted patches through the document's strict reparse path."""
-        return self.document.apply_patches(self.adapt(records))
+        return bytes(self.document.apply_patches(self.adapt(records)))
 
-    def dual_write(
-        self, records: Iterable[LegacyPatchRecord | Mapping[str, Any]]
-    ) -> LegacyPatchAudit:
+    def dual_write(self, records: Iterable[LegacyPatchInput]) -> LegacyPatchAudit:
         """Compare raw legacy patching with ``PmxDocument.encode_lossless()``.
 
         The document model must already contain the intended field values.  If
@@ -211,6 +276,34 @@ class PmxLegacyPatchAdapter:
             lossless_bytes=lossless_bytes,
             source_sha256=hashlib.sha256(self.document.source_bytes).hexdigest(),
             output_sha256=hashlib.sha256(lossless_bytes).hexdigest(),
+            pmx_version=float(self.document.model.header.version),
+        )
+
+    def verify_engines(
+        self, records: Iterable[LegacyPatchInput]
+    ) -> LegacyPatchEngineAudit:
+        """Compare raw legacy bytes with the registered document patch engine.
+
+        Unlike :meth:`dual_write`, this migration check does not require the
+        caller to mirror the legacy edit into ``document.model``.  It verifies
+        that every record maps to an allowlisted fixed-width semantic span,
+        then strict-reparses the document-engine output.
+        """
+        normalized = _normalize_records(records)
+        patches = self.adapt(normalized)
+        legacy_bytes = _apply_raw_records(self.document.source_bytes, normalized)
+        document_bytes = self.document.apply_patches(patches)
+        if document_bytes != legacy_bytes:
+            raise PmxPatchError(
+                "Legacy patch output differs from the document patch engine"
+            )
+        return LegacyPatchEngineAudit(
+            patches=patches,
+            field_paths=tuple(_field_path_for_patch(patches, self.document)),
+            legacy_bytes=legacy_bytes,
+            document_bytes=document_bytes,
+            source_sha256=hashlib.sha256(self.document.source_bytes).hexdigest(),
+            output_sha256=hashlib.sha256(document_bytes).hexdigest(),
             pmx_version=float(self.document.model.header.version),
         )
 
@@ -250,13 +343,13 @@ class PmxLegacyPatchAdapter:
                     offset=record.offset,
                 )
             return span
-        span = spans_by_range.get((record.offset, end))
-        if span is None:
+        matched_span = spans_by_range.get((record.offset, end))
+        if matched_span is None:
             raise PmxPatchError(
                 "Legacy patch range is not a registered fixed-width field",
                 offset=record.offset,
             )
-        return span
+        return matched_span
 
     def _validate_record(self, record: LegacyPatchRecord, span: BinarySpan) -> None:
         field_path = str(span.field_path)
@@ -288,7 +381,7 @@ class PmxLegacyPatchAdapter:
 
 def adapt_legacy_patches(
     document: PmxDocument,
-    records: Iterable[LegacyPatchRecord | Mapping[str, Any]],
+    records: Iterable[LegacyPatchInput],
     *,
     allowed_field_patterns: Iterable[str] = DEFAULT_LEGACY_FIELD_PATTERNS,
     allowed_versions: Iterable[float] = (2.0,),
@@ -303,7 +396,7 @@ def adapt_legacy_patches(
 
 def dual_write_legacy_patches(
     document: PmxDocument,
-    records: Iterable[LegacyPatchRecord | Mapping[str, Any]],
+    records: Iterable[LegacyPatchInput],
     *,
     allowed_field_patterns: Iterable[str] = DEFAULT_LEGACY_FIELD_PATTERNS,
     allowed_versions: Iterable[float] = (2.0,),
@@ -314,6 +407,84 @@ def dual_write_legacy_patches(
         allowed_field_patterns=allowed_field_patterns,
         allowed_versions=allowed_versions,
     ).dual_write(records)
+
+
+def verify_legacy_patch_engines(
+    document: PmxDocument,
+    records: Iterable[LegacyPatchInput],
+    *,
+    allowed_field_patterns: Iterable[str] = DEFAULT_LEGACY_FIELD_PATTERNS,
+    allowed_versions: Iterable[float] = (2.0,),
+) -> LegacyPatchEngineAudit:
+    """Verify legacy records against the document engine without a model edit."""
+    return PmxLegacyPatchAdapter(
+        document,
+        allowed_field_patterns=allowed_field_patterns,
+        allowed_versions=allowed_versions,
+    ).verify_engines(records)
+
+
+def write_legacy_patches(
+    document: PmxDocument,
+    records: Iterable[LegacyPatchInput],
+    file_path: str | Path,
+    *,
+    mode: LegacyPatchWriteMode = "dual",
+    overwrite: bool = False,
+    allowed_field_patterns: Iterable[str] = DEFAULT_LEGACY_FIELD_PATTERNS,
+    allowed_versions: Iterable[float] = (2.0,),
+) -> LegacyPatchWriteResult:
+    """Atomically write one explicit stage of a legacy-engine migration.
+
+    ``legacy`` uses the old same-length byte replacement algorithm after all
+    adapter checks. ``dual`` compares that output with the registered document
+    engine before writing. ``document`` is the single-write cutover and never
+    invokes the raw legacy algorithm.  No mode may overwrite the source asset;
+    an existing output also requires ``overwrite=True``.
+    """
+    if mode not in ("legacy", "dual", "document"):
+        raise ValueError("legacy patch mode must be legacy, dual, or document")
+    if type(overwrite) is not bool:
+        raise TypeError("overwrite must be a bool")
+    target = Path(file_path).expanduser().resolve()
+    if document.source_path is not None and target == document.source_path:
+        raise PmxPatchError("A legacy patch write cannot overwrite its source asset")
+    if target.exists() and not overwrite:
+        raise PmxPatchError(f"Legacy patch output already exists: {target}")
+
+    adapter = PmxLegacyPatchAdapter(
+        document,
+        allowed_field_patterns=allowed_field_patterns,
+        allowed_versions=allowed_versions,
+    )
+    normalized = _normalize_records(records)
+    patches = adapter.adapt(normalized)
+    field_paths = tuple(_field_path_for_patch(patches, document))
+    dual_write_verified = False
+
+    if mode == "legacy":
+        output_bytes = _apply_raw_records(document.source_bytes, normalized)
+        document.strict_reparse(output_bytes)
+    elif mode == "dual":
+        audit = adapter.verify_engines(normalized)
+        output_bytes = audit.document_bytes
+        dual_write_verified = True
+    else:
+        output_bytes = document.apply_patches(patches)
+
+    from pypmxvmd.common.pmx.writer import PmxWriter
+
+    PmxWriter._atomic_write(target, output_bytes)
+    return LegacyPatchWriteResult(
+        output_path=target,
+        mode=mode,
+        patches=patches,
+        field_paths=field_paths,
+        source_sha256=hashlib.sha256(document.source_bytes).hexdigest(),
+        output_sha256=hashlib.sha256(output_bytes).hexdigest(),
+        pmx_version=float(document.model.header.version),
+        dual_write_verified=dual_write_verified,
+    )
 
 
 def make_legacy_bone_parent_patch(
@@ -342,20 +513,30 @@ def make_legacy_bone_parent_patch(
 
 
 def _normalize_records(
-    records: Iterable[LegacyPatchRecord | Mapping[str, Any]],
+    records: Iterable[LegacyPatchInput],
 ) -> tuple[LegacyPatchRecord, ...]:
     try:
         iterator = iter(records)
     except TypeError as exc:
         raise TypeError("legacy patch records must be iterable") from exc
-    return tuple(
-        (
-            record
-            if isinstance(record, LegacyPatchRecord)
-            else LegacyPatchRecord.from_mapping(record)
-        )
-        for record in iterator
-    )
+    normalized = []
+    for record in iterator:
+        if isinstance(record, LegacyPatchRecord):
+            normalized.append(record)
+            continue
+        if isinstance(record, Mapping):
+            normalized.append(LegacyPatchRecord.from_mapping(record))
+            continue
+        to_dict = getattr(record, "to_dict", None)
+        if not callable(to_dict):
+            raise TypeError(
+                "legacy patch record must be a mapping or provide to_dict()"
+            )
+        payload = to_dict()
+        if not isinstance(payload, Mapping):
+            raise TypeError("legacy patch to_dict() must return a mapping")
+        normalized.append(LegacyPatchRecord.from_mapping(payload))
+    return tuple(normalized)
 
 
 def _ensure_non_overlapping(patches: Sequence[BinaryPatch]) -> None:
@@ -411,6 +592,15 @@ def _field_path_matches(field_path: str, pattern: str) -> bool:
     return re.fullmatch(escaped, field_path) is not None
 
 
+def _patch_to_dict(patch: BinaryPatch) -> dict[str, Any]:
+    return {
+        "offset": patch.offset,
+        "before_hex": patch.before.hex(),
+        "after_hex": patch.after.hex(),
+        "description": patch.description,
+    }
+
+
 def _bytes_value(value: Mapping[str, Any], name: str, hex_name: str) -> bytes:
     if name in value:
         payload = value[name]
@@ -429,9 +619,16 @@ def _bytes_value(value: Mapping[str, Any], name: str, hex_name: str) -> bytes:
 __all__ = [
     "DEFAULT_LEGACY_FIELD_PATTERNS",
     "LegacyPatchAudit",
+    "LegacyPatchEngineAudit",
+    "LegacyPatchInput",
+    "LegacyPatchProvider",
     "LegacyPatchRecord",
+    "LegacyPatchWriteMode",
+    "LegacyPatchWriteResult",
     "PmxLegacyPatchAdapter",
     "adapt_legacy_patches",
     "dual_write_legacy_patches",
     "make_legacy_bone_parent_patch",
+    "verify_legacy_patch_engines",
+    "write_legacy_patches",
 ]

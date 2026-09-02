@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 import struct
 import tempfile
@@ -9,7 +10,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Iterable, Iterator, Literal, Sequence
+from typing import TYPE_CHECKING, Any, Iterable, Iterator, Literal, Mapping, Sequence
 
 from pypmxvmd.common.pmx.errors import PmxPatchError
 from pypmxvmd.common.pmx.limits import DEFAULT_PMX_LIMITS, PmxLimits
@@ -171,6 +172,59 @@ class BinaryPatch:
     @property
     def end_offset(self) -> int:
         return self.offset + len(self.before)
+
+
+@dataclass(frozen=True, slots=True)
+class PmxFieldSpan:
+    """Consumer-facing field location tied to one immutable PMX source."""
+
+    offset: int
+    size: int
+    section: str
+    index: int
+    field: str
+    source_sha256: str
+    encoding: str
+    field_path: FieldPath
+
+
+@dataclass(frozen=True, slots=True)
+class SemanticPatch:
+    """One semantic model difference suitable for migration reports.
+
+    ``old_value`` and ``new_value`` are normalized to JSON-friendly values.  A
+    patch is marked lossless only when the *before* side is a source-backed
+    :class:`PmxDocument` with a registered fixed-width span that can encode the
+    new value without changing its size.  Model-only comparisons therefore
+    fail closed and require canonical writing.
+    """
+
+    field_path: str
+    old_value: Any
+    new_value: Any
+    lossless_supported: bool
+    canonical_reason: str
+    operation_id: str | None = None
+
+    @property
+    def before(self) -> Any:
+        """Compatibility alias used by migration adapters."""
+        return self.old_value
+
+    @property
+    def after(self) -> Any:
+        """Compatibility alias used by migration adapters."""
+        return self.new_value
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "field_path": self.field_path,
+            "old_value": self.old_value,
+            "new_value": self.new_value,
+            "lossless_supported": self.lossless_supported,
+            "canonical_reason": self.canonical_reason,
+            "operation_id": self.operation_id,
+        }
 
 
 class PmxDocument:
@@ -375,6 +429,33 @@ class PmxDocument:
                 field_path=str(path),
             ) from exc
 
+    def field_span(self, section: str, index: int, field: str) -> PmxFieldSpan:
+        """Locate one registered fixed-width field by section/index/name."""
+        if not isinstance(section, str) or not section:
+            raise PmxPatchError("section must be a non-empty string")
+        if isinstance(index, bool) or not isinstance(index, int) or index < 0:
+            raise PmxPatchError("index must be a non-negative integer")
+        if not isinstance(field, str) or not field:
+            raise PmxPatchError("field must be a non-empty string")
+        aliases = {
+            "rigid_bodies": "rigidbodies",
+            "frames": "display_frames",
+            "soft_bodies": "softbodies",
+        }
+        normalized = aliases.get(section, section)
+        path = FieldPath(f"{normalized}[{index}].{field}")
+        span = self.span_for(path)
+        return PmxFieldSpan(
+            offset=span.start_offset,
+            size=span.size,
+            section=section,
+            index=index,
+            field=field,
+            source_sha256=hashlib.sha256(self.source_bytes).hexdigest(),
+            encoding=span.format_string,
+            field_path=span.field_path,
+        )
+
     def record_span_for(self, name: str) -> "PmxByteSpan":
         """Return an exact variable-width source record span by stable name."""
         try:
@@ -571,6 +652,184 @@ def _resolve_field(root: Any, field_path: FieldPath) -> Any:
     return value
 
 
+_MODEL_SECTIONS = (
+    "header",
+    "vertices",
+    "faces",
+    "textures",
+    "materials",
+    "bones",
+    "morphs",
+    "frames",
+    "rigidbodies",
+    "joints",
+    "softbodies",
+)
+
+
+def _semantic_value(value: Any) -> Any:
+    """Convert PMX values to deterministic, report-friendly primitives."""
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, bytes):
+        return value.hex()
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    if isinstance(value, Mapping):
+        return {
+            str(key): _semantic_value(item)
+            for key, item in sorted(value.items(), key=lambda pair: str(pair[0]))
+        }
+    if isinstance(value, (list, tuple)):
+        return [_semantic_value(item) for item in value]
+    if hasattr(value, "__dict__"):
+        return {
+            name: _semantic_value(item)
+            for name, item in _semantic_fields(value).items()
+        }
+    return repr(value)
+
+
+def _semantic_fields(value: Any) -> dict[str, Any]:
+    """Return public fields while preserving PMX collision property names."""
+    fields = {
+        name: item
+        for name, item in vars(value).items()
+        if name not in {"_validated", "parse_report"} and not name.startswith("_")
+    }
+    # PmxRigidBody stores these two values privately for compatibility with the
+    # historical ``group``/``nocollide_groups`` properties.  Reports should use
+    # the public PMX names rather than implementation details.
+    for private_name, public_name in (
+        ("_collision_group", "collision_group"),
+        ("_collision_mask", "collision_mask"),
+    ):
+        private_value = vars(value).get(private_name)
+        if private_value is not None:
+            fields[public_name] = private_value
+    return fields
+
+
+def _unwrap_model(value: Any) -> tuple[Any, PmxDocument | None]:
+    if isinstance(value, PmxDocument):
+        return value.model, value
+    model = getattr(value, "model", None)
+    if model is not None and value.__class__.__name__ == "PmxDocument":
+        return model, value
+    return value, None
+
+
+def semantic_patch(
+    before_model: Any,
+    after_model: Any,
+    *,
+    operation_id: str | None = None,
+) -> tuple[SemanticPatch, ...]:
+    """Describe semantic differences between two PMX models.
+
+    ``before_model`` may be a source-backed :class:`PmxDocument`; in that case
+    registered fixed-width spans are checked against the source bytes and a
+    patch is marked ``lossless_supported`` only when the replacement is safe.
+    Collection changes and model-only comparisons are explicitly canonical-only.
+    """
+    before, document = _unwrap_model(before_model)
+    after, _ = _unwrap_model(after_model)
+    if not hasattr(before, "__dict__") or not hasattr(after, "__dict__"):
+        raise TypeError("semantic_patch expects PmxModel values or a PmxDocument")
+
+    patches: list[SemanticPatch] = []
+
+    def add_patch(path: str, old: Any, new: Any) -> None:
+        old_report = _semantic_value(old)
+        new_report = _semantic_value(new)
+        lossless = False
+        reason = "field span unavailable; canonical rewrite required"
+        if document is not None:
+            try:
+                span = document.span_for(path)
+                source_value = document.source_bytes[
+                    span.start_offset : span.end_offset
+                ]
+                old_encoded = span.encode(old)
+                new_encoded = span.encode(new)
+                if old_encoded == source_value and len(new_encoded) == span.size:
+                    lossless = True
+                    reason = "registered fixed-width source span can be patched"
+                else:
+                    reason = "source bytes do not match the before value"
+            except (PmxPatchError, KeyError, TypeError, ValueError):
+                reason = "field is not a registered fixed-width span"
+        patches.append(
+            SemanticPatch(
+                path,
+                old_report,
+                new_report,
+                lossless,
+                reason,
+                operation_id,
+            )
+        )
+
+    def walk(old: Any, new: Any, path: str) -> None:
+        if type(old) is not type(new) and not (
+            isinstance(old, (int, float)) and isinstance(new, (int, float))
+        ):
+            add_patch(path, old, new)
+            return
+        if isinstance(old, Enum):
+            if old != new:
+                add_patch(path, old, new)
+            return
+        if isinstance(old, float):
+            if not math.isclose(old, float(new), rel_tol=0.0, abs_tol=1e-6):
+                add_patch(path, old, new)
+            return
+        if isinstance(old, (str, bytes, int, bool)) or old is None:
+            if old != new:
+                add_patch(path, old, new)
+            return
+        if isinstance(old, (list, tuple)):
+            if len(old) != len(new):
+                add_patch(path, old, new)
+                return
+            if document is not None:
+                try:
+                    document.span_for(path)
+                except (PmxPatchError, KeyError, ValueError):
+                    pass
+                else:
+                    if _semantic_value(old) != _semantic_value(new):
+                        add_patch(path, old, new)
+                    return
+            for index, (old_item, new_item) in enumerate(zip(old, new)):
+                walk(old_item, new_item, f"{path}[{index}]")
+            return
+        if isinstance(old, Mapping):
+            if old.keys() != new.keys():
+                add_patch(path, old, new)
+                return
+            for key in old:
+                walk(old[key], new[key], f"{path}[{key!r}]")
+            return
+        if hasattr(old, "__dict__") and hasattr(new, "__dict__"):
+            old_fields = _semantic_fields(old)
+            new_fields = _semantic_fields(new)
+            if old_fields.keys() != new_fields.keys():
+                add_patch(path, old, new)
+                return
+            for name in old_fields:
+                walk(old_fields[name], new_fields[name], f"{path}.{name}")
+            return
+        if old != new:
+            add_patch(path, old, new)
+
+    for name in _MODEL_SECTIONS:
+        if not hasattr(before, name) or not hasattr(after, name):
+            continue
+        walk(getattr(before, name), getattr(after, name), name)
+    return tuple(patches)
+
+
 def find_semantic_mismatch(
     actual: Any, expected: Any, path: str = "model"
 ) -> str | None:
@@ -637,5 +896,8 @@ __all__ = [
     "BinarySpan",
     "FieldPath",
     "PmxDocument",
+    "PmxFieldSpan",
+    "SemanticPatch",
     "find_semantic_mismatch",
+    "semantic_patch",
 ]

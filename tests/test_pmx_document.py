@@ -1,6 +1,7 @@
 """Source-backed PMX document loading and no-op preservation tests."""
 
 import hashlib
+from copy import deepcopy
 
 import pytest
 
@@ -62,6 +63,50 @@ def test_document_modes_and_parser_span_tracking_are_public(tmp_path):
     assert partial.report.is_complete
     assert partial.field_spans
     assert partial.field_spans == explicit.field_spans
+
+
+def test_document_field_span_exposes_source_bound_semantic_location(tmp_path):
+    path = _source_path(tmp_path)
+    document = pypmxvmd.load_pmx_document(path)
+
+    span = document.field_span("bones", 0, "position")
+
+    assert span.offset == document.span_for("bones[0].position").start_offset
+    assert span.size == 12
+    assert span.section == "bones"
+    assert span.index == 0
+    assert span.field == "position"
+    assert span.source_sha256 == _sha256(path)
+    assert span.encoding == "<3f"
+
+
+def test_semantic_patch_reports_field_and_source_backed_lossless_support(tmp_path):
+    path = _source_path(tmp_path)
+    document = pypmxvmd.load_pmx_document(path)
+    after = pypmxvmd.load_pmx(path)
+    after.bones[0].position[1] += 1.0
+
+    patches = pypmxvmd.semantic_patch(document, after, operation_id="move-bone")
+
+    assert [patch.field_path for patch in patches] == ["bones[0].position"]
+    assert patches[0].old_value == pytest.approx([0.0, 1.0, 0.0])
+    assert patches[0].new_value == pytest.approx([0.0, 2.0, 0.0])
+    assert patches[0].lossless_supported is True
+    assert patches[0].operation_id == "move-bone"
+    assert patches[0].before == patches[0].old_value
+    assert patches[0].after == patches[0].new_value
+
+
+def test_semantic_patch_is_canonical_only_for_model_without_source_document(tmp_path):
+    path = _source_path(tmp_path)
+    before = pypmxvmd.load_pmx(path)
+    after = deepcopy(before)
+    after.bones[0].position[0] = 2.0
+
+    patches = pypmxvmd.semantic_patch(before, after)
+
+    assert any(patch.field_path == "bones[0].position[0]" for patch in patches)
+    assert all(not patch.lossless_supported for patch in patches)
 
 
 def test_noop_lossless_writes_are_byte_identical(tmp_path):
