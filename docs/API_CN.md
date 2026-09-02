@@ -486,7 +486,10 @@ strict reparse。
 
 统一修改入口 `update_rigid_body()`、`update_joint()`、`update_bone()`、
 `set_vertex_weight()` 和 `update_material_texture()` 复用事务的 finite/range/reference
-校验。`validate_physics_component()` 只检查结构与数值，不代表 Bullet 或目标播放器中的
+校验。`update_bone()` 可显式更新已有骨骼的 `ik_target_index`、`ik_loop_count`、
+`ik_angle_limit` 和完整 `ik_links`；IK target/link 必须是现有且非自身骨骼，空/重复 link
+和 parent+IK 依赖环会失败关闭。库只执行调用方提供的 IK 意图，不从 Rigid Body 或模型拓扑
+推断任意模型修复。`validate_physics_component()` 只检查结构与数值，不代表 Bullet 或目标播放器中的
 运行时物理已经通过。
 
 `add_bone()`/`append_bone()` 追加骨骼并返回新索引；`bone(index)` 返回事务副本中的

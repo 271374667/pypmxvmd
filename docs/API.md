@@ -521,9 +521,13 @@ reference explicit; raw integers remain accepted for compatibility.
 
 The unified mutation methods `update_rigid_body()`, `update_joint()`,
 `update_bone()`, `set_vertex_weight()`, and `update_material_texture()` reuse the
-transaction's finite/range/reference checks. `validate_physics_component()` is a
-structural and numeric audit only; it does not claim Bullet or target-player
-runtime behavior.
+transaction's finite/range/reference checks. `update_bone()` can explicitly
+replace `ik_target_index`, `ik_loop_count`, `ik_angle_limit`, and the complete
+`ik_links` sequence; targets and links must be existing non-self Bones, while
+empty/duplicate links and parent+IK dependency cycles fail closed. The library
+executes caller-supplied IK intent and does not infer arbitrary model repairs
+from topology or Rigid Bodies. `validate_physics_component()` is a structural
+and numeric audit only; it does not claim Bullet or target-player runtime behavior.
 
 `add_bone()`/`append_bone()` append a validated Bone and return its index.
 `bone(index)` returns the transaction-local Bone so existing fields can be

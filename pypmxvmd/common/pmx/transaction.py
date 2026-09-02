@@ -1256,7 +1256,24 @@ class PmxEditTransaction:
         return self
 
     def update_bone(self, ref: object, **updates: object) -> "PmxEditTransaction":
-        """Update Bone fields without exposing an unvalidated model backdoor."""
+        """Update explicit fields of an existing Bone atomically.
+
+        Args:
+            ref: Existing Bone index or transaction reference.
+            **updates: Supported fields include parent/inherit values, flags,
+                IK target/loop/angle, and a complete IK link sequence.
+
+        Returns:
+            This open transaction.
+
+        Raises:
+            PmxTransactionError: An unknown field, invalid reference, invalid
+                conditional layout, or dependency cycle is supplied.
+
+        Note:
+            IK intent must be supplied by the caller. This method validates and
+            serializes explicit fields but never infers a repair from topology.
+        """
         self._ensure_open()
         allowed = {
             "parent_index",
