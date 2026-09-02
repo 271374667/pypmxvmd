@@ -5,7 +5,7 @@ import struct
 import pytest
 
 from pypmxvmd.common.parsers.pmx_parser import _CYTHON_AVAILABLE, PmxParser
-from pypmxvmd.common.pmx import PmxFormatError
+from pypmxvmd.common.pmx import PmxFormatError, PmxValidationError
 
 
 def _pmx_string(value: str) -> bytes:
@@ -52,15 +52,18 @@ def _pmx20_with_bones(bone_index_size: int) -> tuple[bytes, dict[str, int]]:
     data.extend(struct.pack("<3f", 1.0, 0.0, 0.0))
     data.extend(struct.pack("<3f3f", 1.0, 0.0, 0.0, 0.0, 0.0, 1.0))
     data.extend(struct.pack("<i", 1234))
+    offsets["ik_target_index"] = len(data)
     data.extend(_bone_index(2, bone_index_size))
     data.extend(struct.pack("<if", 40, 0.25))
     offsets["ik_link_count"] = len(data)
     data.extend(struct.pack("<i", 2))
 
+    offsets["first_link_index"] = len(data)
     data.extend(_bone_index(0, bone_index_size))
     offsets["first_link_flag"] = len(data)
     data.extend(struct.pack("<B", 0))
 
+    offsets["second_link_index"] = len(data)
     data.extend(_bone_index(3, bone_index_size))
     offsets["second_link_flag"] = len(data)
     data.extend(struct.pack("<B", 1))
@@ -72,6 +75,7 @@ def _pmx20_with_bones(bone_index_size: int) -> tuple[bytes, dict[str, int]]:
     data.extend(_pmx_string("ＩＫターゲット"))
     data.extend(_pmx_string("IK Target"))
     data.extend(struct.pack("<3f", 1.0, 0.0, 0.0))
+    offsets["target_parent_index"] = len(data)
     data.extend(_bone_index(-1, bone_index_size))
     data.extend(struct.pack("<iH", 0, 0x001A))
     data.extend(struct.pack("<3f", 0.0, 1.0, 0.0))
@@ -206,6 +210,63 @@ def test_bone_reader_rejects_ik_link_count_payload_mismatch(tmp_path, declared_c
     assert caught.value.section == "bones"
     assert caught.value.report is not None
     assert caught.value.report.failed_section == "bones"
+
+
+@pytest.mark.parametrize(
+    "implementation",
+    [
+        "python",
+        "fast",
+        pytest.param(
+            "cython",
+            marks=pytest.mark.skipif(
+                not _CYTHON_AVAILABLE,
+                reason="Cython PMX parser is not available",
+            ),
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("field", "value", "expected_field", "expected_message"),
+    [
+        ("ik_target_index", -1, "bones[1].ik_target_index", "0..3"),
+        ("ik_target_index", 4, "bones[1].ik_target_index", "0..3"),
+        (
+            "first_link_index",
+            1,
+            "bones[1].ik_links[0].bone_index",
+            "non-self reference",
+        ),
+        (
+            "second_link_index",
+            0,
+            "bones[1].ik_links[1].bone_index",
+            "unique IK link bone index",
+        ),
+        (
+            "target_parent_index",
+            1,
+            "bones[2].parent_index",
+            "acyclic parent/IK dependency graph",
+        ),
+    ],
+)
+def test_bone_reader_rejects_invalid_ik_references_on_all_cursor_paths(
+    tmp_path, implementation, field, value, expected_field, expected_message
+):
+    payload, offsets = _pmx20_with_bones(2)
+    source = bytearray(payload)
+    offset = offsets[field]
+    source[offset : offset + 2] = _bone_index(value, 2)
+    path = tmp_path / f"invalid-ik-{field}-{implementation}.pmx"
+    path.write_bytes(source)
+
+    result = PmxParser().parse_file_partial(path, implementation=implementation)
+    with pytest.raises(PmxValidationError) as caught:
+        result.model.validate()
+
+    assert caught.value.field == expected_field
+    assert expected_message in caught.value.expected
 
 
 def test_bone_reader_rejects_non_boolean_ik_limit_flag(tmp_path):
