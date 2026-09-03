@@ -1,7 +1,7 @@
 # 0012_0047 Bone append canonical消费-handoff
 
 > 关联任务: `.agents/docs/todo/0005_0047_PyPMXVMD后续任务清单.md`、跨项目 Rebuilder 0047  |  更新: 2026-09-03  |  进度: append-removal 节点完成
-> 最近 commit: PyPMXVMD `58fee41`；Rebuilder `54309dc`
+> 最近 commit: PyPMXVMD `58fee41`；Rebuilder `42d86f3`（含 `8b251ee`、`54309dc`）
 
 ## 已完成
 
