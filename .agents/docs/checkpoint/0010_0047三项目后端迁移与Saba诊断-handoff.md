@@ -32,7 +32,7 @@
 - Rebuilder `38fd335`/`537dc00`/`7d1f21b` 已接入受限 `SetVertexWeights`：固定 BDEF1/BDEF2 单槽位骨骼索引变更可由
   canonical transaction 消费，并由转换计划为 `subtree_route` 生成；BDEF4/SDEF/QDEF、非默认幅度、
   直接候选和其它跨 section 副作用仍保持 blocked；非固定布局/过期 before 值有拒绝回归。
-  Rebuilder `tests` 全量为 `164 passed, 1 skipped`，权重/拒绝/Composer 定向测试 `5 passed`。
+  Rebuilder `tests` 全量为 `165 passed, 1 skipped`，权重/拒绝/Composer 定向测试 `5 passed`。
 - Saba 新提交后的 Faelynn Legacy/canonical 固定动作回放均 `run`、`inspect` 成功，各有 3 个
   artifact；121 条 trajectory（忽略 run_id）逐条相等，帧 0/60/120 PNG 逐字节相同。两侧
   `model_load_diagnostics` 均为 2 条 info、0 error、0 warning；目标 Joint 越限仍是运行时风险，
@@ -78,7 +78,7 @@
 ## 验证方式
 
 - PyPMXVMD 最近：`uv run --python 3.11.12 --no-sync pytest -n auto -ra tests/test_pmx_0047_ik_contract.py tests/test_pmx_transactions.py tests/test_pmx_physics_components.py tests/test_pmx_bone_reader.py tests/test_pmx_validator.py` -> `126 passed`。
-- Rebuilder 最近回归：`uv run pytest -q tests` -> `164 passed, 1 skipped`；backend/workflow/hand/knee/物理服务 -> `110 passed, 1 skipped`；backend -> `40 passed`。
+- Rebuilder 最近回归：`uv run pytest -q tests` -> `165 passed, 1 skipped`；backend/workflow/hand/knee/物理服务 -> `110 passed, 1 skipped`；backend -> `40 passed`。
 - Saba 显式 VS2022 构建 `saba_ai_gtests`/Runner 成功；VPD/manifest 定向 `6 passed`；完整
   `saba_ai_gtests.exe` -> `75 passed`；CTest -> `2/2 passed`；固定 VPD 双跑 trajectory 与诊断 JSON 一致。
 - 未运行：Rebuilder `black`/`isort`（环境无对应可执行文件）；复杂追加/资源/权重 family 的完整生产对照；
