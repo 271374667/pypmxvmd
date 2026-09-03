@@ -10,7 +10,8 @@
 - Rebuilder `SetBoneAppend` 仅接受现有 Bone 的 append removal：flags 清除 `0x0300`，引用显式为
   `null`，Legacy 的 flags 两字节记录必须与 append 可变长删除记录成对出现；未知、过期、半套记录拒绝。
 - Rebuilder canonical backend 实际消费上述操作，并完成 strict reparse、输入源保护、dual-write
-  equivalent 与缺失可变记录拒绝测试。Legacy 仍为默认。
+  equivalent 与缺失可变记录拒绝测试；`build_conversion_mutation_plan()` 也会为直接/共享/dominated
+  输出骨生成同一语义操作。Legacy 仍为默认。
 
 ## 进行中（下一步从这里继续）
 
