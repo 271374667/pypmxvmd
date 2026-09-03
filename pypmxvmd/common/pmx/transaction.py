@@ -1467,6 +1467,38 @@ class PmxEditTransaction:
             self.model = baseline
             raise
 
+    def add_texture(self, path: str) -> int:
+        """Append one explicit PMX texture-table path.
+
+        Args:
+            path: Non-empty texture path stored in the PMX texture table.
+
+        Returns:
+            The appended texture index.
+
+        Raises:
+            PmxTransactionError: The path is not a non-empty string or the
+                resulting model is invalid.
+
+        Note:
+            This operation changes only the PMX texture table. It does not
+            copy a resource file, normalize the path, or update Materials.
+        """
+        self._ensure_open()
+        if not isinstance(path, str) or not path:
+            raise PmxTransactionError("texture path must be a non-empty string")
+        baseline = deepcopy(self.model)
+        try:
+            index = len(self.model.textures)
+            self.model.textures.append(path)
+            self._validate_current_model()
+            return index
+        except BaseException:
+            self.model = baseline
+            raise
+
+    append_texture = add_texture
+
     def add_physics_component(
         self,
         component: PhysicsComponentSpec,

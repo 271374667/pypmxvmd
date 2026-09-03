@@ -162,6 +162,37 @@ def test_transaction_texture_updates_keep_material_paths_in_sync():
     assert updated.sphere_path == ""
 
 
+def test_transaction_appends_explicit_texture_before_material_update(tmp_path):
+    source = _model("material")
+    source.header.version = 2.0
+    source.textures = ["diffuse.png"]
+    source.materials[0].texture_index = 0
+    source.materials[0].texture_path = "diffuse.png"
+    target = tmp_path / "texture-appended.pmx"
+
+    with pypmxvmd.edit_pmx(source, output_path=target) as transaction:
+        texture_index = transaction.add_texture("generated/skin.png")
+        assert texture_index == 1
+        transaction.update_material_texture(0, texture_index=texture_index)
+
+    reparsed = pypmxvmd.load_pmx(target)
+    assert reparsed.textures == ["diffuse.png", "generated/skin.png"]
+    assert reparsed.materials[0].texture_index == 1
+    assert reparsed.materials[0].texture_path == "generated/skin.png"
+    assert source.textures == ["diffuse.png"]
+
+
+def test_transaction_rejects_empty_texture_without_touching_target(tmp_path):
+    target = tmp_path / "texture-rejected.pmx"
+    target.write_bytes(b"unchanged")
+
+    with pytest.raises(pypmxvmd.PmxTransactionError, match="non-empty"):
+        with pypmxvmd.edit_pmx(_model("material"), output_path=target) as transaction:
+            transaction.add_texture("")
+
+    assert target.read_bytes() == b"unchanged"
+
+
 def test_transaction_can_clear_existing_bone_append_fields():
     model = _model("append")
     model.header.version = 2.0
