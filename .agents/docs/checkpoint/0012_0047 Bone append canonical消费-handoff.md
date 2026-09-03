@@ -19,8 +19,8 @@
 
 1. 继续盘点并冻结追加物理组件、资源复制、复杂权重、可变长 IK link 和候选拓扑的完整副作用
    契约；append 新增/重定向仍 blocked，不得猜测 PatchRecord。
-2. Saba `13a0327`（含 `d473b9a`/`c30ec73`/`ea8384e`）已增加调用方显式 `safety` 阈值（Joint 越限、冲量、穿透、帧间位移、超时和
-   产物缺失）并以 `saba_ai_gtests` `79 passed`、CTest `2/2` 验证；PMXEditor/目标播放器人工
+2. Saba `0b40e20`（含 `13a0327`/`d473b9a`/`c30ec73`/`ea8384e`）已增加调用方显式 `safety` 阈值（Joint 越限、冲量、穿透、帧间位移、超时和
+   产物缺失）并以 `saba_ai_gtests` `80 passed`、CTest `2/2` 验证；PMXEditor/目标播放器人工
    验收仍未执行，未配置阈值的既有请求仍不能自动批准。
 3. 三项目代码/运行时节点收敛并经用户确认后，重新计算版本号/release notes；不提前发布、tag、push。
 
