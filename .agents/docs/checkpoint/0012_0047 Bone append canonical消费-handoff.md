@@ -41,6 +41,6 @@
 ## 验证方式
 
 - PyPMXVMD: `uv run pytest -q tests/test_pmx_transactions.py tests/test_pmx_0047_ik_contract.py tests/test_pmx_physics_components.py` -> 通过（40 tests）。
-- Rebuilder: `uv run pytest -q tests/test_pmx_backend.py` -> `43 passed`；全量此前 -> `166 passed, 1 skipped`。
+- Rebuilder: `uv run pytest -q tests/test_pmx_backend.py` -> `43 passed`；全量最新 -> `167 passed, 1 skipped`。
 - 两项目 `compileall` 与 `git diff --check` -> 通过。Rebuilder Black 基线文件本来即非 Black-clean；未因本节点格式化无关旧代码。
 - 未完成：Saba 新源码节点、目标播放器人工验收、硬阈值、版本号/release notes、发布和 push。
