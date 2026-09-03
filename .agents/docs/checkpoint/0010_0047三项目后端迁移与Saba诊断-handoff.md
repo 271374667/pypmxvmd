@@ -1,7 +1,7 @@
 # 0010_0047三项目后端迁移与Saba诊断-handoff
 
 > 任务: `.agents/docs/todo/0005_0047_PyPMXVMD后续任务清单.md`、跨项目 0047 | 更新: 2026-09-03 | 进度: Rebuilder fixed existing-record 与固定 BDEF1/BDEF2 权重路由 canonical 迁移完成；Saba Runner/VPD/日志节点与 Faelynn 对照已完成；追加/资源与运行时硬阈值/人工验收未完成
-> 最近 commit: PyPMXVMD `3f07bb1`；Rebuilder `3b49034`（含 `7d1f21b`、`537dc00`、`38fd335`、`13a7ad4`、`1bec4c0`）；Saba `87a9ba9`（含 `bfc430d`、`a1f15f6`、`c3888ff`）
+> 最近 commit: PyPMXVMD `3f07bb1`；Rebuilder `07eda24`（含 `3b49034`、`7d1f21b`、`537dc00`、`38fd335`、`13a7ad4`、`1bec4c0`）；Saba `87a9ba9`（含 `bfc430d`、`a1f15f6`、`c3888ff`）
 
 ## 任务背景与目标
 
@@ -33,6 +33,8 @@
   canonical transaction 消费，并由转换计划为 `subtree_route` 生成；BDEF4/SDEF/QDEF、非默认幅度、
   直接候选和其它跨 section 副作用仍保持 blocked；非固定布局/过期 before 值有拒绝回归。
   Rebuilder `tests` 全量为 `165 passed, 1 skipped`，权重/拒绝/Composer 定向测试 `5 passed`。
+- Rebuilder `07eda24` 进一步拒绝权重操作未知字段，并对多个候选重复权重槽位/预载 Joint
+  fail closed；全量测试仍为 `165 passed, 1 skipped`。
 - Saba 新提交后的 Faelynn Legacy/canonical 固定动作回放均 `run`、`inspect` 成功，各有 3 个
   artifact；121 条 trajectory（忽略 run_id）逐条相等，帧 0/60/120 PNG 逐字节相同。两侧
   `model_load_diagnostics` 均为 2 条 info、0 error、0 warning；目标 Joint 越限仍是运行时风险，
@@ -66,7 +68,7 @@
 
 ## 关键决策与上下文（恢复任务必读）
 
-- 三仓分支均为 `dev`；当前 HEAD：PyPMXVMD `3f07bb1`，Rebuilder `3b49034`，Saba `87a9ba9`。
+- 三仓分支均为 `dev`；当前 HEAD：PyPMXVMD `3f07bb1`，Rebuilder `07eda24`，Saba `87a9ba9`。
 - PyPMXVMD 工作树含本交接页修改；Rebuilder 与 Saba 工作树干净，禁止 reset/checkout/clean 或顺手提交来源不明内容。
 - Saba 构建使用 VS2022 Community CMake `3.31.6`；旧默认 cmake 为 VS2017 `3.12`，直接调用会报
   “could create CMAKE_GENERATOR Visual Studio 17 2022”，后续使用显式 VS2022 CMake 路径。
