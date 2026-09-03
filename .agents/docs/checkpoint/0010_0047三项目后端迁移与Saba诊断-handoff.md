@@ -1,7 +1,7 @@
 # 0010_0047三项目后端迁移与Saba诊断-handoff
 
 > 任务: `.agents/docs/todo/0005_0047_PyPMXVMD后续任务清单.md`、跨项目 0047 | 更新: 2026-09-03 | 进度: Rebuilder fixed existing-record 与固定 BDEF1/BDEF2 权重路由 canonical 迁移完成；Saba Runner/VPD/日志节点与 Faelynn 对照已完成；追加/资源与运行时硬阈值/人工验收未完成
-> 最近 commit: PyPMXVMD `3f07bb1`；Rebuilder `38fd335`（含 `13a7ad4`、`1bec4c0`）；Saba `87a9ba9`（含 `bfc430d`、`a1f15f6`、`c3888ff`）
+> 最近 commit: PyPMXVMD `3f07bb1`；Rebuilder `537dc00`（含 `38fd335`、`13a7ad4`、`1bec4c0`）；Saba `87a9ba9`（含 `bfc430d`、`a1f15f6`、`c3888ff`）
 
 ## 任务背景与目标
 
@@ -29,9 +29,10 @@
   Joint、Material texture 均由 canonical transaction 实际应用；`ik_target_index` 已补齐
   Legacy offset、canonical 视图与等价对照测试。Legacy 仍是默认，追加/资源/权重和可变长
   IK link family 继续 fail closed。
-- Rebuilder `38fd335` 已接入受限 `SetVertexWeights`：固定 BDEF1/BDEF2 单槽位骨骼索引变更可由
+- Rebuilder `38fd335`/`537dc00` 已接入受限 `SetVertexWeights`：固定 BDEF1/BDEF2 单槽位骨骼索引变更可由
   canonical transaction 消费，并由转换计划为 `subtree_route` 生成；BDEF4/SDEF/QDEF、非默认幅度、
-  直接候选和其它跨 section 副作用仍保持 blocked。Rebuilder `tests` 全量为 `164 passed, 1 skipped`。
+  直接候选和其它跨 section 副作用仍保持 blocked；非固定布局/过期 before 值有拒绝回归。
+  Rebuilder `tests` 全量为 `164 passed, 1 skipped`，新增拒绝定向测试 `3 passed`。
 - Saba 新提交后的 Faelynn Legacy/canonical 固定动作回放均 `run`、`inspect` 成功，各有 3 个
   artifact；121 条 trajectory（忽略 run_id）逐条相等，帧 0/60/120 PNG 逐字节相同。两侧
   `model_load_diagnostics` 均为 2 条 info、0 error、0 warning；目标 Joint 越限仍是运行时风险，
