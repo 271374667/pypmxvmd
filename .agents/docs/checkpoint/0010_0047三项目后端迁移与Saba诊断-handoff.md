@@ -1,7 +1,7 @@
 # 0010_0047三项目后端迁移与Saba诊断-handoff
 
 > 任务: `.agents/docs/todo/0005_0047_PyPMXVMD后续任务清单.md`、跨项目 0047 | 更新: 2026-09-03 | 进度: Rebuilder fixed existing-record 与固定 BDEF1/BDEF2 权重路由 canonical 迁移完成；Saba Runner/VPD/日志节点与 Faelynn 对照已完成；追加/资源与运行时硬阈值/人工验收未完成
-> 最近 commit: PyPMXVMD `3f07bb1`；Rebuilder `7d1f21b`（含 `537dc00`、`38fd335`、`13a7ad4`、`1bec4c0`）；Saba `87a9ba9`（含 `bfc430d`、`a1f15f6`、`c3888ff`）
+> 最近 commit: PyPMXVMD `3f07bb1`；Rebuilder `3b49034`（含 `7d1f21b`、`537dc00`、`38fd335`、`13a7ad4`、`1bec4c0`）；Saba `87a9ba9`（含 `bfc430d`、`a1f15f6`、`c3888ff`）
 
 ## 任务背景与目标
 
@@ -29,7 +29,7 @@
   Joint、Material texture 均由 canonical transaction 实际应用；`ik_target_index` 已补齐
   Legacy offset、canonical 视图与等价对照测试。Legacy 仍是默认，追加/资源/权重和可变长
   IK link family 继续 fail closed。
-- Rebuilder `38fd335`/`537dc00`/`7d1f21b` 已接入受限 `SetVertexWeights`：固定 BDEF1/BDEF2 单槽位骨骼索引变更可由
+- Rebuilder `38fd335`/`537dc00`/`7d1f21b`/`3b49034` 已接入受限 `SetVertexWeights`：固定 BDEF1/BDEF2 单槽位骨骼索引变更可由
   canonical transaction 消费，并由转换计划为 `subtree_route` 生成；BDEF4/SDEF/QDEF、非默认幅度、
   直接候选和其它跨 section 副作用仍保持 blocked；非固定布局/过期 before 值有拒绝回归。
   Rebuilder `tests` 全量为 `165 passed, 1 skipped`，权重/拒绝/Composer 定向测试 `5 passed`。
@@ -44,7 +44,7 @@
    结果 `equivalent`；可变长 IK link、append/resource/新增物理组件和复杂权重仍应保持 `blocked`，
    直到有完整副作用契约。下一优先级是逐项冻结追加、资源与权重 family 的副作用契约，
    不把 PatchRecord 猜测成固定 span。
-2. Rebuilder 代码节点已按明确路径提交 `13a7ad4`，并以 `1bec4c0` 补齐 Bone flags 等价回归；后续提交仍不得混入规则、参数表、脚本、
+2. Rebuilder 代码节点已按明确路径提交 `13a7ad4`、`1bec4c0`、`38fd335`、`537dc00`、`7d1f21b`、`3b49034`；后续提交仍不得混入规则、参数表、脚本、
    本机配置、`.gitignore`、`.mcp.json`、`uv.lock` 等未跟踪内容。
 3. Saba `saba-src` 的 VPD、Runner、控制面和日志采集修改已按归属拆分为 `a1f15f6`、
    `c3888ff`、`bfc430d`、`87a9ba9`，当前工作树干净；固定 VPD 回放的 run -> inspect
@@ -66,7 +66,7 @@
 
 ## 关键决策与上下文（恢复任务必读）
 
-- 三仓分支均为 `dev`；当前 HEAD：PyPMXVMD `3f07bb1`，Rebuilder `7d1f21b`，Saba `87a9ba9`。
+- 三仓分支均为 `dev`；当前 HEAD：PyPMXVMD `3f07bb1`，Rebuilder `3b49034`，Saba `87a9ba9`。
 - PyPMXVMD 工作树含本交接页修改；Rebuilder 与 Saba 工作树干净，禁止 reset/checkout/clean 或顺手提交来源不明内容。
 - Saba 构建使用 VS2022 Community CMake `3.31.6`；旧默认 cmake 为 VS2017 `3.12`，直接调用会报
   “could create CMAKE_GENERATOR Visual Studio 17 2022”，后续使用显式 VS2022 CMake 路径。
