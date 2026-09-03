@@ -1317,15 +1317,22 @@ class PmxEditTransaction:
                     )
                 )
             if "inherit_parent_index" in updates:
-                bone.inherit_parent_index = self._resolve_reference(
-                    updates["inherit_parent_index"],
-                    kind="bone",
-                    count=len(self.model.bones),
-                    field="bone.inherit_parent_index",
-                )
+                inherit_parent_index = updates["inherit_parent_index"]
+                if inherit_parent_index is None:
+                    bone.inherit_parent_index = None
+                else:
+                    bone.inherit_parent_index = self._resolve_reference(
+                        inherit_parent_index,
+                        kind="bone",
+                        count=len(self.model.bones),
+                        field="bone.inherit_parent_index",
+                    )
             if "inherit_ratio" in updates:
-                bone.inherit_ratio = _require_number(
-                    updates["inherit_ratio"], "bone.inherit_ratio"
+                inherit_ratio = updates["inherit_ratio"]
+                bone.inherit_ratio = (
+                    None
+                    if inherit_ratio is None
+                    else _require_number(inherit_ratio, "bone.inherit_ratio")
                 )
             if "ik_target_index" in updates:
                 bone.ik_target_index = self._resolve_reference(

@@ -162,6 +162,28 @@ def test_transaction_texture_updates_keep_material_paths_in_sync():
     assert updated.sphere_path == ""
 
 
+def test_transaction_can_clear_existing_bone_append_fields():
+    model = _model("append")
+    model.header.version = 2.0
+    model.bones.append(PmxBone(name_jp="追加源", name_en="source"))
+    model.bones[0].bone_flags.inherit_rot = True
+    model.bones[0].inherit_parent_index = 1
+    model.bones[0].inherit_ratio = 0.5
+
+    with pypmxvmd.edit_pmx(model) as transaction:
+        transaction.update_bone(
+            0,
+            flags=model.bones[0].bone_flags.value & ~0x0300,
+            inherit_parent_index=None,
+            inherit_ratio=None,
+        )
+
+    updated = transaction.result.model.bones[0]
+    assert not (updated.bone_flags.value & 0x0300)
+    assert updated.inherit_parent_index is None
+    assert updated.inherit_ratio is None
+
+
 def test_transaction_explicit_weight_layouts_are_supported():
     model = _model("weights")
     with pypmxvmd.edit_pmx(model) as transaction:
