@@ -45,3 +45,7 @@
 - Rebuilder: `uv run pytest -q tests/test_pmx_backend.py` -> `43 passed`；全量最新 -> `167 passed, 1 skipped`。
 - 两项目 `compileall` 与 `git diff --check` -> 通过。Rebuilder Black 基线文件本来即非 Black-clean；未因本节点格式化无关旧代码。
 - 未完成：目标播放器人工验收、完整 Legacy/canonical 生产对照、版本号/release notes、发布和 push。
+- 只读版本快照（2026-09-03）：PyPMXVMD 最近 tag `v2.7.1`，release window 统计 14 个 feat、
+  30 个其他 typed entry，按版本技能规则为 `v2.21.30`；Rebuilder 最近 tag `v1.0.0`，7 个
+  feat、9 个其他 typed entry，为 `v1.7.9`；Saba 无可达 `vX.Y.Z` tag，未猜版本。上述仅为
+  快照，未修改版本常量、未打 tag、未发布。
