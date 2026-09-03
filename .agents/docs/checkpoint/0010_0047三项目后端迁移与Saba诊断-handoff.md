@@ -23,11 +23,11 @@
 - Saba 本轮用户工作树已按归属拆分为独立提交：VPD 请求/安全解析/姿态应用为 `a1f15f6`、
   `c3888ff`，PMX loader 日志到 manifest 为 `bfc430d`；Saba `dev` 工作树现已干净。
 - Rebuilder 当前 backend/转换仍有 Legacy 与 canonical 两条路径；Legacy 仍为默认。Rebuilder
-  的四类 IK canonical 计划和 abdomen/胸部/下肢/头发等部分计划已存在，但 conversion 对大多数
-  候选/资源/权重/追加操作仍生成 `PatchRecord`，尚未全面迁移到 PyPMXVMD。
+  的四类 IK canonical 计划和 abdomen/胸部/下肢/头发等部分计划已存在，固定 BDEF1/BDEF2
+  权重路由已迁移；复杂候选、资源、追加和复杂权重仍生成 `PatchRecord`，尚未全面迁移到 PyPMXVMD。
 - Rebuilder `13a7ad4`/`1bec4c0` 已完成现有记录 canonical 消费边界：Bone parent/flags/IK、Rigid Body、
   Joint、Material texture 均由 canonical transaction 实际应用；`ik_target_index` 已补齐
-  Legacy offset、canonical 视图与等价对照测试。Legacy 仍是默认，追加/资源/权重和可变长
+  Legacy offset、canonical 视图与等价对照测试。Legacy 仍是默认，追加/资源/复杂权重和可变长
   IK link family 继续 fail closed。
 - Rebuilder `38fd335`/`537dc00`/`7d1f21b`/`3b49034` 已接入受限 `SetVertexWeights`：固定 BDEF1/BDEF2 单槽位骨骼索引变更可由
   canonical transaction 消费，并由转换计划为 `subtree_route` 生成；BDEF4/SDEF/QDEF、非默认幅度、
