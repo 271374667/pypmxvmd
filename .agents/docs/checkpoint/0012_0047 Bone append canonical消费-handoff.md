@@ -19,14 +19,15 @@
 
 1. 继续盘点并冻结追加物理组件、资源复制、复杂权重、可变长 IK link 和候选拓扑的完整副作用
    契约；append 新增/重定向仍 blocked，不得猜测 PatchRecord。
-2. Saba 仍等待用户确认 Joint 越限、最大冲量、最大穿透、帧间位移、左右对称和视觉硬阈值；
-   PMXEditor/目标播放器人工验收未执行。
+2. Saba `d473b9a` 已增加调用方显式 `safety` 阈值（Joint 越限、冲量、穿透、帧间位移、超时和
+   产物缺失）并以 `saba_ai_gtests` `77 passed`、CTest `2/2` 验证；PMXEditor/目标播放器人工
+   验收仍未执行，未配置阈值的既有请求仍不能自动批准。
 3. 三项目代码/运行时节点收敛并经用户确认后，重新计算版本号/release notes；不提前发布、tag、push。
 
 ## 待办
 
 - [ ] Rebuilder 追加物理组件、资源复制、复杂权重、可变长 IK 与候选拓扑契约及回滚矩阵。
-- [ ] Saba 运行时硬安全阈值与播放器/PMXEditor 人工验收。
+- [x] Saba 调用方显式运行时硬安全阈值（`d473b9a`）；[ ] 播放器/PMXEditor 人工验收。
 - [ ] 重新执行完整 Legacy/canonical 生产对照并保留审计产物。
 - [ ] 用户确认后重新计算版本号/release notes；不执行 push。
 
@@ -43,4 +44,4 @@
 - PyPMXVMD: `uv run pytest -q tests/test_pmx_transactions.py tests/test_pmx_0047_ik_contract.py tests/test_pmx_physics_components.py` -> 通过（40 tests）。
 - Rebuilder: `uv run pytest -q tests/test_pmx_backend.py` -> `43 passed`；全量最新 -> `167 passed, 1 skipped`。
 - 两项目 `compileall` 与 `git diff --check` -> 通过。Rebuilder Black 基线文件本来即非 Black-clean；未因本节点格式化无关旧代码。
-- 未完成：Saba 新源码节点、目标播放器人工验收、硬阈值、版本号/release notes、发布和 push。
+- 未完成：目标播放器人工验收、完整 Legacy/canonical 生产对照、版本号/release notes、发布和 push。
