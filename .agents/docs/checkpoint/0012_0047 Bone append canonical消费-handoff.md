@@ -1,7 +1,7 @@
 # 0012_0047 Bone append canonical消费-handoff
 
 > 关联任务: `.agents/docs/todo/0005_0047_PyPMXVMD后续任务清单.md`、跨项目 Rebuilder 0047  |  更新: 2026-09-03  |  进度: append-removal 节点完成
-> 最近 commit: PyPMXVMD `58fee41`；Rebuilder `42d86f3`（含 `8b251ee`、`54309dc`）
+> 最近 commit: PyPMXVMD `58fee41`；Rebuilder `a31857e`（含 `42d86f3`、`8b251ee`、`54309dc`）
 
 ## 已完成
 
@@ -9,6 +9,8 @@
   `inherit_parent_index`/`inherit_ratio`；仍由集中 validator、事务 rollback 和 canonical writer 保护。
 - Rebuilder `SetBoneAppend` 仅接受现有 Bone 的 append removal：flags 清除 `0x0300`，引用显式为
   `null`，Legacy 的 flags 两字节记录必须与 append 可变长删除记录成对出现；未知、过期、半套记录拒绝。
+  转换计划仅在目标骨骼实际带 append 时添加清除操作，无 append 的普通输出骨不被误阻塞；显式
+  `dominated_append_bone_indexes` 仍要求真实 append。
 - Rebuilder canonical backend 实际消费上述操作，并完成 strict reparse、输入源保护、dual-write
   equivalent 与缺失可变记录拒绝测试；`build_conversion_mutation_plan()` 也会为直接/共享/dominated
   输出骨生成同一语义操作。Legacy 仍为默认。
