@@ -49,3 +49,6 @@
   32 个其他 typed entry，按版本技能规则为 `v2.21.32`；Rebuilder 最近 tag `v1.0.0`，7 个
   feat、9 个其他 typed entry，为 `v1.7.9`；Saba 无可达 `vX.Y.Z` tag，未猜版本。上述仅为
   快照，未修改版本常量、未打 tag、未发布。
+- 既有 Faelynn 回放的回溯诊断（未使用新 safety 配置）仍观察到 `33856` 条 Joint limit
+  violation 记录、最大 Joint impulse `89.3023`、最大接触穿透 `1.3647`（PMX 单位）；这些
+  数值仅是风险证据，不能替代用户确认的硬阈值，也不能作为生产批准。
