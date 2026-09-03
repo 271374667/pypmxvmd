@@ -1,0 +1,43 @@
+# 0012_0047 Bone append canonical消费-handoff
+
+> 关联任务: `.agents/docs/todo/0005_0047_PyPMXVMD后续任务清单.md`、跨项目 Rebuilder 0047  |  更新: 2026-09-03  |  进度: append-removal 节点完成
+> 最近 commit: PyPMXVMD `58fee41`；Rebuilder `54309dc`
+
+## 已完成
+
+- PyPMXVMD `PmxEditTransaction.update_bone()` 现在可显式清空已有 append 的
+  `inherit_parent_index`/`inherit_ratio`；仍由集中 validator、事务 rollback 和 canonical writer 保护。
+- Rebuilder `SetBoneAppend` 仅接受现有 Bone 的 append removal：flags 清除 `0x0300`，引用显式为
+  `null`，Legacy 的 flags 两字节记录必须与 append 可变长删除记录成对出现；未知、过期、半套记录拒绝。
+- Rebuilder canonical backend 实际消费上述操作，并完成 strict reparse、输入源保护、dual-write
+  equivalent 与缺失可变记录拒绝测试。Legacy 仍为默认。
+
+## 进行中（下一步从这里继续）
+
+1. 继续盘点并冻结追加物理组件、资源复制、复杂权重、可变长 IK link 和候选拓扑的完整副作用
+   契约；append 新增/重定向仍 blocked，不得猜测 PatchRecord。
+2. Saba 仍等待用户确认 Joint 越限、最大冲量、最大穿透、帧间位移、左右对称和视觉硬阈值；
+   PMXEditor/目标播放器人工验收未执行。
+3. 三项目代码/运行时节点收敛并经用户确认后，重新计算版本号/release notes；不提前发布、tag、push。
+
+## 待办
+
+- [ ] Rebuilder 追加物理组件、资源复制、复杂权重、可变长 IK 与候选拓扑契约及回滚矩阵。
+- [ ] Saba 运行时硬安全阈值与播放器/PMXEditor 人工验收。
+- [ ] 重新执行完整 Legacy/canonical 生产对照并保留审计产物。
+- [ ] 用户确认后重新计算版本号/release notes；不执行 push。
+
+## 关键决策与上下文（恢复任务必读）
+
+- 只扩展“已有 Bone append 清除”，不开放 append 引用重定向、追加 Bone 或资源追加。
+- canonical 操作仍要求完整等价、strict reparse、输入源未改变和失败 rollback；PMX 2.1、Soft Body、
+  非 Spring Joint、复杂权重和资源追加继续 fail closed。
+- Rebuilder 用户工作树中的规则、参数、脚本、配置、`.agents/docs`、`uv.lock` 等来源不明改动未提交，
+  必须保留；本节点只提交 `src/.../pmx_backend.py`、其导出和 `tests/test_pmx_backend.py`。
+
+## 验证方式
+
+- PyPMXVMD: `uv run pytest -q tests/test_pmx_transactions.py tests/test_pmx_0047_ik_contract.py tests/test_pmx_physics_components.py` -> 通过（40 tests）。
+- Rebuilder: `uv run pytest -q tests/test_pmx_backend.py` -> `43 passed`；全量此前 -> `166 passed, 1 skipped`。
+- 两项目 `compileall` 与 `git diff --check` -> 通过。Rebuilder Black 基线文件本来即非 Black-clean；未因本节点格式化无关旧代码。
+- 未完成：Saba 新源码节点、目标播放器人工验收、硬阈值、版本号/release notes、发布和 push。
