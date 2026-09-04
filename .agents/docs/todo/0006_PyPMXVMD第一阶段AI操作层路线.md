@@ -115,8 +115,7 @@ PyPMXVMD 足够成熟之前冻结，Saba 当前只作为独立验证器，不再
   通过 `weight_transfer:part` 显式选择进入同一 preflight。合成模型覆盖 BDEF1/2/4、SDEF、
   QDEF、静止姿态差、未映射父链继承和非法布局/映射/数值/cycle；报告记录输入快照、Bone
   delta、权重模式/和与影响计数。RigidBody/Joint 不由权重策略移动，物理选择保持独立。
-  target 清理、外部纹理复制和旧 apply 接线仍 blocked；下一步见
-  `.agents/docs/checkpoint/0027_换装加权静止姿态迁移-handoff.md`。
+  target 清理、外部纹理复制和旧 apply 接线当时仍 blocked；target 清理已由后续节点完成。
 - 2026-09-04：`e6f72bf` 将 target Material/Face/Vertex/Morph 与依赖闭合的 Bone/Rigid Body/Joint
   清理提升为独立 `target_cleanup:part` 候选，并接入同一共享内存 preflight。合成模型覆盖
   共享资源保留、孤立 Vertex、Material Morph/Soft Body 引用、stale guard 和 fail-closed；

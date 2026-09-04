@@ -1,3 +1,5 @@
+> 归档时间: 2026-09-04  |  归档原因: 加权静止姿态迁移节点已完成，由0028目标清理候选交接取代  |  原路径: .agents/docs/checkpoint/0027_换装加权静止姿态迁移-handoff.md
+
 # 0027_换装加权静止姿态迁移-handoff
 
 > 关联任务: `.agents/docs/todo/0006_PyPMXVMD第一阶段AI操作层路线.md`、
