@@ -1,7 +1,7 @@
 # 0022_第一阶段候选选择与应用-handoff
 
 > 关联任务: `.agents/docs/todo/0006_PyPMXVMD第一阶段AI操作层路线.md`  |  更新: 2026-09-04  |  进度: diagnose/propose/select/apply 协议完成，真实运行时验收待执行
-> 最近 commit: `bbb191f`（选择节点文档同步；apply 节点待提交）
+> 最近 commit: `f92cca9`（受保护运动修复 apply 协议）
 
 ## 已完成
 
@@ -35,12 +35,11 @@
 
 ## 进行中（下一步从这里继续）
 
-1. 提交 apply 代码节点并核对 commit message/范围；继续保留错误标题的 `521219c`，不改写历史。
-2. 下一节点先设计真实 Botan 输出目录和批准边界，再由调用方显式选择根链/左右脚 IK；
+1. 下一节点先设计真实 Botan 输出目录和批准边界，再由调用方显式选择根链/左右脚 IK；
    不默认选择名称映射，不覆盖或修改任何真实 PMX/VMD/VPD。
-3. 对新输出执行 strict reparse 和结构差异复核后，再使用 Saba 做有限的相对根轨迹/IK
+2. 对新输出执行 strict reparse 和结构差异复核后，再使用 Saba 做有限的相对根轨迹/IK
    验证；不得把 Saba 指标升级为视觉批准。
-4. PMXEditor/MMD 人工验收仍需用户安排，现有 leg IK 候选继续只作为部分差异证据。
+3. PMXEditor/MMD 人工验收仍需用户安排，现有 leg IK 候选继续只作为部分差异证据。
 
 ## 待办
 
