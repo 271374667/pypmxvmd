@@ -192,6 +192,17 @@ def _replace_plan_candidates(
     )
 
 
+def _assert_parent_runtime_order(model: PmxModel, bone_index: int) -> None:
+    """Assert that a Bone's parent is evaluated before the child."""
+    bone = model.bones[bone_index]
+    if bone.parent_index < 0:
+        return
+    parent = model.bones[bone.parent_index]
+    assert parent.deform_layer < bone.deform_layer or (
+        parent.deform_layer == bone.deform_layer and bone.parent_index < bone_index
+    )
+
+
 def test_proposes_independent_root_mapping_and_leg_ik_candidates() -> None:
     model = _repair_model()
     motion = _repair_motion()
@@ -222,6 +233,19 @@ def test_proposes_independent_root_mapping_and_leg_ik_candidates() -> None:
     assert all(item.dependencies == () and item.conflicts == () for item in legs)
     assert all("ik_links" not in edit.field_path for edit in root.edits)
     assert all("ik_links" in edit.field_path for item in legs for edit in item.edits)
+    root_edits = {edit.field_path: edit for edit in root.edits}
+    assert root_edits["bones[add:センター].deform_layer"].after == 0
+    assert root_edits["bones[add:グルーブ].deform_layer"].after == 0
+    shifted_layers = {
+        edit.field_path: edit
+        for edit in root.edits
+        if edit.field_path.endswith(".deform_layer")
+        and not edit.field_path.startswith("bones[add:")
+    }
+    assert set(shifted_layers) == {
+        f"bones[{index}].deform_layer" for index in range(1, len(model.bones))
+    }
+    assert all(edit.before == 0 and edit.after == 1 for edit in shifted_layers.values())
     assert not any(
         edit.after == "全ての親"
         for item in plan.candidates
@@ -466,6 +490,30 @@ def test_selection_rejects_missing_dependencies_and_protected_edits() -> None:
         )
 
 
+def test_selection_rejects_tampered_root_deform_layers() -> None:
+    model = _repair_model()
+    report = pypmxvmd.diagnose_pmx_motion(model, _repair_motion())
+    plan = pypmxvmd.propose_pmx_motion_repairs(model, report)
+    root = _candidate(plan, "root-chain:standard-center-groove")
+    layer_edit = next(
+        edit for edit in root.edits if edit.field_path == "bones[1].deform_layer"
+    )
+    tampered = replace(
+        root,
+        edits=tuple(
+            replace(edit, after=0) if edit is layer_edit else edit
+            for edit in root.edits
+        ),
+    )
+
+    with pytest.raises(pypmxvmd.PmxPlanError, match="deform-layer shifts"):
+        pypmxvmd.select_pmx_motion_repairs(
+            model,
+            plan,
+            _selection_request(plan, tampered),
+        )
+
+
 def test_selection_rejects_stale_plan_identity_and_model_field() -> None:
     model = _repair_model()
     report = pypmxvmd.diagnose_pmx_motion(model, _repair_motion())
@@ -701,12 +749,19 @@ def test_apply_creates_verified_root_and_leg_repair_at_new_path(
     assert result.write_mode == "canonical"
     assert result.output_sha256 == hashlib.sha256(output_path.read_bytes()).hexdigest()
     assert result.output_size == output_path.stat().st_size
-    assert len(result.pmx_edits) == 13
+    assert len(result.pmx_edits) == sum(
+        len(candidate.edits) for candidate in selection.selected_candidates
+    )
     assert result.runtime_name_mappings == ()
     assert encoded["pmx_edits"][0]["candidate_id"] == selection.candidate_ids[0]
     assert repaired.bones[names["センター"]].parent_index == names["全ての親"]
     assert repaired.bones[names["グルーブ"]].parent_index == names["センター"]
     assert repaired.bones[names["腰"]].parent_index == names["グルーブ"]
+    assert repaired.bones[names["センター"]].deform_layer == 0
+    assert repaired.bones[names["グルーブ"]].deform_layer == 0
+    assert all(bone.deform_layer == 1 for bone in repaired.bones[1:-2])
+    for bone_index in range(len(repaired.bones)):
+        _assert_parent_runtime_order(repaired, bone_index)
     for side in ("左", "右"):
         controller = repaired.bones[names[f"{side}足ＩＫ"]]
         assert controller.parent_index == names["全ての親"]
@@ -770,6 +825,11 @@ def test_apply_preserves_existing_group_nested_morph_outside_bone_section(
         output_document.model.bones[names["グルーブ"]].parent_index == names["センター"]
     )
     assert output_document.model.bones[names["腰"]].parent_index == names["グルーブ"]
+    assert output_document.model.bones[names["センター"]].deform_layer == 0
+    assert output_document.model.bones[names["グルーブ"]].deform_layer == 0
+    assert all(bone.deform_layer == 1 for bone in output_document.model.bones[1:-2])
+    for bone_index in range(len(output_document.model.bones)):
+        _assert_parent_runtime_order(output_document.model, bone_index)
     for side in ("左", "右"):
         assert (
             not output_document.model.bones[names[f"{side}足ＩＫ"]]

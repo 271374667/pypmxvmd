@@ -55,6 +55,7 @@ APPLY_REQUEST_SCHEMA_VERSION = "pypmxvmd-motion-repair-apply-request/v1"
 ROOT_CHAIN_CANDIDATE_ID = "root-chain:standard-center-groove"
 
 _BONE_PARENT_PATH = re.compile(r"^bones\[(\d+)\]\.parent_index$")
+_BONE_DEFORM_LAYER_PATH = re.compile(r"^bones\[(\d+)\]\.deform_layer$")
 _IK_LINK_PATH = re.compile(
     r"^bones\[(\d+)\]\.ik_links\[(\d+)\]\.(bone_index|limit_min|limit_max)$"
 )
@@ -540,6 +541,23 @@ def _branch_below_parent(
     return None
 
 
+def _descendant_indices(model: PmxModel, parent_index: int) -> tuple[int, ...]:
+    """Return all transitive children in stable Bone-index order."""
+    children: dict[int, list[int]] = defaultdict(list)
+    for index, bone in enumerate(model.bones):
+        if 0 <= bone.parent_index < len(model.bones):
+            children[bone.parent_index].append(index)
+    queue: deque[int] = deque(children.get(parent_index, ()))
+    visited: set[int] = set()
+    while queue:
+        index = queue.popleft()
+        if index in visited:
+            continue
+        visited.add(index)
+        queue.extend(children.get(index, ()))
+    return tuple(sorted(visited))
+
+
 def _blocked_root_candidate(
     report: PmxMotionDiagnosticReport,
     reason: str,
@@ -627,6 +645,25 @@ def _root_chain_candidate(
 
     anchor = model.bones[anchor_index]
     branch = model.bones[branch_index]
+    parent = model.bones[parent_index]
+    descendants = _descendant_indices(model, parent_index)
+    if branch_index not in descendants:
+        return _blocked_root_candidate(
+            report,
+            "the body branch is missing from the global-parent descendants",
+            center_name=config.center_name,
+        )
+    minimum_layer = min(model.bones[index].deform_layer for index in descendants)
+    layer_offset = max(1, parent.deform_layer + 1 - minimum_layer)
+    if any(
+        model.bones[index].deform_layer > 2**31 - 1 - layer_offset
+        for index in descendants
+    ):
+        return _blocked_root_candidate(
+            report,
+            "global-parent descendants cannot be shifted without deform-layer overflow",
+            center_name=config.center_name,
+        )
     position = tuple(float(value) for value in anchor.position)
     flags = ("rotateable", "translateable", "visible", "enabled")
     center_path = f"bones[add:{config.center_name}]"
@@ -647,71 +684,106 @@ def _root_chain_candidate(
             parent_index,
             "the body branch must still be directly attached to the global parent",
         ),
+    ) + tuple(
+        PmxMotionRepairPrecondition(
+            f"bones[{index}].deform_layer",
+            model.bones[index].deform_layer,
+            "the existing runtime deformation order must remain unchanged",
+        )
+        for index in descendants
     )
     edits = (
-        PmxMotionRepairEdit(
-            "add",
-            f"{center_path}.name_jp",
-            None,
-            config.center_name,
-            "add the exact VMD root-track name",
-        ),
-        PmxMotionRepairEdit(
-            "add",
-            f"{center_path}.position",
-            None,
-            position,
-            "place the control at the selected body anchor",
-        ),
-        PmxMotionRepairEdit(
-            "add",
-            f"{center_path}.parent_index",
-            None,
-            f"bones[{parent_index}]",
-            "parent center to the global parent",
-        ),
-        PmxMotionRepairEdit(
-            "add",
-            f"{center_path}.bone_flags",
-            None,
-            flags,
-            "expose standard root controls",
-        ),
-        PmxMotionRepairEdit(
-            "add",
-            f"{groove_path}.name_jp",
-            None,
-            config.groove_name,
-            "add a distinct groove control",
-        ),
-        PmxMotionRepairEdit(
-            "add",
-            f"{groove_path}.position",
-            None,
-            position,
-            "align the groove with center",
-        ),
-        PmxMotionRepairEdit(
-            "add",
-            f"{groove_path}.parent_index",
-            None,
-            f"added:{config.center_name}",
-            "parent groove to the added center",
-        ),
-        PmxMotionRepairEdit(
-            "add",
-            f"{groove_path}.bone_flags",
-            None,
-            flags,
-            "expose standard root controls",
-        ),
-        PmxMotionRepairEdit(
-            "replace",
-            f"bones[{branch_index}].parent_index",
-            parent_index,
-            f"added:{config.groove_name}",
-            "insert root controls above the body branch only",
-        ),
+        (
+            PmxMotionRepairEdit(
+                "add",
+                f"{center_path}.name_jp",
+                None,
+                config.center_name,
+                "add the exact VMD root-track name",
+            ),
+            PmxMotionRepairEdit(
+                "add",
+                f"{center_path}.position",
+                None,
+                position,
+                "place the control at the selected body anchor",
+            ),
+            PmxMotionRepairEdit(
+                "add",
+                f"{center_path}.parent_index",
+                None,
+                f"bones[{parent_index}]",
+                "parent center to the global parent",
+            ),
+            PmxMotionRepairEdit(
+                "add",
+                f"{center_path}.bone_flags",
+                None,
+                flags,
+                "expose standard root controls",
+            ),
+            PmxMotionRepairEdit(
+                "add",
+                f"{center_path}.deform_layer",
+                None,
+                parent.deform_layer,
+                "evaluate center after its lower-index global parent",
+            ),
+            PmxMotionRepairEdit(
+                "add",
+                f"{groove_path}.name_jp",
+                None,
+                config.groove_name,
+                "add a distinct groove control",
+            ),
+            PmxMotionRepairEdit(
+                "add",
+                f"{groove_path}.position",
+                None,
+                position,
+                "align the groove with center",
+            ),
+            PmxMotionRepairEdit(
+                "add",
+                f"{groove_path}.parent_index",
+                None,
+                f"added:{config.center_name}",
+                "parent groove to the added center",
+            ),
+            PmxMotionRepairEdit(
+                "add",
+                f"{groove_path}.bone_flags",
+                None,
+                flags,
+                "expose standard root controls",
+            ),
+            PmxMotionRepairEdit(
+                "add",
+                f"{groove_path}.deform_layer",
+                None,
+                parent.deform_layer,
+                "evaluate groove after its lower-index center parent",
+            ),
+        )
+        + tuple(
+            PmxMotionRepairEdit(
+                "replace",
+                f"bones[{index}].deform_layer",
+                model.bones[index].deform_layer,
+                model.bones[index].deform_layer + layer_offset,
+                "preserve runtime order after appended root controls",
+            )
+            for index in descendants
+        )
+        + (
+            PmxMotionRepairEdit(
+                "replace",
+                f"bones[{branch_index}].parent_index",
+                parent_index,
+                f"added:{config.groove_name}",
+                "insert root controls above the body branch only",
+            ),
+        )
     )
     global_parent_name = model.bones[parent_index].name_jp
     evidence = _finding_evidence(report, "active_root_track_unmapped") + (
@@ -728,6 +800,15 @@ def _root_chain_candidate(
             "runtime_validation_pending",
             f"bones[{branch_index}]",
             ("Saba_or_target_player_validation=not_run",),
+        ),
+        PmxMotionRepairEvidence(
+            "runtime_deform_order",
+            f"bones[{parent_index}]",
+            (
+                f"appended_root_layer={parent.deform_layer}",
+                f"shifted_descendant_count={len(descendants)}",
+                f"descendant_layer_offset={layer_offset}",
+            ),
         ),
     )
     return PmxMotionRepairCandidate(
@@ -1128,10 +1209,12 @@ def _validate_root_selection(
         f"{center_path}.position",
         f"{center_path}.parent_index",
         f"{center_path}.bone_flags",
+        f"{center_path}.deform_layer",
         f"{groove_path}.name_jp",
         f"{groove_path}.position",
         f"{groove_path}.parent_index",
         f"{groove_path}.bone_flags",
+        f"{groove_path}.deform_layer",
     }
     if not required_paths <= set(edits):
         raise PmxPlanError("root-chain candidate is missing required Bone fields")
@@ -1167,6 +1250,45 @@ def _validate_root_selection(
         item for item in plan.candidates if item.candidate_id == candidate.candidate_id
     )
     base_edits = _edit_map(base)
+    for path in (
+        f"{center_path}.deform_layer",
+        f"{groove_path}.deform_layer",
+    ):
+        value = edits[path].after
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or value < 0
+            or value != base_edits[path].after
+        ):
+            raise PmxPlanError(f"{path} must retain the inferred runtime layer")
+    layer_edits = tuple(
+        item
+        for item in candidate.edits
+        if _BONE_DEFORM_LAYER_PATH.fullmatch(item.field_path)
+    )
+    base_layer_edits = tuple(
+        item
+        for item in base.edits
+        if _BONE_DEFORM_LAYER_PATH.fullmatch(item.field_path)
+    )
+    if layer_edits != base_layer_edits or not layer_edits:
+        raise PmxPlanError(
+            "root-chain candidate must retain inferred deform-layer shifts"
+        )
+    for edit in layer_edits:
+        match = _BONE_DEFORM_LAYER_PATH.fullmatch(edit.field_path)
+        if match is None:  # pragma: no cover - filtered above
+            raise PmxPlanError("root-chain deform-layer path is invalid")
+        bone_index = int(match.group(1))
+        if not 0 <= bone_index < len(model.bones):
+            raise PmxPlanStaleError(
+                "root-chain deform-layer Bone index is no longer valid"
+            )
+        if model.bones[bone_index].deform_layer != edit.before:
+            raise PmxPlanStaleError(
+                f"root-chain deform layer changed: {edit.field_path}"
+            )
     if (
         edits[f"{center_path}.parent_index"].after
         != base_edits[f"{center_path}.parent_index"].after
@@ -1615,12 +1737,21 @@ def _apply_root_candidate(
     )
     center_flags_value = edits[f"{center_prefix}.bone_flags"].after
     groove_flags_value = edits[f"{groove_prefix}.bone_flags"].after
+    center_layer = edits[f"{center_prefix}.deform_layer"].after
+    groove_layer = edits[f"{groove_prefix}.deform_layer"].after
+    for field_path, value in (
+        (f"{center_prefix}.deform_layer", center_layer),
+        (f"{groove_prefix}.deform_layer", groove_layer),
+    ):
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise PmxPlanError(f"{field_path} must be a non-negative integer")
     center_index = len(model.bones)
     model.bones.append(
         PmxBone(
             name_jp=center_name,
             position=list(center_position),
             parent_index=parent_index,
+            deform_layer=center_layer,
             bone_flags=_apply_bone_flags(
                 center_flags_value,
                 f"{center_prefix}.bone_flags",
@@ -1633,12 +1764,21 @@ def _apply_root_candidate(
             name_jp=groove_name,
             position=list(groove_position),
             parent_index=center_index,
+            deform_layer=groove_layer,
             bone_flags=_apply_bone_flags(
                 groove_flags_value,
                 f"{groove_prefix}.bone_flags",
             ),
         )
     )
+    for edit in candidate.edits:
+        layer_match = _BONE_DEFORM_LAYER_PATH.fullmatch(edit.field_path)
+        if layer_match is None:
+            continue
+        layer = edit.after
+        if isinstance(layer, bool) or not isinstance(layer, int) or layer < 0:
+            raise PmxPlanError(f"{edit.field_path} must be a non-negative integer")
+        model.bones[int(layer_match.group(1))].deform_layer = layer
     branch_edits = [
         item
         for item in candidate.edits
