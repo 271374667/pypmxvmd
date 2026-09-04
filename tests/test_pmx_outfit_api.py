@@ -35,6 +35,7 @@ from pypmxvmd.common.pmx.outfit import (
     inspect_pmx,
     plan_pmx_operation,
     who_references,
+    weighted_bone_rest_pose,
 )
 from pypmxvmd.common.pmx.types import MorphMaterialOperation, MorphType, WeightMode
 from tests.fixtures.pmx_builder import build_pmx21_fixture
@@ -390,24 +391,20 @@ def test_operation_selection_checks_dependencies_and_conflicts():
             inputs={"source": source, "target": target},
         )
 
-    blocked_weight = next(
+    weighted = next(
         item
         for item in plan.candidates
         if item.candidate_id == "weight-transfer:part:weighted-bone-rest-pose"
     )
-    missing_dependency = tuple(
-        blocked_weight if item.category == "weight_transfer" else item
-        for item in selected
+    weighted_selection = tuple(
+        weighted if item.category == "weight_transfer" else item for item in selected
     )
-    with pytest.raises(PmxPlanError, match="missing dependencies"):
-        pypmxvmd.select_pmx_operation_candidates(
-            plan,
-            pypmxvmd.PmxOperationSelectionRequest(
-                plan.plan_id,
-                missing_dependency,
-            ),
-            inputs={"source": source, "target": target},
-        )
+    resolved = pypmxvmd.select_pmx_operation_candidates(
+        plan,
+        pypmxvmd.PmxOperationSelectionRequest(plan.plan_id, weighted_selection),
+        inputs={"source": source, "target": target},
+    )
+    assert weighted.candidate_id in resolved.candidate_ids
 
 
 def test_operation_selection_rejects_stale_in_memory_source():
@@ -532,12 +529,144 @@ def test_operation_preflight_uses_selected_pipeline_without_writing(tmp_path: Pa
     assert source.to_list() == source_before
     assert target.to_list() == target_before
     assert not tuple(workspace.root.rglob("*.pmx"))
+
+
+def test_operation_preflight_executes_selected_weighted_rest_pose_independently():
+    source = _model()
+    target = _model()
+    target.bones[0].position = [2.0, 0.0, 0.0]
+    plan = _operation_candidate_plan(source, target)
+    selected = list(_one_proposed_candidate_per_group(plan))
+    weighted = next(
+        item
+        for item in plan.candidates
+        if item.candidate_id == "weight-transfer:part:weighted-bone-rest-pose"
+    )
+    selected = [
+        weighted if item.choice_group == weighted.choice_group else item
+        for item in selected
+    ]
+    second_controls = next(
+        item
+        for item in plan.candidates
+        if item.category == "control_mode"
+        and item.edits[0].field_path == "variants[1].mode"
+        and item.edits[0].after == "preserve_controls"
+    )
+    selected = [
+        second_controls if item.choice_group == second_controls.choice_group else item
+        for item in selected
+    ]
+    selection = pypmxvmd.select_pmx_operation_candidates(
+        plan,
+        pypmxvmd.PmxOperationSelectionRequest(plan.plan_id, tuple(selected)),
+        inputs={"source": source, "target": target},
+    )
+
+    result = pypmxvmd.preflight_pmx_operation(
+        plan,
+        selection,
+        inputs={"source": source, "target": target},
+    )
+
+    assert result.ready
+    assert result.weight_transfer_actions[0]["mode"] == "weighted_bone_rest_pose"
+    assert result.weight_transfer_actions[0]["bone_deltas"] == {"0": [2.0, 0.0, 0.0]}
+    assert all(
+        item.weight_transfer_report["mode"] == "weighted_bone_rest_pose"
+        for item in result.variants
+    )
+    assert result.variants[0].model.vertices[3].position[0] == pytest.approx(2.0)
+    assert [item.mode for item in result.variants] == ["static", "preserve_controls"]
+    assert (
+        next(
+            item
+            for item in selection.selected_candidates
+            if item.category == "physics_policy"
+        )
+        .edits[0]
+        .after
+        == "keep_source_and_target"
+    )
+    assert (
+        next(
+            item
+            for item in selection.selected_candidates
+            if item.category == "resource_assets"
+        )
+        .edits[0]
+        .after
+        == "report_paths_only"
+    )
+    assert (
+        next(
+            item
+            for item in selection.selected_candidates
+            if item.category == "geometry_fit"
+        )
+        .edits[0]
+        .after
+        == "none"
+    )
+    assert result.schema_version == "pypmxvmd-operation-preflight/v2"
+    assert result.steps[4] == {"name": "weight_transfer", "status": "completed"}
+    assert set(result.to_dict()["weight_transfer_actions"][0]) >= {
+        "source_to_target",
+        "bone_deltas",
+        "weight_mode_counts",
+        "weight_sums",
+    }
+    assert not any(
+        item.get("stage") == "target_cleanup" for item in result.resource_actions
+    )
     for public_name in (
         "PmxOperationVariantPreflight",
         "PmxOperationPreflight",
         "preflight_pmx_operation",
+        "weighted_bone_rest_pose",
     ):
         assert public_name in pypmxvmd.__all__
+
+
+def test_operation_preflight_blocks_only_selected_invalid_weight_strategy():
+    source = _model()
+    target = _model()
+    source.vertices[0].weight_mode = WeightMode.BDEF4
+    source.vertices[0].weight = [[0, 0.2]] * 4
+    plan = _operation_candidate_plan(source, target)
+
+    preserve_selection = _selected_operation(plan, source, target)
+    preserve = pypmxvmd.preflight_pmx_operation(
+        plan,
+        preserve_selection,
+        inputs={"source": source, "target": target},
+    )
+    selected = list(_one_proposed_candidate_per_group(plan))
+    weighted = next(
+        item
+        for item in plan.candidates
+        if item.candidate_id == "weight-transfer:part:weighted-bone-rest-pose"
+    )
+    selected = [
+        weighted if item.choice_group == weighted.choice_group else item
+        for item in selected
+    ]
+    weighted_selection = pypmxvmd.select_pmx_operation_candidates(
+        plan,
+        pypmxvmd.PmxOperationSelectionRequest(plan.plan_id, tuple(selected)),
+        inputs={"source": source, "target": target},
+    )
+    blocked = pypmxvmd.preflight_pmx_operation(
+        plan,
+        weighted_selection,
+        inputs={"source": source, "target": target},
+    )
+
+    assert preserve.ready
+    assert not blocked.ready
+    assert blocked.blocking_errors[-1].code == "operation_preflight_failed"
+    assert "influences must sum to 1" in blocked.blocking_errors[-1].message
+    assert not blocked.variants
 
 
 def test_operation_preflight_reports_existing_output_without_replacing_it(
@@ -687,6 +816,176 @@ def test_binding_alias_append_drop_and_transform_order():
     )
     assert bound.report["reused_bones"] == {0: 0}
     assert bound.model.vertices[1].position == [3.0, 0.0, 0.0]
+
+
+def test_weighted_bone_rest_pose_covers_layouts_without_changing_physics():
+    source = build_outfit_fixture(include_morphs=False, index_size=4)
+    target = build_outfit_fixture(include_morphs=False, index_size=4)
+    source.header.version = target.header.version = 2.1
+    source.vertices[0].weight_mode = WeightMode.BDEF1
+    source.vertices[0].weight = [[0, 1.0]]
+    source.vertices[1].weight_mode = WeightMode.BDEF2
+    source.vertices[1].weight = [[0, 0.5], [1, 0.5]]
+    source.vertices[2].weight_mode = WeightMode.BDEF4
+    source.vertices[2].weight = [[0, 0.25], [1, 0.25], [2, 0.25], [0, 0.25]]
+    source.vertices[3].weight_mode = WeightMode.SDEF
+    source.vertices[3].weight = [[1, 0.5], [2, 0.5]]
+    source.vertices[3].sdef_c = [0.0, 0.0, 0.0]
+    source.vertices[3].sdef_r0 = [0.1, 0.0, 0.0]
+    source.vertices[3].sdef_r1 = [0.0, 0.1, 0.0]
+    source.vertices[4].weight_mode = WeightMode.QDEF
+    source.vertices[4].weight = [[2, 0.25], [1, 0.25], [0, 0.25], [2, 0.25]]
+    target.bones[0].position = [0.0, 0.0, 0.0]
+    target.bones[1].position = [3.0, 0.0, 0.0]
+    target.bones[2].position = [6.0, 0.0, 0.0]
+    before = inspect_pmx(source).identity.sha256
+    target_before = inspect_pmx(target).identity.sha256
+    rigid_body_positions = [list(item.position) for item in source.rigidbodies]
+    joint_positions = [list(item.position) for item in source.joints]
+    result = weighted_bone_rest_pose(source, target, bone_mapping={0: 0, 1: 1, 2: 2})
+
+    assert result.report["mode"] == "weighted_bone_rest_pose"
+    assert result.report["source"]["sha256"] == before
+    assert result.report["weight_mode_counts"] == {
+        "bdef1": 3,
+        "bdef2": 3,
+        "bdef4": 1,
+        "qdef": 1,
+        "sdef": 1,
+    }
+    assert result.model.vertices[1].position[0] == pytest.approx(1.5)
+    assert result.model.vertices[2].position[0] == pytest.approx(0.75)
+    assert result.model.vertices[3].position[0] == pytest.approx(3.5)
+    assert result.model.vertices[3].sdef_c == pytest.approx([1.5, 0.0, 0.0])
+    assert result.model.vertices[3].sdef_r0 == pytest.approx([1.6, 0.0, 0.0])
+    assert result.model.vertices[3].sdef_r1 == pytest.approx([1.5, 0.1, 0.0])
+    assert result.model.vertices[4].position[0] == pytest.approx(4.25)
+    assert [item.position for item in result.model.rigidbodies] == rigid_body_positions
+    assert [item.position for item in result.model.joints] == joint_positions
+    assert result.report["retargeted_sdef_vertex_count"] == 1
+    assert result.report["retargeted_rigid_body_count"] == 0
+    assert result.report["retargeted_joint_count"] == 0
+    assert result.report["unchanged_sections"] == ["rigid_body", "joint"]
+    assert inspect_pmx(source).identity.sha256 == before
+    assert inspect_pmx(target).identity.sha256 == target_before
+
+
+@pytest.mark.parametrize(
+    ("mutate", "message"),
+    [
+        (lambda model: model.vertices[0].weight.pop(), "requires 1"),
+        (
+            lambda model: model.vertices[0].weight.__setitem__(0, [0, float("nan")]),
+            "finite",
+        ),
+        (
+            lambda model: model.vertices[0].weight.__setitem__(0, [99, 1.0]),
+            "out of range",
+        ),
+    ],
+)
+def test_weighted_bone_rest_pose_rejects_invalid_weight_layouts(mutate, message):
+    source = build_outfit_fixture(include_morphs=False)
+    target = build_outfit_fixture(include_morphs=False)
+    mutate(source)
+    with pytest.raises(pypmxvmd.PmxCapabilityError, match=message):
+        weighted_bone_rest_pose(source, target, bone_mapping={0: 0, 1: 1, 2: 2})
+
+
+def test_weighted_bone_rest_pose_rejects_qdef_in_pmx20_and_parent_cycles():
+    source = build_outfit_fixture(include_morphs=False)
+    target = build_outfit_fixture(include_morphs=False)
+    source.vertices[0].weight_mode = WeightMode.QDEF
+    source.vertices[0].weight = [[0, 0.25]] * 4
+    with pytest.raises(pypmxvmd.PmxCapabilityError, match=r"QDEF requires PMX 2\.1"):
+        weighted_bone_rest_pose(source, target, bone_mapping={0: 0, 1: 1, 2: 2})
+
+    source = build_outfit_fixture(include_morphs=False)
+    source.bones[0].parent_index = 1
+    source.bones[1].parent_index = 0
+    with pytest.raises(pypmxvmd.PmxCapabilityError, match="parent cycle"):
+        weighted_bone_rest_pose(source, target, bone_mapping={0: 0, 1: 1, 2: 2})
+
+
+def test_weighted_bone_rest_pose_inherits_mapped_parent_delta():
+    source = build_outfit_fixture(include_morphs=False)
+    target = build_outfit_fixture(include_morphs=False)
+    target.bones[0].position = [2.0, 0.0, 0.0]
+    source.vertices[2].weight = [[0, 1.0], [-1, 0.0], [-1, 0.0], [-1, 0.0]]
+
+    result = weighted_bone_rest_pose(source, target, bone_mapping={0: 0})
+
+    assert result.report["bone_deltas"] == {
+        "0": [2.0, 0.0, 0.0],
+        "1": [2.0, 0.0, 0.0],
+        "2": [2.0, 0.0, 0.0],
+    }
+    assert result.model.vertices[3].position[0] == pytest.approx(4.0)
+    assert result.model.vertices[2].position[0] == pytest.approx(2.0)
+
+
+@pytest.mark.parametrize(
+    ("mapping", "message"),
+    [
+        ({True: 0}, "must be integers"),
+        ({3: 0}, "local Bone index out of range"),
+        ({0: 3}, "target Bone index out of range"),
+        ({0: 0, 1: 0}, "multiple part Bones"),
+    ],
+)
+def test_weighted_bone_rest_pose_rejects_invalid_mapping(mapping, message):
+    source = build_outfit_fixture(include_morphs=False)
+    target = build_outfit_fixture(include_morphs=False)
+    with pytest.raises(pypmxvmd.PmxCapabilityError, match=message):
+        weighted_bone_rest_pose(source, target, bone_mapping=mapping)
+
+
+@pytest.mark.parametrize(
+    ("mutate", "message"),
+    [
+        (
+            lambda source, _target: source.bones[0].position.__setitem__(
+                0, float("nan")
+            ),
+            r"bones\[0\]\.position",
+        ),
+        (
+            lambda _source, target: target.bones[0].position.__setitem__(
+                0, float("inf")
+            ),
+            r"target\.bones\[0\]\.position",
+        ),
+        (
+            lambda source, _target: setattr(source.vertices[3], "sdef_r0", None),
+            r"vertices\[3\]\.sdef_r0",
+        ),
+    ],
+)
+def test_weighted_bone_rest_pose_rejects_invalid_rest_pose_data(mutate, message):
+    source = build_outfit_fixture(include_morphs=False)
+    target = build_outfit_fixture(include_morphs=False)
+    mutate(source, target)
+
+    with pytest.raises(pypmxvmd.PmxCapabilityError, match=message):
+        weighted_bone_rest_pose(source, target, bone_mapping={0: 0, 1: 1, 2: 2})
+
+
+def test_weighted_bone_rest_pose_preserves_existing_part_mappings():
+    source = build_outfit_fixture(include_morphs=False)
+    target = build_outfit_fixture(include_morphs=False)
+    part = pypmxvmd.PmxPartResult(
+        source,
+        {"vertex": {7: 0}},
+        {"stage": "synthetic_extract"},
+    )
+
+    result = weighted_bone_rest_pose(part, target, bone_mapping={0: 0, 1: 1, 2: 2})
+
+    assert result.mapping == {
+        "vertex": {7: 0},
+        "bone": {0: 0, 1: 1, 2: 2},
+    }
+    assert result.report["stage"] == "synthetic_extract"
 
 
 def test_binding_transform_updates_vertex_normals():

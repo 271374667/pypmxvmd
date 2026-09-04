@@ -175,6 +175,7 @@ from .common.pmx import (
     semantic_patch,
     suggest_bone_bindings,
     verify_legacy_patch_engines,
+    weighted_bone_rest_pose,
     who_references,
     write_legacy_patches,
 )
@@ -863,6 +864,7 @@ __all__ = [
     "edit_pmx_operation_candidate",
     "preflight_pmx_operation",
     "select_pmx_operation_candidates",
+    "weighted_bone_rest_pose",
     "DEFAULT_LEGACY_FIELD_PATTERNS",
     "LegacyPatchAudit",
     "LegacyPatchEngineAudit",

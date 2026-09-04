@@ -48,11 +48,11 @@ from pypmxvmd.common.pmx.errors import (
     PmxQueryError,
     PmxWorkspaceError,
 )
-from pypmxvmd.common.pmx.types import MorphMaterialOperation, MorphType
+from pypmxvmd.common.pmx.types import MorphMaterialOperation, MorphType, WeightMode
 
 SCHEMA_VERSION = "1.0"
 SELECTION_SCHEMA_VERSION = "pypmxvmd-operation-selection/v1"
-PREFLIGHT_SCHEMA_VERSION = "pypmxvmd-operation-preflight/v1"
+PREFLIGHT_SCHEMA_VERSION = "pypmxvmd-operation-preflight/v2"
 
 PmxOperationValue: TypeAlias = (
     str | int | float | bool | None | tuple[str | int | float | bool | None, ...]
@@ -1262,6 +1262,7 @@ class PmxOperationVariantPreflight:
     mapping: Mapping[str, Mapping[int, int]]
     resource_actions: tuple[Mapping[str, PmxOperationValue], ...] = ()
     diagnostics: tuple[PmxDiagnostic, ...] = ()
+    weight_transfer_report: Mapping[str, object] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """Return the output-free, deterministic preflight report."""
@@ -1277,6 +1278,7 @@ class PmxOperationVariantPreflight:
                 "mapping": self.mapping,
                 "resource_actions": self.resource_actions,
                 "diagnostics": self.diagnostics,
+                "weight_transfer_report": self.weight_transfer_report,
             }
         )
 
@@ -1298,6 +1300,7 @@ class PmxOperationPreflight:
     dry_run_fingerprint: str
     schema_version: str = PREFLIGHT_SCHEMA_VERSION
     dry_run: bool = True
+    weight_transfer_actions: tuple[Mapping[str, object], ...] = ()
 
     @property
     def ready(self) -> bool:
@@ -1334,6 +1337,7 @@ class PmxOperationPreflight:
                 "warnings": self.warnings,
                 "dry_run_fingerprint": self.dry_run_fingerprint,
                 "dry_run": self.dry_run,
+                "weight_transfer_actions": self.weight_transfer_actions,
                 "ready": self.ready,
             }
         )
@@ -3206,6 +3210,285 @@ def bind_part_to_target(
         {"bone": mapping},
         report,
     )
+
+
+def weighted_bone_rest_pose(
+    part: PmxPartResult | PmxModel | PmxDocument | str | Path,
+    target: PmxModel | PmxDocument | str | Path,
+    *,
+    bone_mapping: Mapping[int, int],
+) -> PmxPartResult:
+    """Retarget a bound part through weighted rest-pose Bone translations.
+
+    Args:
+        part: A part whose Bone indexes are local to its current model.
+        target: The target model whose rest-pose Bone positions define the
+            destination coordinates.
+        bone_mapping: Explicit mapping from local part Bone indexes to target
+            Bone indexes. Unmapped part Bones inherit their nearest mapped
+            parent delta; an unmapped root has a zero delta.
+
+    Returns:
+        A copy of the part with weighted vertex positions, SDEF control points,
+        and Bone positions retargeted. RigidBody and Joint positions are left
+        unchanged for the independently selected physics policy.
+
+    Raises:
+        PmxCapabilityError: If a weight layout, index, or rest-pose value is
+            invalid, or if the mapping is incomplete in a way that cannot be
+            inherited safely.
+
+    Note:
+        This is a translation-only static strategy.  It preserves the PMX
+        weight mode and coefficients. Each SDEF C/R0/R1 point receives the same
+        weighted translation as its vertex, preserving their relative offsets.
+        The strategy does not infer spatial-neighbour or projection weights and
+        does not modify or simulate runtime physics.
+    """
+    if isinstance(part, PmxPartResult):
+        source = part.model
+        source_snapshot = _snapshot(source, None, None)
+    else:
+        source, source_snapshot = _input_model(part)
+    target_model, target_snapshot = _input_model(target)
+    candidate = deepcopy(source)
+
+    mapping: dict[int, int] = {}
+    used_targets: dict[int, int] = {}
+    for local_index, target_index in bone_mapping.items():
+        if (
+            isinstance(local_index, bool)
+            or not isinstance(local_index, int)
+            or isinstance(target_index, bool)
+            or not isinstance(target_index, int)
+        ):
+            raise PmxCapabilityError("Bone mapping indexes must be integers")
+        if not 0 <= local_index < len(candidate.bones):
+            raise PmxCapabilityError(
+                f"weighted_bone_rest_pose local Bone index out of range: {local_index}"
+            )
+        if not 0 <= target_index < len(target_model.bones):
+            raise PmxCapabilityError(
+                "weighted_bone_rest_pose target Bone index out of range: "
+                f"{target_index}"
+            )
+        previous = used_targets.get(target_index)
+        if previous is not None and previous != local_index:
+            raise PmxCapabilityError(
+                "weighted_bone_rest_pose maps multiple part Bones to target Bone "
+                f"{target_index}"
+            )
+        mapping[local_index] = target_index
+        used_targets[target_index] = local_index
+
+    def _finite_vec3(value: object, owner: str) -> tuple[float, float, float]:
+        if (
+            not isinstance(value, (list, tuple))
+            or len(value) != 3
+            or any(
+                isinstance(item, bool) or not isinstance(item, Real) for item in value
+            )
+        ):
+            raise PmxCapabilityError(f"{owner} must be a finite vec3")
+        result = (float(value[0]), float(value[1]), float(value[2]))
+        if not all(math.isfinite(item) for item in result):
+            raise PmxCapabilityError(f"{owner} must be a finite vec3")
+        return result
+
+    delta_by_bone: dict[int, tuple[float, float, float]] = {}
+    parent_state = [0] * len(candidate.bones)
+    for start in range(len(candidate.bones)):
+        if parent_state[start] == 2:
+            continue
+        chain: list[int] = []
+        current = start
+        while current >= 0 and parent_state[current] == 0:
+            parent_state[current] = 1
+            chain.append(current)
+            parent = candidate.bones[current].parent_index
+            if parent < -1 or parent >= len(candidate.bones):
+                raise PmxCapabilityError(
+                    "weighted_bone_rest_pose Bone parent index out of range at "
+                    f"bones[{current}]"
+                )
+            current = parent
+        if current >= 0 and parent_state[current] == 1:
+            raise PmxCapabilityError(
+                f"weighted_bone_rest_pose Bone parent cycle at bones[{current}]"
+            )
+        for index in chain:
+            parent_state[index] = 2
+
+    for local_index, target_index in mapping.items():
+        source_position = _finite_vec3(
+            candidate.bones[local_index].position,
+            f"bones[{local_index}].position",
+        )
+        target_position = _finite_vec3(
+            target_model.bones[target_index].position,
+            f"target.bones[{target_index}].position",
+        )
+        delta_by_bone[local_index] = (
+            target_position[0] - source_position[0],
+            target_position[1] - source_position[1],
+            target_position[2] - source_position[2],
+        )
+    for start in range(len(candidate.bones)):
+        if start in delta_by_bone:
+            continue
+        chain = []
+        current = start
+        while current >= 0 and current not in delta_by_bone:
+            chain.append(current)
+            current = candidate.bones[current].parent_index
+        inherited = delta_by_bone[current] if current >= 0 else (0.0, 0.0, 0.0)
+        for index in reversed(chain):
+            delta_by_bone[index] = inherited
+
+    expected_weights = {
+        WeightMode.BDEF1: 1,
+        WeightMode.BDEF2: 2,
+        WeightMode.BDEF4: 4,
+        WeightMode.SDEF: 2,
+        WeightMode.QDEF: 4,
+    }
+    weight_mode_counts: dict[str, int] = {}
+    weight_sums: dict[str, float] = {}
+    retargeted_vertex_count = 0
+    retargeted_sdef_vertex_count = 0
+    for vertex_index, vertex in enumerate(candidate.vertices):
+        mode = vertex.weight_mode
+        if not isinstance(mode, WeightMode):
+            raise PmxCapabilityError(
+                "weighted_bone_rest_pose invalid weight mode at "
+                f"vertices[{vertex_index}]"
+            )
+        if mode == WeightMode.QDEF and float(candidate.header.version) < 2.1:
+            raise PmxCapabilityError(
+                "weighted_bone_rest_pose QDEF requires PMX 2.1 at "
+                f"vertices[{vertex_index}]"
+            )
+        expected = expected_weights.get(mode)
+        if expected is None:
+            raise PmxCapabilityError(
+                "weighted_bone_rest_pose unsupported weight mode at "
+                f"vertices[{vertex_index}]"
+            )
+        if len(vertex.weight) != expected:
+            raise PmxCapabilityError(
+                f"vertices[{vertex_index}].weight has {len(vertex.weight)} rows; "
+                f"{mode.name} requires {expected}"
+            )
+        weighted_delta = [0.0, 0.0, 0.0]
+        total = 0.0
+        for row_index, row in enumerate(vertex.weight):
+            if not isinstance(row, (list, tuple)) or len(row) != 2:
+                raise PmxCapabilityError(
+                    f"vertices[{vertex_index}].weight[{row_index}] must contain "
+                    "Bone index and influence"
+                )
+            bone_index = row[0]
+            if isinstance(bone_index, bool) or not isinstance(bone_index, int):
+                raise PmxCapabilityError(
+                    f"vertices[{vertex_index}].weight[{row_index}] "
+                    "Bone index must be integer"
+                )
+            raw_influence = row[1]
+            if isinstance(raw_influence, bool) or not isinstance(raw_influence, Real):
+                raise PmxCapabilityError(
+                    f"vertices[{vertex_index}].weight[{row_index}] "
+                    "influence must be a real number"
+                )
+            influence = float(raw_influence)
+            if bone_index == -1 and influence == 0.0:
+                continue
+            if not 0 <= bone_index < len(candidate.bones):
+                raise PmxCapabilityError(
+                    f"vertices[{vertex_index}].weight[{row_index}] "
+                    "Bone index out of range"
+                )
+            if not math.isfinite(influence) or not 0.0 <= influence <= 1.0:
+                raise PmxCapabilityError(
+                    f"vertices[{vertex_index}].weight[{row_index}] "
+                    "influence must be finite and in 0..1"
+                )
+            total += influence
+            delta = delta_by_bone[bone_index]
+            for axis in range(3):
+                weighted_delta[axis] += influence * delta[axis]
+        if total <= 0.0 or not math.isfinite(total):
+            raise PmxCapabilityError(
+                f"vertices[{vertex_index}].weight influences must have a "
+                "positive finite sum"
+            )
+        if not math.isclose(total, 1.0, abs_tol=1.0e-6):
+            raise PmxCapabilityError(
+                f"vertices[{vertex_index}].weight influences must sum to 1"
+            )
+        mode_name = mode.name.lower()
+        weight_mode_counts[mode_name] = weight_mode_counts.get(mode_name, 0) + 1
+        weight_sums[mode_name] = weight_sums.get(mode_name, 0.0) + total
+        position = _finite_vec3(vertex.position, f"vertices[{vertex_index}].position")
+        if any(value != 0.0 for value in weighted_delta):
+            retargeted_vertex_count += 1
+            vertex.position = [
+                position[axis] + weighted_delta[axis] for axis in range(3)
+            ]
+        if mode == WeightMode.SDEF:
+            for name in ("sdef_c", "sdef_r0", "sdef_r1"):
+                vector = _finite_vec3(
+                    getattr(vertex, name), f"vertices[{vertex_index}].{name}"
+                )
+                setattr(
+                    vertex,
+                    name,
+                    [vector[axis] + weighted_delta[axis] for axis in range(3)],
+                )
+            if any(value != 0.0 for value in weighted_delta):
+                retargeted_sdef_vertex_count += 1
+
+    retargeted_bone_count = 0
+    for index, bone in enumerate(candidate.bones):
+        position = _finite_vec3(bone.position, f"bones[{index}].position")
+        delta = delta_by_bone[index]
+        bone.position = [position[axis] + delta[axis] for axis in range(3)]
+        if any(value != 0.0 for value in delta):
+            retargeted_bone_count += 1
+
+    try:
+        candidate = _strict_model_roundtrip(candidate)
+    except Exception as exc:
+        raise PmxCapabilityError(
+            f"weighted_bone_rest_pose result failed strict validation: {exc}"
+        ) from exc
+
+    report: dict[str, object] = dict(
+        part.report if isinstance(part, PmxPartResult) else {}
+    )
+    report.update(
+        {
+            "mode": "weighted_bone_rest_pose",
+            "source": source_snapshot.to_dict(),
+            "target": target_snapshot.to_dict(),
+            "source_to_target": dict(sorted(mapping.items())),
+            "bone_deltas": {
+                str(index): list(delta)
+                for index, delta in sorted(delta_by_bone.items())
+            },
+            "weight_mode_counts": dict(sorted(weight_mode_counts.items())),
+            "weight_sums": dict(sorted(weight_sums.items())),
+            "retargeted_vertex_count": retargeted_vertex_count,
+            "retargeted_sdef_vertex_count": retargeted_sdef_vertex_count,
+            "retargeted_bone_count": retargeted_bone_count,
+            "retargeted_rigid_body_count": 0,
+            "retargeted_joint_count": 0,
+            "unchanged_sections": ("rigid_body", "joint"),
+            "strict_roundtrip": True,
+        }
+    )
+    result_mapping = dict(part.mapping) if isinstance(part, PmxPartResult) else {}
+    result_mapping["bone"] = mapping
+    return PmxPartResult(candidate, result_mapping, _json(report))
 
 
 def _surface_cloud(
@@ -5247,8 +5530,8 @@ def _part_policy_candidates(
             candidate_id="weight-transfer:part:weighted-bone-rest-pose",
             category="weight_transfer",
             choice_group="weight_transfer:part",
-            status="blocked",
-            confidence="low",
+            status="proposed",
+            confidence="medium",
             guards=guards,
             preconditions=count_preconditions,
             field_path="weight_transfer.part.mode",
@@ -5260,12 +5543,12 @@ def _part_policy_candidates(
             ),
             evidence=(
                 PmxEvidence(
-                    "local_script_only",
-                    "weighted rest-pose retargeting is not yet a public operation",
-                    confidence="inferred",
+                    "public_weight_transfer_strategy",
+                    "weighted_bone_rest_pose validates every PMX weight layout "
+                    "and records rest-pose deltas",
+                    confidence="exact",
                 ),
             ),
-            blocked_reason="the weighted rest-pose strategy is not public yet",
         ),
         _operation_candidate(
             candidate_id="physics-policy:part:keep-source-and-target",
@@ -5401,7 +5684,7 @@ def _part_policy_candidates(
                     confidence="exact" if has_surface_fit else "inferred",
                 ),
             ),
-            dependencies=("weight-transfer:part:preserve-source-layout",),
+            dependencies=(),
             blocked_reason=(
                 None if has_surface_fit else "no surface_fit configuration was planned"
             ),
@@ -5651,6 +5934,7 @@ def plan_pmx_operation(
             "analyze",
             "extract",
             "bind",
+            "weight_transfer",
             "evaluate",
             "assemble",
             "validate",
@@ -5877,7 +6161,10 @@ def _validate_operation_candidate_semantics(
                 "Bone-binding target must be an explicit target index or append"
             )
     elif candidate.category == "weight_transfer":
-        if edit.after != "preserve_source_weights":
+        if edit.after not in {
+            "preserve_source_weights",
+            "weighted_bone_rest_pose",
+        }:
             raise PmxPlanError("unsupported selected weight-transfer strategy")
     elif candidate.category == "physics_policy":
         if edit.after != "keep_source_and_target":
@@ -6094,6 +6381,7 @@ def _finalize_operation_preflight(
     steps: Sequence[Mapping[str, PmxOperationValue]] = (),
     blocking_errors: Sequence[PmxDiagnostic] = (),
     warnings: Sequence[PmxDiagnostic] = (),
+    weight_transfer_actions: Sequence[Mapping[str, object]] = (),
 ) -> PmxOperationPreflight:
     variant_values = tuple(variants)
     draft = PmxOperationPreflight(
@@ -6108,6 +6396,7 @@ def _finalize_operation_preflight(
         tuple(blocking_errors),
         tuple(warnings),
         "",
+        weight_transfer_actions=tuple(weight_transfer_actions),
     )
     return replace(draft, dry_run_fingerprint=_operation_preflight_fingerprint(draft))
 
@@ -6121,6 +6410,7 @@ def _operation_preflight_failure(
     mapping_actions: Sequence[Mapping[str, PmxOperationValue]] = (),
     resource_actions: Sequence[Mapping[str, PmxOperationValue]] = (),
     warnings: Sequence[PmxDiagnostic] = (),
+    weight_transfer_actions: Sequence[Mapping[str, object]] = (),
 ) -> PmxOperationPreflight:
     return _finalize_operation_preflight(
         plan=plan,
@@ -6135,6 +6425,7 @@ def _operation_preflight_failure(
         ),
         blocking_errors=diagnostics,
         warnings=warnings,
+        weight_transfer_actions=weight_transfer_actions,
     )
 
 
@@ -6223,6 +6514,26 @@ def _operation_bone_decisions(
         else:
             raise PmxPlanError("selected Bone binding has an invalid target")
     return result
+
+
+def _operation_weight_transfer_mode(
+    selection: PmxOperationSelection,
+) -> str:
+    selected = tuple(
+        candidate
+        for candidate in selection.selected_candidates
+        if candidate.category == "weight_transfer"
+    )
+    if len(selected) != 1:
+        raise PmxPlanError(
+            "selected operation must contain exactly one weight-transfer strategy"
+        )
+    edit = _single_operation_edit(selected[0])
+    if edit.field_path != "weight_transfer.part.mode" or not isinstance(
+        edit.after, str
+    ):
+        raise PmxPlanError("selected weight-transfer strategy has an invalid edit")
+    return edit.after
 
 
 def _operation_options(plan: PmxOperationPlan) -> Mapping[str, object]:
@@ -6475,8 +6786,9 @@ def preflight_pmx_operation(
 
     Note:
         This function never creates directories or writes PMX files. Target
-        cleanup, external texture copying, and weighted rest-pose transfer stay
-        blocked until their public strategies are implemented.
+        cleanup and external texture copying stay blocked until their public
+        strategies are implemented. Weighted rest-pose transfer runs only when
+        its independent candidate is explicitly selected.
     """
     if not isinstance(plan, PmxOperationPlan):
         raise TypeError("plan must be PmxOperationPlan")
@@ -6532,6 +6844,7 @@ def preflight_pmx_operation(
     variants: list[PmxOperationVariantPreflight] = []
     mapping_actions: list[Mapping[str, PmxOperationValue]] = []
     resource_actions: list[Mapping[str, PmxOperationValue]] = []
+    weight_transfer_actions: list[Mapping[str, object]] = []
     warnings = list(plan.warnings)
     try:
         dependency_policy = str(options.get("dependency_policy", "closed"))
@@ -6602,6 +6915,54 @@ def preflight_pmx_operation(
             ),
             transform=_operation_transform(options),
         )
+        weight_transfer_mode = _operation_weight_transfer_mode(selection)
+        if weight_transfer_mode == "weighted_bone_rest_pose":
+            selected_bone_mapping = bound.mapping.get("bone")
+            if selected_bone_mapping is None:
+                raise PmxPlanError(
+                    "weighted rest-pose transfer requires the selected Bone mapping"
+                )
+            transferred = weighted_bone_rest_pose(
+                bound,
+                target,
+                bone_mapping=selected_bone_mapping,
+            )
+            bound = transferred
+            transfer_report = cast(Mapping[str, object], transferred.report)
+            weight_transfer_actions.append(
+                {
+                    "stage": "weight_transfer",
+                    "mode": weight_transfer_mode,
+                    "source_to_target": transfer_report.get("source_to_target", {}),
+                    "bone_deltas": transfer_report.get("bone_deltas", {}),
+                    "weight_mode_counts": transfer_report.get("weight_mode_counts", {}),
+                    "weight_sums": transfer_report.get("weight_sums", {}),
+                    "retargeted_vertex_count": transfer_report.get(
+                        "retargeted_vertex_count", 0
+                    ),
+                    "retargeted_sdef_vertex_count": transfer_report.get(
+                        "retargeted_sdef_vertex_count", 0
+                    ),
+                    "retargeted_bone_count": transfer_report.get(
+                        "retargeted_bone_count", 0
+                    ),
+                    "retargeted_rigid_body_count": transfer_report.get(
+                        "retargeted_rigid_body_count", 0
+                    ),
+                    "retargeted_joint_count": transfer_report.get(
+                        "retargeted_joint_count", 0
+                    ),
+                    "unchanged_sections": transfer_report.get("unchanged_sections", ()),
+                }
+            )
+        else:
+            weight_transfer_actions.append(
+                {
+                    "stage": "weight_transfer",
+                    "mode": weight_transfer_mode,
+                    "action": "preserve_source_layout",
+                }
+            )
         resource = _operation_resource_policy(options)
         resource_actions.extend(
             {
@@ -6713,6 +7074,14 @@ def preflight_pmx_operation(
                     combined_mapping,
                     variant_actions,
                     variant_diagnostics,
+                    {
+                        "mode": weight_transfer_mode,
+                        **(
+                            cast(Mapping[str, object], bound.report)
+                            if weight_transfer_mode == "weighted_bone_rest_pose"
+                            else {}
+                        ),
+                    },
                 )
             )
     except (PmxError, TypeError, ValueError) as exc:
@@ -6730,6 +7099,7 @@ def preflight_pmx_operation(
             variants=variants,
             mapping_actions=mapping_actions,
             resource_actions=resource_actions,
+            weight_transfer_actions=weight_transfer_actions,
             warnings=warnings,
         )
     if (
@@ -6751,11 +7121,13 @@ def preflight_pmx_operation(
         variants=variants,
         mapping_actions=mapping_actions,
         resource_actions=resource_actions,
+        weight_transfer_actions=weight_transfer_actions,
         steps=(
             {"name": "snapshot", "status": "completed"},
             {"name": "analyze", "status": "completed"},
             {"name": "extract", "status": "completed"},
             {"name": "bind", "status": "completed"},
+            {"name": "weight_transfer", "status": "completed"},
             {"name": "bake", "status": "completed"},
             {"name": "assemble", "status": "completed"},
             {"name": "validate", "status": "completed"},
@@ -6997,6 +7369,7 @@ __all__ = [
     "bake_morph_state",
     "bake_or_preserve",
     "bind_part_to_target",
+    "weighted_bone_rest_pose",
     "fit_part_to_surface",
     "assemble_part",
     "suggest_bone_bindings",
