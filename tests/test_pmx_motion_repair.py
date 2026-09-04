@@ -10,6 +10,7 @@ from typing import cast
 import pytest
 
 import pypmxvmd
+import pypmxvmd.common.pmx.motion_repair as motion_repair_module
 from pypmxvmd.common.models.pmx import (
     BoneFlags,
     PmxBone,
@@ -546,6 +547,9 @@ def test_public_types_and_invalid_arguments_fail_fast() -> None:
     assert "PmxMotionRepairPlan" in pypmxvmd.__all__
     assert "select_pmx_motion_repairs" in pypmxvmd.__all__
     assert "PmxMotionRepairSelection" in pypmxvmd.__all__
+    assert "apply_pmx_motion_repairs" in pypmxvmd.__all__
+    assert "PmxMotionRepairApplyRequest" in pypmxvmd.__all__
+    assert "PmxMotionRepairApplyResult" in pypmxvmd.__all__
     assert isinstance(
         pypmxvmd.PmxMotionRepairConfig(),
         pypmxvmd.PmxMotionRepairConfig,
@@ -564,3 +568,313 @@ def test_public_types_and_invalid_arguments_fail_fast() -> None:
             report,
             cast(pypmxvmd.PmxMotionRepairConfig, 0),
         )
+
+
+def _path_repair_selection(
+    tmp_path: Path,
+    *,
+    include_mapping_target: bool = False,
+    limited: bool = True,
+) -> tuple[
+    Path,
+    Path,
+    pypmxvmd.PmxMotionRepairPlan,
+    pypmxvmd.PmxMotionRepairSelection,
+]:
+    model_path = tmp_path / "source.pmx"
+    motion_path = tmp_path / "source.vmd"
+    pypmxvmd.save_pmx(
+        _repair_model(
+            include_mapping_target=include_mapping_target,
+            limited=limited,
+        ),
+        model_path,
+    )
+    pypmxvmd.save_vmd(_repair_motion(), motion_path)
+    report = pypmxvmd.diagnose_pmx_motion(model_path, motion_path)
+    plan = pypmxvmd.propose_pmx_motion_repairs(model_path, report)
+    selected = tuple(
+        item for item in plan.candidates if item.category in {"root_chain", "leg_ik"}
+    )
+    selection = pypmxvmd.select_pmx_motion_repairs(
+        model_path,
+        plan,
+        _selection_request(plan, *selected),
+    )
+    return model_path, motion_path, plan, selection
+
+
+def test_apply_creates_verified_root_and_leg_repair_at_new_path(
+    tmp_path: Path,
+) -> None:
+    model_path, motion_path, plan, selection = _path_repair_selection(tmp_path)
+    output_path = tmp_path / "repaired.pmx"
+    model_hash = hashlib.sha256(model_path.read_bytes()).hexdigest()
+    motion_hash = hashlib.sha256(motion_path.read_bytes()).hexdigest()
+    request = pypmxvmd.PmxMotionRepairApplyRequest(
+        selection.selection_id,
+        plan.plan_id,
+        plan.diagnostic_fingerprint,
+        str(output_path),
+    )
+    assert request.schema_version == "pypmxvmd-motion-repair-apply-request/v1"
+
+    result = pypmxvmd.apply_pmx_motion_repairs(
+        model_path,
+        plan,
+        selection,
+        request,
+    )
+    encoded = json.loads(json.dumps(result.to_dict(), ensure_ascii=False))
+    repaired = pypmxvmd.load_pmx(output_path)
+    names = {bone.name_jp: index for index, bone in enumerate(repaired.bones)}
+
+    assert result.schema_version == "pypmxvmd-motion-repair-apply-result/v1"
+    assert result.strict_reparse is True
+    assert result.source_hashes_verified is True
+    assert result.write_mode == "canonical"
+    assert result.output_sha256 == hashlib.sha256(output_path.read_bytes()).hexdigest()
+    assert result.output_size == output_path.stat().st_size
+    assert len(result.pmx_edits) == 13
+    assert result.runtime_name_mappings == ()
+    assert encoded["pmx_edits"][0]["candidate_id"] == selection.candidate_ids[0]
+    assert repaired.bones[names["センター"]].parent_index == names["全ての親"]
+    assert repaired.bones[names["グルーブ"]].parent_index == names["センター"]
+    assert repaired.bones[names["腰"]].parent_index == names["グルーブ"]
+    for side in ("左", "右"):
+        controller = repaired.bones[names[f"{side}足ＩＫ"]]
+        assert controller.parent_index == names["全ての親"]
+        assert controller.ik_links[1].has_limits is False
+        assert controller.ik_links[1].limit_min is None
+        assert controller.ik_links[1].limit_max is None
+    assert hashlib.sha256(model_path.read_bytes()).hexdigest() == model_hash
+    assert hashlib.sha256(motion_path.read_bytes()).hexdigest() == motion_hash
+    with pytest.raises(FrozenInstanceError):
+        result.output_path = "changed.pmx"  # type: ignore[misc]
+
+
+def test_apply_returns_explicit_runtime_mapping_without_writing_vmd(
+    tmp_path: Path,
+) -> None:
+    model_path = tmp_path / "source.pmx"
+    motion_path = tmp_path / "source.vmd"
+    pypmxvmd.save_pmx(
+        _repair_model(include_mapping_target=True, limited=False),
+        model_path,
+    )
+    pypmxvmd.save_vmd(_repair_motion(), motion_path)
+    motion_before = motion_path.read_bytes()
+    report = pypmxvmd.diagnose_pmx_motion(model_path, motion_path)
+    plan = pypmxvmd.propose_pmx_motion_repairs(model_path, report)
+    mapping = _candidate(plan, "name-map:センター")
+    edited = pypmxvmd.edit_pmx_motion_repair_candidate(
+        mapping,
+        (
+            pypmxvmd.PmxMotionRepairEditOverride(
+                mapping.edits[0].field_path,
+                "移動親",
+            ),
+        ),
+    )
+    selection = pypmxvmd.select_pmx_motion_repairs(
+        model_path,
+        plan,
+        _selection_request(plan, edited),
+    )
+    output_path = tmp_path / "mapping.pmx"
+
+    result = pypmxvmd.apply_pmx_motion_repairs(
+        model_path,
+        plan,
+        selection,
+        pypmxvmd.PmxMotionRepairApplyRequest(
+            selection.selection_id,
+            plan.plan_id,
+            plan.diagnostic_fingerprint,
+            str(output_path),
+        ),
+    )
+
+    assert result.pmx_edits == ()
+    assert result.runtime_name_mappings == (
+        pypmxvmd.PmxMotionRepairNameMapping(
+            "name-map:センター",
+            "センター",
+            "移動親",
+        ),
+    )
+    assert motion_path.read_bytes() == motion_before
+    assert pypmxvmd.load_pmx(output_path).validate()
+
+
+def test_apply_rejects_source_existing_and_non_pmx_output_paths(
+    tmp_path: Path,
+) -> None:
+    model_path, _, plan, selection = _path_repair_selection(tmp_path)
+
+    def apply_to(output: Path) -> None:
+        pypmxvmd.apply_pmx_motion_repairs(
+            model_path,
+            plan,
+            selection,
+            pypmxvmd.PmxMotionRepairApplyRequest(
+                selection.selection_id,
+                plan.plan_id,
+                plan.diagnostic_fingerprint,
+                str(output),
+            ),
+        )
+
+    source_before = model_path.read_bytes()
+    with pytest.raises(pypmxvmd.PmxPlanError, match="source asset"):
+        apply_to(model_path)
+    existing = tmp_path / "existing.pmx"
+    existing.write_bytes(b"caller-owned")
+    with pytest.raises(pypmxvmd.PmxPlanError, match="already exist"):
+        apply_to(existing)
+    with pytest.raises(pypmxvmd.PmxPlanError, match=".pmx suffix"):
+        apply_to(tmp_path / "output.vmd")
+    assert model_path.read_bytes() == source_before
+    assert existing.read_bytes() == b"caller-owned"
+
+
+def test_apply_rejects_stale_selection_and_changed_sources(tmp_path: Path) -> None:
+    model_path, motion_path, plan, selection = _path_repair_selection(tmp_path)
+    stale = replace(selection, selection_id="stale-selection")
+    stale_output = tmp_path / "stale-selection.pmx"
+
+    with pytest.raises(pypmxvmd.PmxPlanStaleError, match="selection content"):
+        pypmxvmd.apply_pmx_motion_repairs(
+            model_path,
+            plan,
+            stale,
+            pypmxvmd.PmxMotionRepairApplyRequest(
+                stale.selection_id,
+                plan.plan_id,
+                plan.diagnostic_fingerprint,
+                str(stale_output),
+            ),
+        )
+    assert not stale_output.exists()
+
+    motion_path.write_bytes(motion_path.read_bytes() + b"changed")
+    changed_output = tmp_path / "changed-source.pmx"
+    with pytest.raises(pypmxvmd.PmxPlanStaleError, match="vmd source hash"):
+        pypmxvmd.apply_pmx_motion_repairs(
+            model_path,
+            plan,
+            selection,
+            pypmxvmd.PmxMotionRepairApplyRequest(
+                selection.selection_id,
+                plan.plan_id,
+                plan.diagnostic_fingerprint,
+                str(changed_output),
+            ),
+        )
+    assert not changed_output.exists()
+
+
+@pytest.mark.parametrize(
+    ("changed_field", "expected_message"),
+    [
+        ("selection_id", "selection_id"),
+        ("plan_id", "plan_id"),
+        ("diagnostic_fingerprint", "fingerprint"),
+        ("schema_version", "schema_version"),
+    ],
+)
+def test_apply_rejects_changed_request_identity_before_output(
+    tmp_path: Path,
+    changed_field: str,
+    expected_message: str,
+) -> None:
+    model_path, _, plan, selection = _path_repair_selection(tmp_path)
+    output_path = tmp_path / "identity.pmx"
+    request = pypmxvmd.PmxMotionRepairApplyRequest(
+        selection.selection_id,
+        plan.plan_id,
+        plan.diagnostic_fingerprint,
+        str(output_path),
+    )
+    if changed_field == "selection_id":
+        request = replace(request, selection_id="changed")
+    elif changed_field == "plan_id":
+        request = replace(request, plan_id="changed")
+    elif changed_field == "diagnostic_fingerprint":
+        request = replace(request, diagnostic_fingerprint="changed")
+    else:
+        request = replace(request, schema_version="changed")
+
+    with pytest.raises(pypmxvmd.PmxPlanStaleError, match=expected_message):
+        pypmxvmd.apply_pmx_motion_repairs(model_path, plan, selection, request)
+    assert not output_path.exists()
+
+
+def test_apply_removes_output_when_source_guard_changes_after_publish(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    model_path, _, plan, selection = _path_repair_selection(tmp_path)
+    output_path = tmp_path / "post-publish-stale.pmx"
+    original_verify = motion_repair_module._verify_selection_sources
+    call_count = 0
+
+    def fail_third_check(current_plan: pypmxvmd.PmxMotionRepairPlan) -> None:
+        nonlocal call_count
+        call_count += 1
+        if call_count == 3:
+            raise pypmxvmd.PmxPlanStaleError("simulated post-publish source change")
+        original_verify(current_plan)
+
+    monkeypatch.setattr(
+        motion_repair_module,
+        "_verify_selection_sources",
+        fail_third_check,
+    )
+    with pytest.raises(pypmxvmd.PmxPlanStaleError, match="post-publish"):
+        pypmxvmd.apply_pmx_motion_repairs(
+            model_path,
+            plan,
+            selection,
+            pypmxvmd.PmxMotionRepairApplyRequest(
+                selection.selection_id,
+                plan.plan_id,
+                plan.diagnostic_fingerprint,
+                str(output_path),
+            ),
+        )
+    assert call_count == 3
+    assert not output_path.exists()
+
+
+def test_apply_publish_failure_removes_owned_temporary_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    model_path, motion_path, plan, selection = _path_repair_selection(tmp_path)
+    output_path = tmp_path / "publish-failure.pmx"
+    model_before = model_path.read_bytes()
+    motion_before = motion_path.read_bytes()
+
+    def fail_link(source: Path, target: Path) -> None:
+        del source, target
+        raise OSError("simulated publish failure")
+
+    monkeypatch.setattr("pypmxvmd.common.pmx.motion_repair.os.link", fail_link)
+    with pytest.raises(pypmxvmd.PmxPlanError, match="publish failed"):
+        pypmxvmd.apply_pmx_motion_repairs(
+            model_path,
+            plan,
+            selection,
+            pypmxvmd.PmxMotionRepairApplyRequest(
+                selection.selection_id,
+                plan.plan_id,
+                plan.diagnostic_fingerprint,
+                str(output_path),
+            ),
+        )
+
+    assert not output_path.exists()
+    assert not tuple(tmp_path.glob(f".{output_path.name}.*.tmp"))
+    assert model_path.read_bytes() == model_before
+    assert motion_path.read_bytes() == motion_before

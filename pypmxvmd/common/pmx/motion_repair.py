@@ -1,7 +1,8 @@
-"""Read-only repair candidates derived from PMX/VMD motion diagnostics.
+"""Auditable repair candidates and protected PMX apply operations.
 
 The module turns deterministic diagnostic evidence into auditable dry-run
-candidates. It does not mutate a model, call a writer, or apply a candidate.
+candidates. Selection remains read-only; apply is path-backed, transactional,
+and can publish only a new PMX output while leaving PMX/VMD sources unchanged.
 """
 
 from __future__ import annotations
@@ -9,13 +10,16 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import re
+import tempfile
 from collections import defaultdict, deque
+from copy import deepcopy
 from dataclasses import dataclass, fields, is_dataclass, replace
 from pathlib import Path
-from typing import Literal, Mapping, TypeAlias
+from typing import TYPE_CHECKING, Literal, Mapping, TypeAlias
 
-from pypmxvmd.common.models.pmx import PmxModel
+from pypmxvmd.common.models.pmx import BoneFlags, PmxBone, PmxModel
 from pypmxvmd.common.parsers.pmx_parser import PmxParser
 from pypmxvmd.common.pmx.errors import PmxPlanError, PmxPlanStaleError
 from pypmxvmd.common.pmx.motion_diagnostics import (
@@ -23,6 +27,9 @@ from pypmxvmd.common.pmx.motion_diagnostics import (
     PmxMotionDiagnosticReport,
     PmxMotionSource,
 )
+
+if TYPE_CHECKING:
+    from pypmxvmd.common.pmx.transaction import PmxEditTransaction
 
 JsonScalar: TypeAlias = str | int | float | bool | None
 JsonValue: TypeAlias = JsonScalar | list["JsonValue"] | dict[str, "JsonValue"]
@@ -34,12 +41,15 @@ RepairConfidence: TypeAlias = Literal["none", "low", "medium", "high"]
 
 SCHEMA_VERSION = "pypmxvmd-motion-repair-plan/v1"
 SELECTION_SCHEMA_VERSION = "pypmxvmd-motion-repair-selection/v1"
+APPLY_SCHEMA_VERSION = "pypmxvmd-motion-repair-apply-result/v1"
+APPLY_REQUEST_SCHEMA_VERSION = "pypmxvmd-motion-repair-apply-request/v1"
 ROOT_CHAIN_CANDIDATE_ID = "root-chain:standard-center-groove"
 
 _BONE_PARENT_PATH = re.compile(r"^bones\[(\d+)\]\.parent_index$")
 _IK_LINK_PATH = re.compile(
     r"^bones\[(\d+)\]\.ik_links\[(\d+)\]\.(bone_index|limit_min|limit_max)$"
 )
+_BONE_REFERENCE = re.compile(r"^bones\[(\d+)\]$")
 
 
 def _json_value(value: object) -> JsonValue:
@@ -181,8 +191,8 @@ class PmxMotionRepairCandidate(_RepairValue):
         unrepairable_reason: Reason this protocol cannot safely form a repair.
 
     Note:
-        Use :func:`dataclasses.replace` to create an edited immutable copy. The
-        current module intentionally has no selection or apply operation.
+        Use :func:`edit_pmx_motion_repair_candidate` for protected copy-on-write
+        overrides. A candidate is never approval until explicitly selected.
     """
 
     candidate_id: str
@@ -284,6 +294,115 @@ class PmxMotionRepairSelection(_RepairValue):
     def candidate_ids(self) -> tuple[str, ...]:
         """Return selected stable IDs in deterministic request order."""
         return tuple(item.candidate_id for item in self.selected_candidates)
+
+
+@dataclass(frozen=True, slots=True)
+class PmxMotionRepairApplyRequest(_RepairValue):
+    """Bind one validated selection to a new PMX output path.
+
+    Attributes:
+        selection_id: Exact validated selection identity.
+        plan_id: Exact source plan identity.
+        diagnostic_fingerprint: Exact source diagnostic fingerprint.
+        output_path: New ``.pmx`` path that must not already exist.
+        schema_version: Apply-request JSON schema identifier.
+    """
+
+    selection_id: str
+    plan_id: str
+    diagnostic_fingerprint: str
+    output_path: str
+    schema_version: str = APPLY_REQUEST_SCHEMA_VERSION
+
+    def __post_init__(self) -> None:
+        for field_name in (
+            "selection_id",
+            "plan_id",
+            "diagnostic_fingerprint",
+            "output_path",
+        ):
+            value = getattr(self, field_name)
+            if not isinstance(value, str) or not value:
+                raise ValueError(f"{field_name} must be a non-empty string")
+
+
+@dataclass(frozen=True, slots=True)
+class PmxMotionRepairAppliedEdit(_RepairValue):
+    """Record one concrete PMX field change produced by a selected candidate.
+
+    Attributes:
+        candidate_id: Stable candidate that authorized the change.
+        operation: Candidate operation that produced the change.
+        planned_field_path: Symbolic field path from the dry-run candidate.
+        output_field_path: Concrete field path in the written PMX.
+        before: Value required before apply.
+        after: Concrete value present after apply.
+    """
+
+    candidate_id: str
+    operation: RepairOperation
+    planned_field_path: str
+    output_field_path: str
+    before: RepairValue
+    after: RepairValue
+
+
+@dataclass(frozen=True, slots=True)
+class PmxMotionRepairNameMapping(_RepairValue):
+    """Expose one selected runtime VMD-to-PMX Bone name mapping.
+
+    Attributes:
+        candidate_id: Stable mapping candidate identity.
+        motion_bone_name: Exact VMD Bone track name.
+        model_bone_name: Explicit caller-selected PMX Bone name.
+
+    Note:
+        The mapping is returned as operation-layer data. It is not embedded in
+        the PMX and this protocol never rewrites the source VMD.
+    """
+
+    candidate_id: str
+    motion_bone_name: str
+    model_bone_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class PmxMotionRepairApplyResult(_RepairValue):
+    """Describe a verified canonical PMX output and its structured changes.
+
+    Attributes:
+        selection_id: Exact selection that authorized the operation.
+        plan_id: Exact source plan identity.
+        diagnostic_fingerprint: Exact diagnostic identity.
+        selected_candidate_ids: Candidate IDs retained in plan order.
+        source_pmx_sha256: Hash of the unchanged source PMX snapshot.
+        source_vmd_sha256: Hash of the unchanged source VMD snapshot.
+        output_path: Resolved path of the newly created PMX.
+        output_sha256: SHA-256 of the verified canonical output bytes.
+        output_size: Output size in bytes.
+        pmx_edits: Concrete PMX field changes applied transactionally.
+        runtime_name_mappings: Explicit mappings returned without VMD writes.
+        write_mode: Canonical PMX encoding mode used by the transaction.
+        strict_reparse: Whether the exact output bytes passed strict reparse.
+        source_hashes_verified: Whether both path source hashes were rechecked.
+        schema_version: Apply-result JSON schema identifier.
+    """
+
+    selection_id: str
+    plan_id: str
+    diagnostic_fingerprint: str
+    selected_candidate_ids: tuple[str, ...]
+    source_pmx_sha256: str
+    source_vmd_sha256: str
+    output_path: str
+    output_sha256: str
+    output_size: int
+    pmx_edits: tuple[PmxMotionRepairAppliedEdit, ...]
+    runtime_name_mappings: tuple[PmxMotionRepairNameMapping, ...]
+    write_mode: Literal["canonical"] = "canonical"
+    strict_reparse: bool = True
+    source_hashes_verified: bool = True
+    schema_version: str = APPLY_SCHEMA_VERSION
 
 
 def _source_guard(source: PmxMotionSource) -> PmxMotionRepairSourceGuard:
@@ -962,6 +1081,24 @@ def _plan_id_for(
     return f"motion-repair:{hashlib.sha256(material).hexdigest()}"
 
 
+def _selection_id_for(
+    plan_id: str,
+    diagnostic_fingerprint: str,
+    candidates: tuple[PmxMotionRepairCandidate, ...],
+) -> str:
+    material = json.dumps(
+        {
+            "plan_id": plan_id,
+            "diagnostic_fingerprint": diagnostic_fingerprint,
+            "selected_candidates": [item.to_dict() for item in candidates],
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return f"motion-repair-selection:{hashlib.sha256(material).hexdigest()}"
+
+
 def _validate_root_selection(
     model: PmxModel,
     plan: PmxMotionRepairPlan,
@@ -1292,18 +1429,12 @@ def select_pmx_motion_repairs(
     source_guards = tuple(
         _source_guard(source) for source in (plan.model_source, plan.motion_source)
     )
-    payload = json.dumps(
-        {
-            "plan_id": plan.plan_id,
-            "diagnostic_fingerprint": plan.diagnostic_fingerprint,
-            "selected_candidates": [item.to_dict() for item in resolved],
-        },
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
     return PmxMotionRepairSelection(
-        f"motion-repair-selection:{hashlib.sha256(payload).hexdigest()}",
+        _selection_id_for(
+            plan.plan_id,
+            plan.diagnostic_fingerprint,
+            tuple(resolved),
+        ),
         plan.plan_id,
         plan.diagnostic_fingerprint,
         source_guards,
@@ -1311,7 +1442,416 @@ def select_pmx_motion_repairs(
     )
 
 
+def _path_source(
+    plan: PmxMotionRepairPlan,
+    file_format: Literal["pmx", "vmd"],
+) -> tuple[Path, str]:
+    source = plan.model_source if file_format == "pmx" else plan.motion_source
+    if source.origin != "path" or source.path is None or source.sha256 is None:
+        raise PmxPlanError(
+            f"motion repair apply requires a hash-guarded path {file_format} source"
+        )
+    return Path(source.path).expanduser().resolve(), source.sha256
+
+
+def _validate_apply_output_path(
+    plan: PmxMotionRepairPlan,
+    request: PmxMotionRepairApplyRequest,
+) -> Path:
+    target = Path(request.output_path).expanduser().resolve()
+    if target.suffix.lower() != ".pmx":
+        raise PmxPlanError("motion repair output_path must use the .pmx suffix")
+    model_path, _ = _path_source(plan, "pmx")
+    motion_path, _ = _path_source(plan, "vmd")
+    if target in {model_path, motion_path}:
+        raise PmxPlanError("motion repair output cannot overwrite a source asset")
+    if os.path.lexists(target):
+        raise PmxPlanError("motion repair output_path must not already exist")
+    if not target.parent.is_dir():
+        raise PmxPlanError("motion repair output parent directory does not exist")
+    return target
+
+
+def _selection_request_candidates(
+    plan: PmxMotionRepairPlan,
+    selection: PmxMotionRepairSelection,
+) -> tuple[PmxMotionRepairCandidate, ...]:
+    available = _candidate_index(plan)
+    request_candidates = []
+    for selected in selection.selected_candidates:
+        base = available.get(selected.candidate_id)
+        if base is None:
+            raise PmxPlanStaleError(
+                f"selection candidate is no longer in the plan: {selected.candidate_id}"
+            )
+        request_candidates.append(replace(base, edits=selected.edits))
+    return tuple(request_candidates)
+
+
+def _revalidate_apply_selection(
+    model_path: Path,
+    plan: PmxMotionRepairPlan,
+    selection: PmxMotionRepairSelection,
+) -> None:
+    if selection.selection_id != _selection_id_for(
+        selection.plan_id,
+        selection.diagnostic_fingerprint,
+        selection.selected_candidates,
+    ):
+        raise PmxPlanStaleError("selection content no longer matches its selection_id")
+    refreshed = select_pmx_motion_repairs(
+        model_path,
+        plan,
+        PmxMotionRepairSelectionRequest(
+            selection.plan_id,
+            selection.diagnostic_fingerprint,
+            _selection_request_candidates(plan, selection),
+        ),
+    )
+    if refreshed != selection:
+        raise PmxPlanStaleError("selection no longer matches the validated plan")
+
+
+def _apply_vec3(value: RepairValue, field_path: str) -> tuple[float, float, float]:
+    _require_finite_vec3(value, field_path)
+    if not isinstance(value, tuple):
+        raise PmxPlanError(f"{field_path} must be a finite vec3 tuple")
+    converted: list[float] = []
+    for item in value:
+        if isinstance(item, bool) or not isinstance(item, (int, float)):
+            raise PmxPlanError(f"{field_path} must be a finite vec3 tuple")
+        converted.append(float(item))
+    return converted[0], converted[1], converted[2]
+
+
+def _apply_bone_flags(value: RepairValue, field_path: str) -> BoneFlags:
+    if not isinstance(value, tuple):
+        raise PmxPlanError(f"{field_path} must be a tuple of Bone flag names")
+    names_list: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            raise PmxPlanError(f"{field_path} must be a tuple of Bone flag names")
+        names_list.append(item)
+    names = frozenset(names_list)
+    known = {
+        "tail_usebonelink",
+        "rotateable",
+        "translateable",
+        "visible",
+        "enabled",
+        "ik",
+        "inherit_local",
+        "inherit_rot",
+        "inherit_trans",
+        "has_fixedaxis",
+        "has_localaxis",
+        "deform_after_phys",
+        "has_external_parent",
+    }
+    unknown = sorted(names - known)
+    if unknown:
+        raise PmxPlanError(
+            f"{field_path} contains unknown Bone flags: {', '.join(unknown)}"
+        )
+    return BoneFlags(
+        tail_usebonelink="tail_usebonelink" in names,
+        rotateable="rotateable" in names,
+        translateable="translateable" in names,
+        visible="visible" in names,
+        enabled="enabled" in names,
+        ik="ik" in names,
+        inherit_local="inherit_local" in names,
+        inherit_rot="inherit_rot" in names,
+        inherit_trans="inherit_trans" in names,
+        has_fixedaxis="has_fixedaxis" in names,
+        has_localaxis="has_localaxis" in names,
+        deform_after_phys="deform_after_phys" in names,
+        has_external_parent="has_external_parent" in names,
+    )
+
+
+def _apply_root_candidate(
+    transaction: PmxEditTransaction,
+    plan: PmxMotionRepairPlan,
+    candidate: PmxMotionRepairCandidate,
+) -> tuple[PmxMotionRepairAppliedEdit, ...]:
+    edits = _edit_map(candidate)
+    center_prefix = f"bones[add:{plan.config.center_name}]"
+    center_name = edits[f"{center_prefix}.name_jp"].after
+    if not isinstance(center_name, str):
+        raise PmxPlanError("root-chain center name must be a string")
+    groove_prefix = f"bones[add:{plan.config.groove_name}]"
+    groove_name = edits[f"{groove_prefix}.name_jp"].after
+    if not isinstance(groove_name, str):
+        raise PmxPlanError("root-chain groove name must be a string")
+    center_parent = edits[f"{center_prefix}.parent_index"].after
+    parent_match = (
+        _BONE_REFERENCE.fullmatch(center_parent)
+        if isinstance(center_parent, str)
+        else None
+    )
+    if parent_match is None:
+        raise PmxPlanError("root-chain center parent reference is invalid")
+    parent_index = int(parent_match.group(1))
+    center_position = _apply_vec3(
+        edits[f"{center_prefix}.position"].after,
+        f"{center_prefix}.position",
+    )
+    groove_position = _apply_vec3(
+        edits[f"{groove_prefix}.position"].after,
+        f"{groove_prefix}.position",
+    )
+    center_flags_value = edits[f"{center_prefix}.bone_flags"].after
+    groove_flags_value = edits[f"{groove_prefix}.bone_flags"].after
+    center_index = transaction.add_bone(
+        PmxBone(
+            name_jp=center_name,
+            position=list(center_position),
+            parent_index=parent_index,
+            bone_flags=_apply_bone_flags(
+                center_flags_value,
+                f"{center_prefix}.bone_flags",
+            ),
+        )
+    )
+    groove_index = transaction.add_bone(
+        PmxBone(
+            name_jp=groove_name,
+            position=list(groove_position),
+            parent_index=center_index,
+            bone_flags=_apply_bone_flags(
+                groove_flags_value,
+                f"{groove_prefix}.bone_flags",
+            ),
+        )
+    )
+    branch_edits = [
+        item
+        for item in candidate.edits
+        if item.operation == "replace" and _BONE_PARENT_PATH.fullmatch(item.field_path)
+    ]
+    if len(branch_edits) != 1:
+        raise PmxPlanError("root-chain candidate must reparent one body branch")
+    branch_edit = branch_edits[0]
+    branch_match = _BONE_PARENT_PATH.fullmatch(branch_edit.field_path)
+    if branch_match is None:
+        raise PmxPlanError("root-chain body branch path is invalid")
+    transaction.update_bone(int(branch_match.group(1)), parent_index=groove_index)
+
+    concrete: list[PmxMotionRepairAppliedEdit] = []
+    prefixes = {center_prefix: center_index, groove_prefix: groove_index}
+    for edit in candidate.edits:
+        output_path = edit.field_path
+        after = edit.after
+        for prefix, bone_index in prefixes.items():
+            if output_path.startswith(prefix):
+                output_path = f"bones[{bone_index}]" + output_path[len(prefix) :]
+                break
+        if edit.field_path.endswith(".parent_index"):
+            if edit.field_path.startswith(center_prefix):
+                after = parent_index
+            elif edit.field_path.startswith(groove_prefix):
+                after = center_index
+            else:
+                after = groove_index
+        concrete.append(
+            PmxMotionRepairAppliedEdit(
+                candidate.candidate_id,
+                edit.operation,
+                edit.field_path,
+                output_path,
+                edit.before,
+                after,
+            )
+        )
+    return tuple(concrete)
+
+
+def _apply_leg_ik_candidate(
+    transaction: PmxEditTransaction,
+    candidate: PmxMotionRepairCandidate,
+) -> tuple[PmxMotionRepairAppliedEdit, ...]:
+    matches = []
+    for edit in candidate.edits:
+        match = _IK_LINK_PATH.fullmatch(edit.field_path)
+        if match is None:
+            raise PmxPlanError(f"invalid foot-IK edit path: {edit.field_path}")
+        matches.append((int(match.group(1)), int(match.group(2)), edit))
+    controller_index, link_index, _ = matches[0]
+    links = deepcopy(transaction.model.bones[controller_index].ik_links)
+    link = links[link_index]
+    link.limit_min = None
+    link.limit_max = None
+    link.has_limits = False
+    transaction.update_bone(controller_index, ik_links=links)
+    return tuple(
+        PmxMotionRepairAppliedEdit(
+            candidate.candidate_id,
+            edit.operation,
+            edit.field_path,
+            edit.field_path,
+            edit.before,
+            edit.after,
+        )
+        for _, _, edit in matches
+    )
+
+
+def _selected_name_mapping(
+    candidate: PmxMotionRepairCandidate,
+) -> PmxMotionRepairNameMapping:
+    if len(candidate.edits) != 1 or not isinstance(candidate.edits[0].after, str):
+        raise PmxPlanError("selected name mapping has no explicit target")
+    return PmxMotionRepairNameMapping(
+        candidate.candidate_id,
+        candidate.candidate_id.removeprefix("name-map:"),
+        candidate.edits[0].after,
+    )
+
+
+def _publish_new_pmx(target: Path, data: bytes) -> None:
+    stream = tempfile.NamedTemporaryFile(
+        mode="wb",
+        prefix=f".{target.name}.",
+        suffix=".tmp",
+        dir=target.parent,
+        delete=False,
+    )
+    temporary_path = Path(stream.name)
+    try:
+        with stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(temporary_path, target)
+    except FileExistsError as exc:
+        raise PmxPlanError(
+            "motion repair output_path was created concurrently"
+        ) from exc
+    except OSError as exc:
+        raise PmxPlanError(f"motion repair output publish failed: {exc}") from exc
+    finally:
+        temporary_path.unlink(missing_ok=True)
+
+
+def apply_pmx_motion_repairs(
+    model_path: str | Path,
+    plan: PmxMotionRepairPlan,
+    selection: PmxMotionRepairSelection,
+    request: PmxMotionRepairApplyRequest,
+) -> PmxMotionRepairApplyResult:
+    """Apply one validated selection to a new canonical PMX output.
+
+    Args:
+        model_path: Unchanged path-backed PMX source used by diagnosis.
+        plan: Exact dry-run repair plan used by selection.
+        selection: Exact result returned by :func:`select_pmx_motion_repairs`.
+        request: Selection identities and a new non-existing PMX output path.
+
+    Returns:
+        Immutable JSON-serializable output hashes, concrete PMX diffs, and
+        explicit runtime name mappings.
+
+    Raises:
+        TypeError: Public values or ``model_path`` have the wrong type.
+        PmxPlanStaleError: Plan, selection, source hashes, or preconditions changed.
+        PmxPlanError: The output path or selected operation cannot be applied safely.
+        PmxTransactionError: PMX validation or strict reparse fails.
+
+    Note:
+        The function requires hash-guarded path PMX/VMD sources, never overwrites
+        an existing path, and never writes VMD. Name mappings are returned for an
+        operation-layer consumer and are not embedded in the PMX output.
+    """
+    if not isinstance(model_path, (str, Path)):
+        raise TypeError("model_path must be a path-backed PMX source")
+    if not isinstance(plan, PmxMotionRepairPlan):
+        raise TypeError("plan must be PmxMotionRepairPlan")
+    if not isinstance(selection, PmxMotionRepairSelection):
+        raise TypeError("selection must be PmxMotionRepairSelection")
+    if not isinstance(request, PmxMotionRepairApplyRequest):
+        raise TypeError("request must be PmxMotionRepairApplyRequest")
+    if request.schema_version != APPLY_REQUEST_SCHEMA_VERSION:
+        raise PmxPlanStaleError("apply request schema_version is not supported")
+    if plan.schema_version != SCHEMA_VERSION or plan.dry_run is not True:
+        raise PmxPlanStaleError("repair plan schema or dry_run marker changed")
+    if selection.schema_version != SELECTION_SCHEMA_VERSION:
+        raise PmxPlanStaleError("repair selection schema_version changed")
+    if request.selection_id != selection.selection_id:
+        raise PmxPlanStaleError("apply request selection_id does not match selection")
+    if request.plan_id != plan.plan_id or selection.plan_id != plan.plan_id:
+        raise PmxPlanStaleError("apply plan_id does not match plan and selection")
+    if (
+        request.diagnostic_fingerprint != plan.diagnostic_fingerprint
+        or selection.diagnostic_fingerprint != plan.diagnostic_fingerprint
+    ):
+        raise PmxPlanStaleError(
+            "apply diagnostic fingerprint does not match plan and selection"
+        )
+
+    expected_model_path, source_pmx_sha256 = _path_source(plan, "pmx")
+    _, source_vmd_sha256 = _path_source(plan, "vmd")
+    actual_model_path = Path(model_path).expanduser().resolve()
+    if actual_model_path != expected_model_path:
+        raise PmxPlanStaleError("apply model path does not match the repair plan")
+    target = _validate_apply_output_path(plan, request)
+    _revalidate_apply_selection(actual_model_path, plan, selection)
+
+    from pypmxvmd.common.pmx.document import PmxDocument
+    from pypmxvmd.common.pmx.transaction import PmxEditTransaction
+
+    document = PmxDocument.from_file(actual_model_path)
+    if hashlib.sha256(document.source_bytes).hexdigest() != source_pmx_sha256:
+        raise PmxPlanStaleError("PMX source changed before apply transaction")
+
+    applied_edits: list[PmxMotionRepairAppliedEdit] = []
+    name_mappings: list[PmxMotionRepairNameMapping] = []
+    transaction = PmxEditTransaction(document)
+    try:
+        for candidate in selection.selected_candidates:
+            if candidate.category == "root_chain":
+                applied_edits.extend(
+                    _apply_root_candidate(transaction, plan, candidate)
+                )
+            elif candidate.category == "leg_ik":
+                applied_edits.extend(_apply_leg_ik_candidate(transaction, candidate))
+            elif candidate.category == "name_mapping":
+                name_mappings.append(_selected_name_mapping(candidate))
+            else:
+                raise PmxPlanError(
+                    f"unsupported repair category during apply: {candidate.category!r}"
+                )
+        transaction_result = transaction.commit()
+    except BaseException:
+        transaction.rollback()
+        raise
+
+    _verify_selection_sources(plan)
+    _publish_new_pmx(target, transaction_result.output_bytes)
+    try:
+        _verify_selection_sources(plan)
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+    return PmxMotionRepairApplyResult(
+        selection.selection_id,
+        plan.plan_id,
+        plan.diagnostic_fingerprint,
+        selection.candidate_ids,
+        source_pmx_sha256,
+        source_vmd_sha256,
+        str(target),
+        hashlib.sha256(transaction_result.output_bytes).hexdigest(),
+        len(transaction_result.output_bytes),
+        tuple(applied_edits),
+        tuple(name_mappings),
+    )
+
+
 __all__ = [
+    "PmxMotionRepairAppliedEdit",
+    "PmxMotionRepairApplyRequest",
+    "PmxMotionRepairApplyResult",
     "PmxMotionRepairCandidate",
     "PmxMotionRepairConfig",
     "PmxMotionRepairEdit",
@@ -1322,6 +1862,8 @@ __all__ = [
     "PmxMotionRepairSelection",
     "PmxMotionRepairSelectionRequest",
     "PmxMotionRepairSourceGuard",
+    "PmxMotionRepairNameMapping",
+    "apply_pmx_motion_repairs",
     "edit_pmx_motion_repair_candidate",
     "propose_pmx_motion_repairs",
     "select_pmx_motion_repairs",

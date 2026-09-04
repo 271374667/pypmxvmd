@@ -128,6 +128,9 @@ __all__ = [
     "PmxRootMotionDiagnostic",
     "PmxRootTrackDiagnostic",
     "diagnose_pmx_motion",
+    "PmxMotionRepairAppliedEdit",
+    "PmxMotionRepairApplyRequest",
+    "PmxMotionRepairApplyResult",
     "PmxMotionRepairCandidate",
     "PmxMotionRepairConfig",
     "PmxMotionRepairEdit",
@@ -138,6 +141,8 @@ __all__ = [
     "PmxMotionRepairSelection",
     "PmxMotionRepairSelectionRequest",
     "PmxMotionRepairSourceGuard",
+    "PmxMotionRepairNameMapping",
+    "apply_pmx_motion_repairs",
     "edit_pmx_motion_repair_candidate",
     "propose_pmx_motion_repairs",
     "select_pmx_motion_repairs",
@@ -282,6 +287,9 @@ def __getattr__(name: str) -> object:
 
         return getattr(motion_diagnostics, name)
     motion_repair_names = {
+        "PmxMotionRepairAppliedEdit",
+        "PmxMotionRepairApplyRequest",
+        "PmxMotionRepairApplyResult",
         "PmxMotionRepairCandidate",
         "PmxMotionRepairConfig",
         "PmxMotionRepairEdit",
@@ -292,6 +300,8 @@ def __getattr__(name: str) -> object:
         "PmxMotionRepairSelection",
         "PmxMotionRepairSelectionRequest",
         "PmxMotionRepairSourceGuard",
+        "PmxMotionRepairNameMapping",
+        "apply_pmx_motion_repairs",
         "edit_pmx_motion_repair_candidate",
         "propose_pmx_motion_repairs",
         "select_pmx_motion_repairs",

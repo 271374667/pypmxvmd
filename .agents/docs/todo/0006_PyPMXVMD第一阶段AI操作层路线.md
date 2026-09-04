@@ -79,3 +79,8 @@ PyPMXVMD 足够成熟之前冻结，Saba 当前只作为独立验证器，不再
   blocked 名称映射需显式提供唯一、可平移且连接身体锚点的目标，仍禁止
   `センター -> 全ての親`。定向 `51 passed`，真实选择 smoke 保持全部输入哈希不变；
   尚未实现 apply 或运行时验收。该提交标题由 `oco -y` 错误生成，未获许可不改写历史。
+- 2026-09-04：完成受保护 `apply_pmx_motion_repairs()` 的合成验证。apply 绑定 selection、
+  plan、diagnostic fingerprint 与 PMX/VMD hash，只向不存在的新 `.pmx` 路径排他发布；
+  事务内完成根链/左右脚 IK 修改、集中验证、canonical 编码与 strict reparse，返回具体
+  before/after diff。名称映射作为 runtime 数据返回且不写 VMD。定向 `61 passed`；尚未
+  对真实 Botan 生成新输出或执行 Saba、PMXEditor/MMD 验收。

@@ -1,7 +1,7 @@
 # 0022_第一阶段候选选择与应用-handoff
 
-> 关联任务: `.agents/docs/todo/0006_PyPMXVMD第一阶段AI操作层路线.md`  |  更新: 2026-09-04  |  进度: 诊断、候选与选择完成，apply 待设计
-> 最近 commit: `521219c`（候选编辑与显式选择；提交标题被 `oco -y` 错误生成）
+> 关联任务: `.agents/docs/todo/0006_PyPMXVMD第一阶段AI操作层路线.md`  |  更新: 2026-09-04  |  进度: diagnose/propose/select/apply 协议完成，真实运行时验收待执行
+> 最近 commit: `bbb191f`（选择节点文档同步；apply 节点待提交）
 
 ## 已完成
 
@@ -23,28 +23,37 @@
   unrepairable 候选不可选择。定向验证更新为 `51 passed`。
 - 真实只读选择 smoke：Botan 可选择根链和左右脚 IK，现有部分候选只选择根链，
   TDA/Fubuki 无候选；全部输入 hash 不变，没有 writer 或输出文件。
+- 新增 `apply_pmx_motion_repairs()`、`PmxMotionRepairApplyRequest` 和不可变 apply result；
+  apply 仅接受 hash-guarded 路径型 PMX/VMD source，绑定 selection/plan/diagnostic 身份。
+- apply 复用 `PmxEditTransaction` 的深拷贝、集中验证、canonical 编码和 strict reparse；
+  只通过排他发布创建不存在的 `.pmx` 新路径，既存目标、源路径和路径别名均拒绝。
+- 根链实际追加 center/groove 并只重挂身体 branch；左右脚 IK 各自移除大腿 link 限位，
+  控制器 parent 不移动。显式名称映射作为运行时数据返回，不写入 PMX/VMD。
+- apply result 提供 source/output SHA-256、输出大小、具体最终索引 field path、before/after
+  diff 和 runtime name mappings；发布失败或发布后 source guard 改变会清理新输出。
+- 合成 `tmp_path` 的 apply/选择/诊断/API 定向为 `61 passed`；没有生成真实语料输出。
 
 ## 进行中（下一步从这里继续）
 
-1. 设计 apply 请求与结果的不可变、JSON 可序列化协议；绑定 `selection_id`、`plan_id`、
-   diagnostic fingerprint、PMX/VMD source hash 和字段 precondition。
-2. apply 只允许新的 PMX 输出路径，必须拒绝 PMX/VMD 源路径、既存目标和路径别名；VMD
-   在本节点保持只读，不生成或重写。
-3. 在深拷贝模型上应用选中 edits，完成集中验证、canonical 编码、临时文件写入和 strict
-   reparse 后再原子落到新路径；失败必须清理临时文件，不留下看似有效的半成品。
-4. 返回结构化 before/after diff、输出 hash 和验证证据；候选选择不等于运行时或视觉批准。
+1. 提交 apply 代码节点并核对 commit message/范围；继续保留错误标题的 `521219c`，不改写历史。
+2. 下一节点先设计真实 Botan 输出目录和批准边界，再由调用方显式选择根链/左右脚 IK；
+   不默认选择名称映射，不覆盖或修改任何真实 PMX/VMD/VPD。
+3. 对新输出执行 strict reparse 和结构差异复核后，再使用 Saba 做有限的相对根轨迹/IK
+   验证；不得把 Saba 指标升级为视觉批准。
+4. PMXEditor/MMD 人工验收仍需用户安排，现有 leg IK 候选继续只作为部分差异证据。
 
 ## 待办
 
 - [x] 候选 copy-on-write 编辑与显式选择数据结构。
 - [x] blocked 解除、依赖/冲突和 stale plan 校验。
 - [x] 根链 + 左右脚 IK 可组合，根链与同一根轨迹名称映射互斥的测试矩阵。
-- [ ] 后续 apply 的事务、strict reparse、源保护、rollback 和差异报告。
+- [x] 后续 apply 的事务、strict reparse、源保护、rollback 和差异报告。
 - [ ] Saba 相对轨迹验证及 PMXEditor/MMD 人工验收（apply 之后）。
 
 ## 关键决策与上下文（恢复任务必读）
 
-- 当前实现仍只读：已有 selection API，但没有 apply API，不调用 writer，不生成 PMX/VMD。
+- diagnose/propose/select 保持只读；只有 `apply_pmx_motion_repairs()` 会在显式请求后生成
+  一个不存在的新 PMX 路径，且只接受路径型 source hash guard。
 - `edit_pmx_motion_repair_candidate()` 只允许 copy-on-write 修改 `edit.after`；其他候选字段
   不接受调用方覆盖。
 - 根链候选只重挂从 `全ての親` 通向首个唯一身体锚点的 body branch，不移动脚 IK parent；
@@ -53,6 +62,8 @@
 - 名称映射永远先 blocked，目标不推断；缺少/歧义身体锚点返回 blocked，已存在但断开的
   center 链返回 unrepairable。
 - Rebuilder/Saba 未修改；`data/` 和来源不明的未跟踪 `0011_*handoff.md` 保持不动。
+- apply 使用 canonical 全模型编码，不承诺源字节布局保持；名称映射不嵌入 PMX，调用方需
+  消费 apply result 的 `runtime_name_mappings`。本节点只验证合成 `tmp_path` 输出。
 - `521219c` 由 `oco -y` 完成，但工具把完整推理和来源不明的 `server.ts/PORT` 上下文写进
   commit message，标题变成“根据代码差异，我将生成提交信息。”；提交实际范围仅为上述
   四个 Python/测试文件。未经用户明确许可不 amend/reset/改写历史；本会话后续提交可按
@@ -69,6 +80,7 @@ python C:\Users\Administrator\.codex\skills\project-ai-normalize\scripts\newdoc.
 git diff --check
 ```
 
-最近结果：`51 passed`；Black、isort、局部 mypy、flake8、compileall 和
-`git diff --check` 通过。真实 smoke 仅只读解析、计划生成和内存选择，未执行
-writer、Saba/MMD 或视觉验收。
+最近结果：apply/选择/候选/诊断/API 定向 `61 passed`（`pytest-xdist -n auto`）；Black、
+isort、局部 mypy、flake8（忽略 Black 冲突的 E203/E501 与顶层重导出 F401）、compileall
+和 `git diff --check` 通过。apply 输出仅位于 pytest `tmp_path`；未执行真实写出、Saba、
+PMXEditor/MMD 或视觉验收。
