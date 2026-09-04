@@ -1,7 +1,7 @@
 # 0006_PyPMXVMD第一阶段 AI 操作层路线
 
 > 状态: 进行中 | 优先级: 最高 | 创建: 2026-09-04 | 完成: -
-> 关联 checkpoint: `.agents/docs/checkpoint/0028_换装目标清理候选.md`
+> 关联 checkpoint: `.agents/docs/checkpoint/0029_换装外部纹理资产预检-handoff.md`
 > 战略依据: `.agents/docs/knowledge/software/0004_三项目战略路线_以PyPMXVMD为主线.md`
 
 ## 背景
@@ -119,5 +119,10 @@ PyPMXVMD 足够成熟之前冻结，Saba 当前只作为独立验证器，不再
 - 2026-09-04：`e6f72bf` 将 target Material/Face/Vertex/Morph 与依赖闭合的 Bone/Rigid Body/Joint
   清理提升为独立 `target_cleanup:part` 候选，并接入同一共享内存 preflight。合成模型覆盖
   共享资源保留、孤立 Vertex、Material Morph/Soft Body 引用、stale guard 和 fail-closed；
-  清理报告记录删除索引与前后计数。下一步补外部纹理资产策略，旧 apply 仍不接线；当前交接见
-  `.agents/docs/checkpoint/0028_换装目标清理候选.md`。
+  清理报告记录删除索引与前后计数。
+- 2026-09-04：`4be18de` 将外部纹理处理提升为独立 `resource_assets:part` 候选并接入共享
+  preflight。合成模型覆盖显式 source/target asset roots、缺失/路径边界/符号链接、来源内容
+  冲突、目标文件/目录冲突、`error`/`keep`/`rename_and_report`、流式哈希缓存和输出保护；预检
+  只生成复制计划，不创建目录、复制纹理或写 PMX。下一步让旧 apply 消费同一 validated
+  preflight 并执行受保护复制；当前交接见
+  `.agents/docs/checkpoint/0029_换装外部纹理资产预检-handoff.md`。
