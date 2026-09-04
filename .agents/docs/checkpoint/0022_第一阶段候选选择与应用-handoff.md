@@ -1,7 +1,7 @@
 # 0022_第一阶段候选选择与应用-handoff
 
-> 关联任务: `.agents/docs/todo/0006_PyPMXVMD第一阶段AI操作层路线.md`  |  更新: 2026-09-04  |  进度: Botan 新输出与 Saba 有限轨迹验证完成，人工视觉验收待执行
-> 最近 commit: `d8379b5`（Botan 兼容写出与有限验证）
+> 关联任务: `.agents/docs/todo/0006_PyPMXVMD第一阶段AI操作层路线.md`  |  更新: 2026-09-04  |  进度: 首个输出被 PMXEditor 否决，变形顺序修正输出待人工复验
+> 最近 commit: `51bc758`（PMXEditor 根链变形顺序修复）
 
 ## 已完成
 
@@ -47,10 +47,20 @@
   每 30 帧采样：原件 `腰` 相对 frame 0 五点全零，修复输出 `腰/センター/グルーブ`
   三者位移完全一致；左右足 IK 控制器两份轨迹相同。完整本地证据见
   `temp/0003_第一阶段Botan模拟/saba/trajectory-comparison.json`。
+- 用户在 PMXEditor 中确认首个输出的根骨直接到原点，身体仍不能随 `センター` 移动。输出中
+  唯一的同层前向父索引是 `腰(2).parent=グルーブ(276)`；Saba 只记录 warning 并递归更新，
+  因而旧 Saba 结果不能批准该根链候选。
+- `51bc758` 为根链候选新增不可省略的变形层 edits 和 preconditions：新增
+  `センター/グルーブ` 使用全局父骨层，既有全局父骨后代统一增加 layer offset；选择阶段拒绝
+  调用方篡改推断层级，apply 写入并报告全部层级变化。
+- 新输出 `temp/0003_第一阶段Botan模拟/data/ShishiroBotan_1.551_root_leg_ik_ordered_simulation.pmx`
+  的 SHA-256 为 `8cbfe847d47bc3e5e5aced325962871b09a1db35175928164337450b13291845`。
+  `センター/グルーブ` 为 layer 0，`腰` 为 layer 1，全部 parent 运行顺序检查通过；源哈希、
+  非 Bone 字节和 Morph 语义保持。Saba 新旧输出五点根链/足 IK 轨迹相等，PMXEditor 尚待复验。
 
 ## 进行中（下一步从这里继续）
 
-1. 由用户使用 PMXEditor v0.2.2.2 和 MMD 对本地 Botan 新输出做人工加载与视觉验收；重点
+1. 由用户使用 PMXEditor v0.2.2.2 和 MMD 对新的 `ordered` Botan 输出做人工加载与视觉验收；重点
    检查根位移、膝朝向、足底接触及整段动作，不覆盖任何原件。
 2. 在人工验收前，只能把当前结果表述为独立加载和有限轨迹验证，不能批准 leg IK 候选为
    黄金答案或把 Saba 指标升级为视觉批准。
@@ -74,6 +84,9 @@
   不接受调用方覆盖。
 - 根链候选只重挂从 `全ての親` 通向首个唯一身体锚点的 body branch，不移动脚 IK parent；
   其置信度为 medium，仍记录运行时验证未执行。
+- 追加 Bone 作为既有低索引 Bone 的 parent 时，不能只修改 parent index；必须保证 parent 的
+  `(deform_layer, bone_index)` 运行顺序早于 child。当前根链通过整体平移全局父骨后代层级来
+  保留原相对顺序，且该层级 diff 不允许调用方修改。
 - 脚 IK 候选逐控制器独立，置信度为 low；现有 leg_ik_candidate 只用于差异证据，不是黄金答案。
 - 名称映射永远先 blocked，目标不推断；缺少/歧义身体锚点返回 blocked，已存在但断开的
   center 链返回 unrepairable。
@@ -97,8 +110,8 @@ python C:\Users\Administrator\.codex\skills\project-ai-normalize\scripts\newdoc.
 git diff --check
 ```
 
-最近结果：修复单测 `28 passed`；运动修复、诊断、validator、model validation、transaction
-与 API 定向组合 `148 passed`（均 `pytest-xdist -n auto`）。Black、isort、局部 mypy、
+最近结果：修复单测 `29 passed`；运动修复、诊断、validator、model validation、transaction
+与 API 定向组合 `149 passed`（均 `pytest-xdist -n auto`）。Black、isort、局部 mypy、
 flake8（忽略 E203/E501/F401/W503）、compileall、文档引用检查和 `git diff --check` 通过。
-Botan 新输出和 Saba 审计只位于忽略的 `temp/0003_第一阶段Botan模拟/`；未执行
-PMXEditor/MMD 或视觉验收。
+Botan 修正输出和 Saba 审计只位于忽略的 `temp/0003_第一阶段Botan模拟/`；首个输出已由
+PMXEditor 否决，修正输出尚未执行 PMXEditor/MMD 视觉验收。
