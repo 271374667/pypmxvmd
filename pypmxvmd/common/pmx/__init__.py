@@ -128,6 +128,14 @@ __all__ = [
     "PmxRootMotionDiagnostic",
     "PmxRootTrackDiagnostic",
     "diagnose_pmx_motion",
+    "PmxMotionRepairCandidate",
+    "PmxMotionRepairConfig",
+    "PmxMotionRepairEdit",
+    "PmxMotionRepairEvidence",
+    "PmxMotionRepairPlan",
+    "PmxMotionRepairPrecondition",
+    "PmxMotionRepairSourceGuard",
+    "propose_pmx_motion_repairs",
     "DEFAULT_LEGACY_FIELD_PATTERNS",
     "LegacyPatchAudit",
     "LegacyPatchEngineAudit",
@@ -268,6 +276,20 @@ def __getattr__(name: str) -> object:
         from pypmxvmd.common.pmx import motion_diagnostics
 
         return getattr(motion_diagnostics, name)
+    motion_repair_names = {
+        "PmxMotionRepairCandidate",
+        "PmxMotionRepairConfig",
+        "PmxMotionRepairEdit",
+        "PmxMotionRepairEvidence",
+        "PmxMotionRepairPlan",
+        "PmxMotionRepairPrecondition",
+        "PmxMotionRepairSourceGuard",
+        "propose_pmx_motion_repairs",
+    }
+    if name in motion_repair_names:
+        from pypmxvmd.common.pmx import motion_repair
+
+        return getattr(motion_repair, name)
     transaction_names = {
         "PmxEditTransaction",
         "PmxTransactionResult",
