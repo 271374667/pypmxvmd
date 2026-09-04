@@ -1,3 +1,5 @@
+> 归档时间: 2026-09-04  |  归档原因: 已被第一阶段 AI 操作层路线及最新交接取代  |  原路径: .agents/docs/checkpoint/0008_0047canonical单写rollbackUI完成-handoff.md
+
 # 0008_0047canonical单写rollbackUI完成-handoff
 
 > 关联任务: 0047 P2/P3 Rebuilder 适配与现有拓扑 canonical 证据  |  更新: 2026-09-02  |  进度: P3 现有拓扑等价节点完成，冻结 family 继续 fail closed

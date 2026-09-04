@@ -1,3 +1,5 @@
+> 归档时间: 2026-09-04  |  归档原因: 已被第一阶段 AI 操作层路线及最新交接取代  |  原路径: .agents/docs/checkpoint/0007_0047P2安全语义family完成-handoff.md
+
 # 0007_0047P2安全语义family完成-handoff
 
 > 关联任务: 0047 P2 Rebuilder 适配层  |  更新: 2026-09-02  |  进度: P2 受控 canonical 单写、rollback 与 UI 配置完成

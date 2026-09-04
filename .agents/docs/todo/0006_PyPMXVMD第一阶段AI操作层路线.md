@@ -1,7 +1,7 @@
 # 0006_PyPMXVMD第一阶段 AI 操作层路线
 
 > 状态: 进行中 | 优先级: 最高 | 创建: 2026-09-04 | 完成: -
-> 关联 checkpoint: `.agents/docs/checkpoint/0001_当前进度与接手指南.md`
+> 关联 checkpoint: `.agents/docs/checkpoint/0021_第一阶段多候选推断协议-handoff.md`
 > 战略依据: `.agents/docs/knowledge/software/0004_三项目战略路线_以PyPMXVMD为主线.md`
 
 ## 背景

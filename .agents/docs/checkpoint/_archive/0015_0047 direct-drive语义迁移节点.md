@@ -1,3 +1,5 @@
+> 归档时间: 2026-09-04  |  归档原因: 已被第一阶段 AI 操作层路线及最新交接取代  |  原路径: .agents/docs/checkpoint/0015_0047 direct-drive语义迁移节点.md
+
 # 0015_0047 direct-drive 语义迁移节点
 
 > 关联任务: `.agents/docs/todo/0005_0047_PyPMXVMD后续任务清单.md`、

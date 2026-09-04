@@ -1,3 +1,5 @@
+> 归档时间: 2026-09-04  |  归档原因: 已被第一阶段 AI 操作层路线及最新交接取代  |  原路径: .agents/docs/checkpoint/0020_第一阶段只读诊断API-handoff.md
+
 # 0020_第一阶段只读诊断API-handoff
 
 > 关联任务: `.agents/docs/todo/0006_PyPMXVMD第一阶段AI操作层路线.md`  |  更新: 2026-09-04  |  进度: 只读诊断 API 已完成

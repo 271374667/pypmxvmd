@@ -1,3 +1,5 @@
+> 归档时间: 2026-09-04  |  归档原因: 已被第一阶段 AI 操作层路线及最新交接取代  |  原路径: .agents/docs/checkpoint/0010_0047三项目后端迁移与Saba诊断-handoff.md
+
 # 0010_0047三项目后端迁移与Saba诊断-handoff
 
 > 任务: `.agents/docs/todo/0005_0047_PyPMXVMD后续任务清单.md`、跨项目 0047 | 更新: 2026-09-03 | 进度: Rebuilder fixed existing-record 与固定 BDEF1/BDEF2 权重路由 canonical 迁移完成；Saba Runner/VPD/日志节点与 Faelynn 对照已完成；追加/资源与运行时硬阈值/人工验收未完成

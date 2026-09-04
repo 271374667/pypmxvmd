@@ -1,3 +1,5 @@
+> 归档时间: 2026-09-04  |  归档原因: 已被第一阶段 AI 操作层路线及最新交接取代  |  原路径: .agents/docs/checkpoint/0012_0047 Bone append canonical消费-handoff.md
+
 # 0012_0047 Bone append canonical消费-handoff
 
 > 关联任务: `.agents/docs/todo/0005_0047_PyPMXVMD后续任务清单.md`、跨项目 Rebuilder 0047  |  更新: 2026-09-03  |  进度: append-removal 节点完成
