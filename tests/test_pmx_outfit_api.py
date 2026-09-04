@@ -163,6 +163,7 @@ def _operation_candidate_plan(
     target: PmxModel,
     *,
     workspace: PmxWorkspace | None = None,
+    resource_policy: pypmxvmd.PmxResourcePolicy | None = None,
 ) -> pypmxvmd.PmxOperationPlan:
     return plan_pmx_operation(
         operation="assemble_variants",
@@ -173,6 +174,7 @@ def _operation_candidate_plan(
             {"name": "p2", "mode": "preserve_controls"},
         ),
         workspace=workspace,
+        resource_policy=resource_policy,
     )
 
 
@@ -233,6 +235,29 @@ def test_operation_plan_proposes_deterministic_independent_candidates():
         "select_pmx_operation_candidates",
     ):
         assert public_name in pypmxvmd.__all__
+
+
+def test_operation_plan_and_preflight_share_dependency_policy():
+    source = _model()
+    target = _model()
+
+    closed = plan_pmx_operation(
+        operation="assemble_variants",
+        inputs={"source": source, "target": target},
+        selection=PmxPartSelection(material_names=("上衣",)),
+        variants=({"name": "closed"},),
+        dependency_policy="closed",
+    )
+    projected = plan_pmx_operation(
+        operation="assemble_variants",
+        inputs={"source": source, "target": target},
+        selection=PmxPartSelection(material_names=("上衣",)),
+        variants=({"name": "projected"},),
+        dependency_policy="project",
+    )
+
+    assert any(item.category == "bone_binding" for item in closed.candidates)
+    assert not any(item.category == "bone_binding" for item in projected.candidates)
 
 
 def test_operation_candidate_edit_and_selection_are_read_only(tmp_path: Path):
@@ -425,6 +450,198 @@ def test_operation_selection_rechecks_path_source_hashes(tmp_path: Path):
     pypmxvmd.save_pmx(source, source_path)
     with pytest.raises(pypmxvmd.PmxPlanStaleError, match="hash changed"):
         pypmxvmd.select_pmx_operation_candidates(plan, request)
+
+
+def _selected_operation(
+    plan: pypmxvmd.PmxOperationPlan,
+    source: PmxModel,
+    target: PmxModel,
+    *,
+    second_mode: str = "preserve_controls",
+) -> pypmxvmd.PmxOperationSelection:
+    selected = list(_one_proposed_candidate_per_group(plan))
+    if len([item for item in plan.candidates if item.category == "control_mode"]) > 2:
+        replacement = next(
+            item
+            for item in plan.candidates
+            if item.category == "control_mode"
+            and item.edits[0].field_path == "variants[1].mode"
+            and item.edits[0].after == second_mode
+        )
+        selected = [
+            replacement if item.choice_group == replacement.choice_group else item
+            for item in selected
+        ]
+    return pypmxvmd.select_pmx_operation_candidates(
+        plan,
+        pypmxvmd.PmxOperationSelectionRequest(plan.plan_id, tuple(selected)),
+        inputs={"source": source, "target": target},
+    )
+
+
+def test_operation_preflight_uses_selected_pipeline_without_writing(tmp_path: Path):
+    source = _model()
+    target = _model()
+    workspace = PmxWorkspace(tmp_path / "preflight")
+    plan = _operation_candidate_plan(
+        source,
+        target,
+        workspace=workspace,
+        resource_policy=pypmxvmd.PmxResourcePolicy(textures="append"),
+    )
+    selection = _selected_operation(plan, source, target)
+    source_before = source.to_list()
+    target_before = target.to_list()
+
+    first = pypmxvmd.preflight_pmx_operation(
+        plan,
+        selection,
+        inputs={"source": source, "target": target},
+    )
+    second = pypmxvmd.preflight_pmx_operation(
+        plan,
+        selection,
+        inputs={"source": source, "target": target},
+    )
+
+    assert first.ready
+    assert [item.mode for item in first.variants] == [
+        "static",
+        "preserve_controls",
+    ]
+    assert first.predicted_counts == {
+        item.variant_key: item.predicted_counts for item in first.variants
+    }
+    assert all(item.predicted_counts["vertex"] == 6 for item in first.variants)
+    assert all(item.count_deltas["vertex"] == 3 for item in first.variants)
+    assert any(
+        action["action"] == "reuse"
+        and action["source_index"] == 0
+        and action["target_index"] == 0
+        for action in first.mapping_actions
+    )
+    assert first.resource_actions[-1]["action"] == "report_paths_only"
+    assert any(
+        action["kind"] == "textures" and action["action"] == "append"
+        for action in first.resource_actions
+    )
+    assert first.steps[-1] == {"name": "write", "status": "not_started"}
+    assert first.dry_run_fingerprint == second.dry_run_fingerprint
+    assert first.to_dict() == second.to_dict()
+    json.dumps(first.to_dict(), ensure_ascii=False, sort_keys=True)
+    assert source.to_list() == source_before
+    assert target.to_list() == target_before
+    assert not tuple(workspace.root.rglob("*.pmx"))
+    for public_name in (
+        "PmxOperationVariantPreflight",
+        "PmxOperationPreflight",
+        "preflight_pmx_operation",
+    ):
+        assert public_name in pypmxvmd.__all__
+
+
+def test_operation_preflight_reports_existing_output_without_replacing_it(
+    tmp_path: Path,
+):
+    source = _model()
+    target = _model()
+    workspace = PmxWorkspace(tmp_path / "existing-output")
+    plan = _operation_candidate_plan(source, target, workspace=workspace)
+    selection = _selected_operation(plan, source, target)
+    output = Path(plan.planned_outputs[0]["path"])
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_bytes(b"existing output sentinel")
+
+    result = pypmxvmd.preflight_pmx_operation(
+        plan,
+        selection,
+        inputs={"source": source, "target": target},
+    )
+
+    assert not result.ready
+    assert any(item.code == "output_exists" for item in result.blocking_errors)
+    assert len(result.variants) == 2
+    assert output.read_bytes() == b"existing output sentinel"
+
+
+def test_operation_preflight_translates_source_bone_indexes_after_extraction():
+    source = _model()
+    source.bones = [
+        PmxBone(name_jp="未选中"),
+        PmxBone(name_jp="中心"),
+        PmxBone(name_jp="Chest_L", parent_index=1),
+    ]
+    for vertex in source.vertices:
+        vertex.weight = [[2, 1.0]]
+    target = _model()
+    target.bones = [PmxBone(name_jp="中心"), PmxBone(name_jp="左胸上2")]
+    plan = plan_pmx_operation(
+        operation="assemble_variants",
+        inputs={"source": source, "target": target},
+        selection=PmxPartSelection(material_names=("上衣",)),
+        variants=({"name": "mapped", "mode": "static"},),
+        bone_binding={1: 0, 2: 1},
+    )
+    selection = _selected_operation(plan, source, target)
+
+    result = pypmxvmd.preflight_pmx_operation(
+        plan,
+        selection,
+        inputs={"source": source, "target": target},
+    )
+
+    assert result.ready
+    chest = next(
+        action for action in result.mapping_actions if action["source_index"] == 2
+    )
+    assert chest == {
+        "stage": "bind",
+        "kind": "bone",
+        "action": "reuse",
+        "source_index": 2,
+        "part_index": 1,
+        "target_index": 1,
+    }
+    assert result.variants[0].mapping["bone_binding"] == {0: 0, 1: 1}
+
+
+def test_operation_preflight_rejects_stale_input_and_blocks_target_cleanup():
+    source = _model()
+    target = _model()
+    plan = plan_pmx_operation(
+        operation="assemble_variants",
+        inputs={"source": source, "target": target},
+        selection=PmxPartSelection(material_names=("上衣",)),
+        variants=({"name": "p1", "mode": "static"},),
+        removal_policy=pypmxvmd.PmxRemovalPolicy(target_materials=("旧服装",)),
+    )
+    selection = _selected_operation(plan, source, target)
+    result = pypmxvmd.preflight_pmx_operation(
+        plan,
+        selection,
+        inputs={"source": source, "target": target},
+    )
+
+    assert not result.ready
+    assert result.blocking_errors[0].code == "target_cleanup_strategy_blocked"
+    assert not result.variants
+    with pytest.raises(PmxPlanError, match="target clothing cleanup"):
+        result.require_ready()
+
+    with pytest.raises(pypmxvmd.PmxPlanStaleError, match="selection content"):
+        pypmxvmd.preflight_pmx_operation(
+            plan,
+            replace(selection, selection_id="changed"),
+            inputs={"source": source, "target": target},
+        )
+
+    source.vertices[0].position[0] = 0.25
+    with pytest.raises(pypmxvmd.PmxPlanStaleError, match="hash changed"):
+        pypmxvmd.preflight_pmx_operation(
+            plan,
+            selection,
+            inputs={"source": source, "target": target},
+        )
 
 
 def test_face_selection_reorders_material_ranges_and_reports_face_mapping():

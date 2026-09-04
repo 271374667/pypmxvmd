@@ -247,6 +247,8 @@ __all__ = [
     "PmxOperationChoiceRequirement",
     "PmxOperationSelectionRequest",
     "PmxOperationSelection",
+    "PmxOperationVariantPreflight",
+    "PmxOperationPreflight",
     "PmxOperationPlan",
     "PmxWorkspaceSnapshot",
     "PmxWorkspace",
@@ -269,6 +271,7 @@ __all__ = [
     "plan_pmx_operation",
     "edit_pmx_operation_candidate",
     "select_pmx_operation_candidates",
+    "preflight_pmx_operation",
     "apply_plan",
 ]
 
@@ -418,6 +421,8 @@ def __getattr__(name: str) -> object:
         "PmxOperationChoiceRequirement",
         "PmxOperationSelectionRequest",
         "PmxOperationSelection",
+        "PmxOperationVariantPreflight",
+        "PmxOperationPreflight",
         "PmxPartResult",
         "PmxPartSelection",
         "PmxPlanApproval",
@@ -447,6 +452,7 @@ def __getattr__(name: str) -> object:
         "plan_pmx_operation",
         "edit_pmx_operation_candidate",
         "select_pmx_operation_candidates",
+        "preflight_pmx_operation",
         "preview_morph_state",
         "suggest_bone_bindings",
         "who_references",

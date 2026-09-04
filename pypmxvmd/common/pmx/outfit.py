@@ -52,6 +52,7 @@ from pypmxvmd.common.pmx.types import MorphMaterialOperation, MorphType
 
 SCHEMA_VERSION = "1.0"
 SELECTION_SCHEMA_VERSION = "pypmxvmd-operation-selection/v1"
+PREFLIGHT_SCHEMA_VERSION = "pypmxvmd-operation-preflight/v1"
 
 PmxOperationValue: TypeAlias = (
     str | int | float | bool | None | tuple[str | int | float | bool | None, ...]
@@ -1240,6 +1241,102 @@ class PmxOperationSelection:
     def to_dict(self) -> dict[str, Any]:
         """Return a deterministic JSON-compatible mapping."""
         return _json(asdict(self))
+
+
+@dataclass(frozen=True, slots=True)
+class PmxOperationVariantPreflight:
+    """Hold one selected variant's verified in-memory assembly result.
+
+    The model is intentionally excluded from serialized reports. Its semantic
+    fingerprint binds future execution to the exact preflight result.
+    """
+
+    variant_key: str
+    name: str
+    mode: str
+    model: PmxModel = field(repr=False, compare=False)
+    model_sha256: str
+    output_path: str | None
+    predicted_counts: Mapping[str, int]
+    count_deltas: Mapping[str, int]
+    mapping: Mapping[str, Mapping[int, int]]
+    resource_actions: tuple[Mapping[str, PmxOperationValue], ...] = ()
+    diagnostics: tuple[PmxDiagnostic, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the output-free, deterministic preflight report."""
+        return _json(
+            {
+                "variant_key": self.variant_key,
+                "name": self.name,
+                "mode": self.mode,
+                "model_sha256": self.model_sha256,
+                "output_path": self.output_path,
+                "predicted_counts": self.predicted_counts,
+                "count_deltas": self.count_deltas,
+                "mapping": self.mapping,
+                "resource_actions": self.resource_actions,
+                "diagnostics": self.diagnostics,
+            }
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class PmxOperationPreflight:
+    """Represent a selected operation resolved through the real memory pipeline."""
+
+    plan_id: str
+    selection_id: str
+    source_guards: tuple[PmxOperationSourceGuard, ...]
+    variants: tuple[PmxOperationVariantPreflight, ...]
+    predicted_counts: Mapping[str, Mapping[str, int]]
+    mapping_actions: tuple[Mapping[str, PmxOperationValue], ...]
+    resource_actions: tuple[Mapping[str, PmxOperationValue], ...]
+    steps: tuple[Mapping[str, PmxOperationValue], ...]
+    blocking_errors: tuple[PmxDiagnostic, ...]
+    warnings: tuple[PmxDiagnostic, ...]
+    dry_run_fingerprint: str
+    schema_version: str = PREFLIGHT_SCHEMA_VERSION
+    dry_run: bool = True
+
+    @property
+    def ready(self) -> bool:
+        """Return whether every selected variant completed preflight."""
+        return not self.blocking_errors
+
+    @property
+    def models(self) -> tuple[PmxModel, ...]:
+        """Return preflighted models in deterministic variant order."""
+        return tuple(item.model for item in self.variants)
+
+    def require_ready(self) -> None:
+        """Reject a blocked preflight before any future write stage."""
+        if self.blocking_errors:
+            raise PmxPlanError(
+                "operation preflight has blocking errors: "
+                + "; ".join(item.message for item in self.blocking_errors)
+            )
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the output-free, deterministic preflight report."""
+        return _json(
+            {
+                "schema_version": self.schema_version,
+                "plan_id": self.plan_id,
+                "selection_id": self.selection_id,
+                "source_guards": self.source_guards,
+                "variants": tuple(item.to_dict() for item in self.variants),
+                "predicted_counts": self.predicted_counts,
+                "mapping_actions": self.mapping_actions,
+                "resource_actions": self.resource_actions,
+                "steps": self.steps,
+                "blocking_errors": self.blocking_errors,
+                "warnings": self.warnings,
+                "dry_run_fingerprint": self.dry_run_fingerprint,
+                "dry_run": self.dry_run,
+                "ready": self.ready,
+            }
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -5471,7 +5568,11 @@ def plan_pmx_operation(
         )
     graph: PmxDependencyGraph | None = None
     if selection and "source" in models:
-        graph = analyze_part(models["source"], selection=selection)
+        graph = analyze_part(
+            models["source"],
+            selection=selection,
+            dependency_policy=str(options.get("dependency_policy", "closed")),
+        )
         blocking.extend(graph.unresolved)
     operation_candidates: tuple[PmxOperationCandidate, ...] = ()
     choice_requirements: tuple[PmxOperationChoiceRequirement, ...] = ()
@@ -5941,6 +6042,730 @@ def select_pmx_operation_candidates(
     )
 
 
+def _revalidate_operation_selection(
+    plan: PmxOperationPlan,
+    selection: PmxOperationSelection,
+    inputs: Mapping[str, PmxModel | PmxDocument | str | Path] | None,
+) -> None:
+    if selection.plan_id != plan.plan_id:
+        raise PmxPlanStaleError("preflight selection plan_id does not match the plan")
+    if selection.source_guards != _plan_operation_source_guards(plan):
+        raise PmxPlanStaleError("preflight selection source guards changed")
+    base_by_id = {item.candidate_id: item for item in plan.candidates}
+    request_candidates: list[PmxOperationCandidate] = []
+    for selected in selection.selected_candidates:
+        base = base_by_id.get(selected.candidate_id)
+        if base is None:
+            raise PmxPlanStaleError(
+                f"preflight selection candidate is no longer available: "
+                f"{selected.candidate_id}"
+            )
+        request_candidates.append(replace(base, edits=selected.edits))
+    canonical = select_pmx_operation_candidates(
+        plan,
+        PmxOperationSelectionRequest(plan.plan_id, tuple(request_candidates)),
+        inputs=inputs,
+    )
+    if canonical != selection:
+        raise PmxPlanStaleError("preflight selection content changed")
+
+
+def _operation_preflight_fingerprint(
+    preflight: PmxOperationPreflight,
+) -> str:
+    payload = preflight.to_dict()
+    payload.pop("dry_run_fingerprint", None)
+    material = json.dumps(
+        payload,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return f"pmx-operation-preflight:{hashlib.sha256(material).hexdigest()}"
+
+
+def _finalize_operation_preflight(
+    *,
+    plan: PmxOperationPlan,
+    selection: PmxOperationSelection,
+    variants: Sequence[PmxOperationVariantPreflight] = (),
+    mapping_actions: Sequence[Mapping[str, PmxOperationValue]] = (),
+    resource_actions: Sequence[Mapping[str, PmxOperationValue]] = (),
+    steps: Sequence[Mapping[str, PmxOperationValue]] = (),
+    blocking_errors: Sequence[PmxDiagnostic] = (),
+    warnings: Sequence[PmxDiagnostic] = (),
+) -> PmxOperationPreflight:
+    variant_values = tuple(variants)
+    draft = PmxOperationPreflight(
+        plan.plan_id,
+        selection.selection_id,
+        selection.source_guards,
+        variant_values,
+        {item.variant_key: dict(item.predicted_counts) for item in variant_values},
+        tuple(mapping_actions),
+        tuple(resource_actions),
+        tuple(steps),
+        tuple(blocking_errors),
+        tuple(warnings),
+        "",
+    )
+    return replace(draft, dry_run_fingerprint=_operation_preflight_fingerprint(draft))
+
+
+def _operation_preflight_failure(
+    plan: PmxOperationPlan,
+    selection: PmxOperationSelection,
+    diagnostics: Sequence[PmxDiagnostic],
+    *,
+    variants: Sequence[PmxOperationVariantPreflight] = (),
+    mapping_actions: Sequence[Mapping[str, PmxOperationValue]] = (),
+    resource_actions: Sequence[Mapping[str, PmxOperationValue]] = (),
+    warnings: Sequence[PmxDiagnostic] = (),
+) -> PmxOperationPreflight:
+    return _finalize_operation_preflight(
+        plan=plan,
+        selection=selection,
+        variants=variants,
+        mapping_actions=mapping_actions,
+        resource_actions=resource_actions,
+        steps=(
+            {"name": "snapshot", "status": "completed"},
+            {"name": "preflight", "status": "blocked"},
+            {"name": "write", "status": "not_started"},
+        ),
+        blocking_errors=diagnostics,
+        warnings=warnings,
+    )
+
+
+def _operation_part_selection(plan: PmxOperationPlan) -> PmxPartSelection:
+    raw = plan.normalized_spec.get("selection")
+    if not isinstance(raw, Mapping):
+        raise PmxPlanError("operation plan has no normalized part selection")
+
+    def indexes(name: str) -> tuple[int, ...]:
+        value = raw.get(name, ())
+        if not isinstance(value, (list, tuple)):
+            raise PmxPlanError(f"normalized selection {name} must be a sequence")
+        if any(not isinstance(item, int) or isinstance(item, bool) for item in value):
+            raise PmxPlanError(f"normalized selection {name} must contain integers")
+        return cast(tuple[int, ...], tuple(value))
+
+    def names(name: str) -> tuple[str, ...]:
+        value = raw.get(name, ())
+        if not isinstance(value, (list, tuple)):
+            raise PmxPlanError(f"normalized selection {name} must be a sequence")
+        if any(not isinstance(item, str) for item in value):
+            raise PmxPlanError(f"normalized selection {name} must contain strings")
+        return cast(tuple[str, ...], tuple(value))
+
+    return PmxPartSelection(
+        material_indices=indexes("material_indices"),
+        material_names=names("material_names"),
+        face_indices=indexes("face_indices"),
+        vertex_indices=indexes("vertex_indices"),
+        bone_indices=indexes("bone_indices"),
+        morph_indices=indexes("morph_indices"),
+        include_morph_names=names("include_morph_names"),
+        rigid_body_indices=indexes("rigid_body_indices"),
+        joint_indices=indexes("joint_indices"),
+        soft_body_indices=indexes("soft_body_indices"),
+        texture_indices=indexes("texture_indices"),
+        frame_indices=indexes("frame_indices"),
+        include_display_frames=bool(raw.get("include_display_frames", False)),
+    )
+
+
+def _operation_variant_specs(
+    plan: PmxOperationPlan,
+    selection: PmxOperationSelection,
+) -> tuple[Mapping[str, object], ...]:
+    raw = plan.normalized_spec.get("variants")
+    if not isinstance(raw, list) or not raw:
+        raise PmxPlanError("operation plan has no normalized variants")
+    if len(raw) > 10 or any(not isinstance(item, Mapping) for item in raw):
+        raise PmxPlanError("operation variants must contain 1..10 mappings")
+    modes: dict[int, str] = {}
+    for candidate in selection.selected_candidates:
+        if candidate.category != "control_mode":
+            continue
+        edit = _single_operation_edit(candidate)
+        match = _OPERATION_VARIANT_MODE_PATH.fullmatch(edit.field_path)
+        if match is None or not isinstance(edit.after, str):
+            raise PmxPlanError("selected control mode has an invalid edit")
+        modes[int(match.group(1))] = edit.after
+    if set(modes) != set(range(len(raw))):
+        raise PmxPlanError("selected control modes do not cover every variant")
+    result: list[Mapping[str, object]] = []
+    for index, value in enumerate(raw):
+        variant = dict(cast(Mapping[str, object], value))
+        variant["mode"] = modes[index]
+        result.append(variant)
+    return tuple(result)
+
+
+def _operation_bone_decisions(
+    selection: PmxOperationSelection,
+) -> dict[int, int | Literal["append"]]:
+    result: dict[int, int | Literal["append"]] = {}
+    for candidate in selection.selected_candidates:
+        if candidate.category != "bone_binding":
+            continue
+        edit = _single_operation_edit(candidate)
+        match = _OPERATION_BONE_BINDING_PATH.fullmatch(edit.field_path)
+        if match is None:
+            raise PmxPlanError("selected Bone binding has an invalid edit")
+        source_index = int(match.group(1))
+        if edit.after == "append":
+            result[source_index] = "append"
+        elif isinstance(edit.after, int) and not isinstance(edit.after, bool):
+            result[source_index] = edit.after
+        else:
+            raise PmxPlanError("selected Bone binding has an invalid target")
+    return result
+
+
+def _operation_options(plan: PmxOperationPlan) -> Mapping[str, object]:
+    raw = plan.normalized_spec.get("options", {})
+    if not isinstance(raw, Mapping):
+        raise PmxPlanError("operation plan options must be a mapping")
+    return cast(Mapping[str, object], raw)
+
+
+def _operation_transform(
+    options: Mapping[str, object],
+) -> PmxCoordinateTransform | None:
+    raw = options.get("transform")
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping):
+        raise PmxPlanError("transform option must be a mapping")
+    translation = raw.get("translation", (0.0, 0.0, 0.0))
+    rotation = raw.get("rotation")
+    if not isinstance(translation, (list, tuple)):
+        raise PmxPlanError("transform translation must be a sequence")
+    if rotation is not None and not isinstance(rotation, (list, tuple)):
+        raise PmxPlanError("transform rotation must be a sequence")
+    return PmxCoordinateTransform(
+        scale=cast(float, raw.get("scale", 1.0)),
+        translation=tuple(translation),
+        rotation=None if rotation is None else tuple(rotation),
+    )
+
+
+def _operation_surface_fit(
+    options: Mapping[str, object],
+) -> PmxSurfaceFitConfig | None:
+    raw = options.get("surface_fit")
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping):
+        raise PmxPlanError("surface_fit option must be a mapping")
+    values = dict(raw)
+    for name in (
+        "target_material_indices",
+        "target_material_names",
+        "rigid_body_name_prefixes",
+    ):
+        if name in values:
+            value = values[name]
+            if not isinstance(value, (list, tuple)):
+                raise PmxPlanError(f"surface_fit {name} must be a sequence")
+            values[name] = tuple(value)
+    return PmxSurfaceFitConfig(**values)
+
+
+def _operation_policy_value(
+    options: Mapping[str, object],
+    policy_name: str,
+    field_name: str,
+    default: object,
+) -> object:
+    raw_policy = options.get(policy_name)
+    if raw_policy is None:
+        policy: Mapping[object, object] = {}
+    elif isinstance(raw_policy, Mapping):
+        policy = raw_policy
+    else:
+        raise PmxPlanError(f"{policy_name} option must be a mapping")
+    has_flat = field_name in options
+    has_nested = field_name in policy
+    flat = options.get(field_name)
+    nested = policy.get(field_name)
+    if has_flat and has_nested and _json(flat) != _json(nested):
+        raise PmxPlanError(
+            f"conflicting {field_name} values in options and {policy_name}"
+        )
+    if has_flat:
+        return flat
+    if has_nested:
+        return nested
+    return default
+
+
+def _operation_removal_policy(options: Mapping[str, object]) -> PmxRemovalPolicy:
+    target_materials = (
+        _operation_policy_value(
+            options,
+            "removal_policy",
+            "target_materials",
+            (),
+        )
+        or ()
+    )
+    if not isinstance(target_materials, (list, tuple)):
+        raise PmxPlanError("target_materials must be a sequence")
+    return PmxRemovalPolicy(
+        target_materials=tuple(target_materials),
+        bones=str(
+            _operation_policy_value(
+                options, "removal_policy", "bones", "dependency_only"
+            )
+        ),
+        rigid_bodies=str(
+            _operation_policy_value(
+                options, "removal_policy", "rigid_bodies", "dependency_only"
+            )
+        ),
+        joints=str(
+            _operation_policy_value(
+                options, "removal_policy", "joints", "dependency_only"
+            )
+        ),
+        orphan_vertices=str(
+            _operation_policy_value(
+                options, "removal_policy", "orphan_vertices", "keep"
+            )
+        ),
+        morph_references=str(
+            _operation_policy_value(
+                options, "removal_policy", "morph_references", "error"
+            )
+        ),
+    )
+
+
+def _operation_resource_policy(options: Mapping[str, object]) -> PmxResourcePolicy:
+    return PmxResourcePolicy(
+        textures=str(
+            _operation_policy_value(
+                options, "resource_policy", "textures", "deduplicate_exact"
+            )
+        ),
+        texture_path_conflict=str(
+            _operation_policy_value(
+                options,
+                "resource_policy",
+                "texture_path_conflict",
+                "rename_and_report",
+            )
+        ),
+        materials=str(
+            _operation_policy_value(options, "resource_policy", "materials", "append")
+        ),
+        display_frames=str(
+            _operation_policy_value(
+                options, "resource_policy", "display_frames", "merge_named"
+            )
+        ),
+    )
+
+
+def _operation_output_diagnostics(
+    plan: PmxOperationPlan,
+    options: Mapping[str, object],
+) -> tuple[PmxDiagnostic, ...]:
+    diagnostics: list[PmxDiagnostic] = []
+    input_paths = {
+        Path(snapshot.path).resolve()
+        for snapshot in plan.input_snapshots
+        if snapshot.path is not None
+    }
+    seen: set[Path] = set()
+    output_policy = str(options.get("output_policy", "error_if_exists"))
+    for position, output in enumerate(plan.planned_outputs):
+        raw_path = output.get("path")
+        if not isinstance(raw_path, str) or not raw_path:
+            diagnostics.append(
+                PmxDiagnostic(
+                    "error",
+                    "invalid_output_path",
+                    f"planned output {position} has no valid path",
+                    f"planned_outputs[{position}].path",
+                    action_required=True,
+                )
+            )
+            continue
+        path = Path(raw_path).expanduser().resolve()
+        if path in input_paths:
+            diagnostics.append(
+                PmxDiagnostic(
+                    "error",
+                    "output_overwrites_input",
+                    f"planned output would overwrite an input: {path}",
+                    f"planned_outputs[{position}].path",
+                    action_required=True,
+                )
+            )
+        if path in seen:
+            diagnostics.append(
+                PmxDiagnostic(
+                    "error",
+                    "duplicate_output_path",
+                    f"planned output path is duplicated: {path}",
+                    f"planned_outputs[{position}].path",
+                    action_required=True,
+                )
+            )
+        seen.add(path)
+        if path.exists() and output_policy == "error_if_exists":
+            diagnostics.append(
+                PmxDiagnostic(
+                    "error",
+                    "output_exists",
+                    f"planned output already exists: {path}",
+                    f"planned_outputs[{position}].path",
+                    action_required=True,
+                )
+            )
+    return tuple(diagnostics)
+
+
+def _operation_variant_output_path(
+    plan: PmxOperationPlan,
+    index: int,
+) -> str | None:
+    if index >= len(plan.planned_outputs):
+        return None
+    raw = plan.planned_outputs[index].get("path")
+    return str(raw) if raw is not None else None
+
+
+def _operation_variant_state(
+    variant: Mapping[str, object],
+) -> Mapping[str | int, float]:
+    raw = variant.get("morph_state", {})
+    if not isinstance(raw, Mapping):
+        raise PmxPlanError("variant morph_state must be a mapping")
+    return {cast(str | int, key): cast(float, value) for key, value in raw.items()}
+
+
+def preflight_pmx_operation(
+    plan: PmxOperationPlan,
+    selection: PmxOperationSelection,
+    *,
+    inputs: Mapping[str, PmxModel | PmxDocument | str | Path] | None = None,
+) -> PmxOperationPreflight:
+    """Resolve a validated selection through the real in-memory outfit pipeline.
+
+    Args:
+        plan: Exact proposal plan returned by :func:`plan_pmx_operation`.
+        selection: Exact result returned by
+            :func:`select_pmx_operation_candidates`.
+        inputs: Original role-keyed inputs, required for in-memory plans.
+
+    Returns:
+        An output-free preflight containing verified variant models, actual
+        counts, mapping/resource actions, diagnostics, and a stable fingerprint.
+
+    Raises:
+        TypeError: ``plan`` or ``selection`` has the wrong public type.
+        PmxPlanStaleError: Plan, selection, or an input snapshot changed.
+        PmxPlanError: The selected specification is structurally invalid.
+
+    Note:
+        This function never creates directories or writes PMX files. Target
+        cleanup, external texture copying, and weighted rest-pose transfer stay
+        blocked until their public strategies are implemented.
+    """
+    if not isinstance(plan, PmxOperationPlan):
+        raise TypeError("plan must be PmxOperationPlan")
+    if not isinstance(selection, PmxOperationSelection):
+        raise TypeError("selection must be PmxOperationSelection")
+    _revalidate_operation_selection(plan, selection, inputs)
+    models = _load_operation_selection_models(plan, inputs)
+    if plan.operation != "assemble_variants":
+        diagnostic = PmxDiagnostic(
+            "error",
+            "unsupported_preflight_operation",
+            f"operation {plan.operation!r} has no selected preflight",
+            "operation",
+            action_required=True,
+        )
+        return _operation_preflight_failure(plan, selection, (diagnostic,))
+    source = models.get("source")
+    target = models.get("target")
+    if source is None or target is None:
+        diagnostic = PmxDiagnostic(
+            "error",
+            "missing_preflight_input",
+            "assemble_variants preflight requires source and target inputs",
+            "inputs",
+            action_required=True,
+        )
+        return _operation_preflight_failure(plan, selection, (diagnostic,))
+
+    options = _operation_options(plan)
+    blocking = list(plan.blocking_errors)
+    blocking.extend(_operation_output_diagnostics(plan, options))
+    removal = _operation_removal_policy(options)
+    if removal.target_materials:
+        blocking.append(
+            PmxDiagnostic(
+                "error",
+                "target_cleanup_strategy_blocked",
+                "target clothing cleanup is not an executable selected strategy",
+                "options.target_materials",
+                action_required=True,
+            )
+        )
+    if any(item.code == "target_cleanup_strategy_blocked" for item in blocking):
+        return _operation_preflight_failure(
+            plan,
+            selection,
+            blocking,
+            warnings=plan.warnings,
+        )
+
+    source_before = _semantic_model_sha256(source)
+    target_before = _semantic_model_sha256(target)
+    variants: list[PmxOperationVariantPreflight] = []
+    mapping_actions: list[Mapping[str, PmxOperationValue]] = []
+    resource_actions: list[Mapping[str, PmxOperationValue]] = []
+    warnings = list(plan.warnings)
+    try:
+        dependency_policy = str(options.get("dependency_policy", "closed"))
+        graph = analyze_part(
+            source,
+            selection=_operation_part_selection(plan),
+            dependency_policy=dependency_policy,
+        )
+        if graph.unresolved:
+            return _operation_preflight_failure(
+                plan,
+                selection,
+                (*blocking, *graph.unresolved),
+                warnings=(*warnings, *graph.warnings),
+            )
+        warnings.extend(graph.warnings)
+        extracted = extract_part(source, analysis=graph)
+        for kind, index_mapping in sorted(extracted.mapping.items()):
+            resource_actions.append(
+                {
+                    "stage": "extract",
+                    "kind": kind,
+                    "action": "retain_selected",
+                    "count": len(index_mapping),
+                }
+            )
+
+        decisions = _operation_bone_decisions(selection)
+        selected_bones = set(graph.bones)
+        if set(decisions) != selected_bones:
+            raise PmxPlanError(
+                "selected Bone decisions do not match the dependency closure"
+            )
+        source_to_part_bones = extracted.mapping.get("bone", {})
+        explicit_part_binding: dict[int | str, int | str] = {}
+        for source_index in sorted(decisions):
+            part_index = source_to_part_bones.get(source_index)
+            if part_index is None:
+                raise PmxPlanError(
+                    f"selected source Bone {source_index} was not extracted"
+                )
+            decision = decisions[source_index]
+            if isinstance(decision, int):
+                explicit_part_binding[part_index] = decision
+                action = "reuse"
+                target_index: int | None = decision
+            else:
+                action = "append"
+                target_index = None
+            mapping_actions.append(
+                {
+                    "stage": "bind",
+                    "kind": "bone",
+                    "action": action,
+                    "source_index": source_index,
+                    "part_index": part_index,
+                    "target_index": target_index,
+                }
+            )
+        bound = bind_part_to_target(
+            extracted,
+            target,
+            bone_binding=PmxBoneBinding(
+                explicit=explicit_part_binding,
+                match_order=("explicit",),
+                missing="error",
+                unmatched_source="append",
+            ),
+            transform=_operation_transform(options),
+        )
+        resource = _operation_resource_policy(options)
+        resource_actions.extend(
+            {
+                "stage": "assemble_policy",
+                "kind": field_name,
+                "action": str(getattr(resource, field_name)),
+                "count": None,
+            }
+            for field_name in (
+                "textures",
+                "texture_path_conflict",
+                "materials",
+                "display_frames",
+            )
+        )
+        surface_config = _operation_surface_fit(options)
+        variant_specs = _operation_variant_specs(plan, selection)
+        geometry_mode = next(
+            _single_operation_edit(item).after
+            for item in selection.selected_candidates
+            if item.category == "geometry_fit"
+        )
+        if geometry_mode == "surface_envelope" and surface_config is None:
+            raise PmxPlanError(
+                "surface-envelope selection requires a surface_fit configuration"
+            )
+        target_counts = _counts(target)
+        for index, variant in enumerate(variant_specs):
+            name = str(variant.get("name", f"variant-{index}"))
+            if not name:
+                raise PmxPlanError(f"variant {index} has an empty name")
+            mode = str(variant["mode"])
+            state = PmxMorphState.from_names(
+                bound.model,
+                _operation_variant_state(variant),
+                unknown="error",
+            )
+            baked = bake_morph_state(
+                bound.model,
+                state,
+                mode=mode,
+                unsupported="error",
+            )
+            fitted = (
+                fit_part_to_surface(baked.model, target, config=surface_config)
+                if geometry_mode == "surface_envelope" and surface_config is not None
+                else None
+            )
+            part_model = fitted.model if fitted is not None else baked.model
+            assembled = assemble_part(
+                deepcopy(target),
+                part_model,
+                removal_policy=PmxRemovalPolicy(),
+                resource_policy=resource,
+                display_frame_policy=str(
+                    variant.get("display_frames", resource.display_frames)
+                ),
+            )
+            verified = _strict_model_roundtrip(assembled.model)
+            after_counts = _counts(verified)
+            deltas = {
+                kind: after_counts[kind] - target_counts[kind]
+                for kind in sorted(after_counts)
+            }
+            variant_key = _variant_candidate_key(index, name)
+            variant_actions = tuple(
+                {
+                    "stage": "assemble",
+                    "kind": kind,
+                    "action": "count_delta",
+                    "count": deltas[kind],
+                }
+                for kind in sorted(deltas)
+            )
+            resource_actions.extend(
+                {
+                    **action,
+                    "variant_key": variant_key,
+                }
+                for action in variant_actions
+            )
+            combined_mapping = {
+                **{
+                    f"extract_{kind}": dict(index_mapping)
+                    for kind, index_mapping in extracted.mapping.items()
+                },
+                "bone_binding": dict(bound.mapping.get("bone", {})),
+                **{
+                    f"assembly_{kind}": dict(index_mapping)
+                    for kind, index_mapping in assembled.mapping.items()
+                },
+            }
+            variant_diagnostics = tuple(baked.diagnostics)
+            if fitted is not None:
+                variant_diagnostics = (
+                    *variant_diagnostics,
+                    *tuple(fitted.report.get("warnings", ())),
+                )
+            variants.append(
+                PmxOperationVariantPreflight(
+                    variant_key,
+                    name,
+                    mode,
+                    verified,
+                    _semantic_model_sha256(verified),
+                    _operation_variant_output_path(plan, index),
+                    after_counts,
+                    deltas,
+                    combined_mapping,
+                    variant_actions,
+                    variant_diagnostics,
+                )
+            )
+    except (PmxError, TypeError, ValueError) as exc:
+        blocking_error = PmxDiagnostic(
+            "error",
+            "operation_preflight_failed",
+            str(exc),
+            "preflight",
+            action_required=True,
+        )
+        return _operation_preflight_failure(
+            plan,
+            selection,
+            (*blocking, blocking_error),
+            variants=variants,
+            mapping_actions=mapping_actions,
+            resource_actions=resource_actions,
+            warnings=warnings,
+        )
+    if (
+        _semantic_model_sha256(source) != source_before
+        or _semantic_model_sha256(target) != target_before
+    ):
+        raise PmxPlanError("operation preflight mutated an input model")
+    resource_actions.append(
+        {
+            "stage": "assets",
+            "kind": "texture",
+            "action": "report_paths_only",
+            "count": len(extracted.model.textures),
+        }
+    )
+    return _finalize_operation_preflight(
+        plan=plan,
+        selection=selection,
+        variants=variants,
+        mapping_actions=mapping_actions,
+        resource_actions=resource_actions,
+        steps=(
+            {"name": "snapshot", "status": "completed"},
+            {"name": "analyze", "status": "completed"},
+            {"name": "extract", "status": "completed"},
+            {"name": "bind", "status": "completed"},
+            {"name": "bake", "status": "completed"},
+            {"name": "assemble", "status": "completed"},
+            {"name": "validate", "status": "completed"},
+            {"name": "write", "status": "not_started"},
+        ),
+        blocking_errors=blocking,
+        warnings=warnings,
+    )
+
+
 def apply_plan(
     plan: PmxOperationPlan,
     *,
@@ -6155,6 +6980,8 @@ __all__ = [
     "PmxOperationChoiceRequirement",
     "PmxOperationSelectionRequest",
     "PmxOperationSelection",
+    "PmxOperationVariantPreflight",
+    "PmxOperationPreflight",
     "PmxOperationPlan",
     "PmxWorkspaceSnapshot",
     "PmxWorkspace",
@@ -6177,5 +7004,6 @@ __all__ = [
     "plan_pmx_operation",
     "edit_pmx_operation_candidate",
     "select_pmx_operation_candidates",
+    "preflight_pmx_operation",
     "apply_plan",
 ]
