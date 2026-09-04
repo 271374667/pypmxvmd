@@ -20,7 +20,7 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from enum import Enum
 from numbers import Real
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Iterable, Literal, Mapping, Sequence, TypeAlias, cast
 
 from pypmxvmd.common.models.pmx import (
@@ -663,6 +663,7 @@ class PmxResourcePolicy:
     texture_path_conflict: str = "rename_and_report"
     materials: str = "append"
     display_frames: str = "merge_named"
+    external_assets: str = "report_paths_only"
 
     def __post_init__(self) -> None:
         if self.textures not in {"deduplicate_exact", "append", "error"}:
@@ -673,6 +674,10 @@ class PmxResourcePolicy:
             raise ValueError("materials must be append or error")
         if self.display_frames not in {"merge_named", "append", "drop"}:
             raise ValueError("invalid display_frames policy")
+        if self.external_assets not in {"report_paths_only", "copy_referenced"}:
+            raise ValueError(
+                "external_assets must be report_paths_only or copy_referenced"
+            )
 
     def to_dict(self) -> dict[str, Any]:
         return _json(asdict(self))
@@ -5563,6 +5568,8 @@ def _part_policy_candidates(
     guards: tuple[PmxOperationSourceGuard, ...],
     snapshots_by_role: Mapping[str, PmxInputSnapshot],
     options: Mapping[str, Any],
+    *,
+    copy_output_available: bool = False,
 ) -> list[PmxOperationCandidate]:
     source = snapshots_by_role.get("source")
     count_preconditions = (
@@ -5602,6 +5609,28 @@ def _part_policy_candidates(
     )
     removal = _operation_removal_policy(options)
     has_target_cleanup = bool(removal.target_materials)
+    source_path = source.path if source is not None else None
+    target_path = target.path if target is not None else None
+    asset_roots = options.get("asset_roots", {})
+    explicit_roots = asset_roots if isinstance(asset_roots, Mapping) else {}
+    source_root_available = source_path is not None or isinstance(
+        explicit_roots.get("source"), (str, Path)
+    )
+    target_root_available = target_path is not None or isinstance(
+        explicit_roots.get("target"), (str, Path)
+    )
+    copy_available = bool(
+        copy_output_available and source_root_available and target_root_available
+    )
+    copy_status = "proposed" if copy_available else "blocked"
+    copy_blocked_reason = (
+        None
+        if copy_status == "proposed"
+        else "copy_referenced requires file-backed source/target inputs and a "
+        "planned output"
+    )
+    report_status = "proposed"
+    report_blocked_reason = None
     result = [
         _operation_candidate(
             candidate_id="weight-transfer:part:preserve-source-layout",
@@ -5761,8 +5790,8 @@ def _part_policy_candidates(
             candidate_id="resource-assets:part:report-paths",
             category="resource_assets",
             choice_group="resource_assets:part",
-            status="proposed",
-            confidence="high",
+            status=report_status,
+            confidence="high" if report_status == "proposed" else "none",
             guards=guards,
             preconditions=count_preconditions,
             field_path="resource_assets.part.mode",
@@ -5777,13 +5806,14 @@ def _part_policy_candidates(
                     confidence="exact",
                 ),
             ),
+            blocked_reason=report_blocked_reason,
         ),
         _operation_candidate(
             candidate_id="resource-assets:part:copy-referenced",
             category="resource_assets",
             choice_group="resource_assets:part",
-            status="blocked",
-            confidence="low",
+            status=copy_status,
+            confidence="medium" if copy_status == "proposed" else "none",
             guards=guards,
             preconditions=count_preconditions,
             field_path="resource_assets.part.mode",
@@ -5796,11 +5826,12 @@ def _part_policy_candidates(
             evidence=(
                 PmxEvidence(
                     "local_copy_only",
-                    "external asset copying currently exists only in a local script",
-                    confidence="inferred",
+                    "preflight audits file-backed texture sources and plans isolated "
+                    "copies without reading or writing PMX inputs",
+                    confidence="exact",
                 ),
             ),
-            blocked_reason="external asset copying is not a public plan action",
+            blocked_reason=copy_blocked_reason,
         ),
         _operation_candidate(
             candidate_id="geometry-fit:part:none",
@@ -5953,6 +5984,7 @@ def plan_pmx_operation(
     """
     if not operation:
         raise ValueError("operation is required")
+    _operation_resource_assets_mode(options)
     snapshots: list[PmxInputSnapshot] = []
     snapshots_by_role: dict[str, PmxInputSnapshot] = {}
     models: dict[str, PmxModel] = {}
@@ -5983,7 +6015,11 @@ def plan_pmx_operation(
                 )
                 for item in blocking_missing
             ]
-            blocking.extend(blocking_missing)
+            # Missing assets are evaluated against the selected resource
+            # strategy during preflight.  Keeping them as warnings here lets
+            # callers choose report-only without making an unrelated cleanup
+            # or geometry candidate impossible to select.
+            warnings.extend(blocking_missing)
     normalized = {
         "operation": operation,
         "inputs": {
@@ -6052,6 +6088,7 @@ def plan_pmx_operation(
                 _operation_source_guards(snapshots_by_role),
                 snapshots_by_role,
                 options,
+                copy_output_available=workspace is not None,
             )
         )
         operation_candidates, choice_requirements = _finalize_operation_choices(
@@ -6337,7 +6374,7 @@ def _validate_operation_candidate_semantics(
         if edit.after != "keep_source_and_target":
             raise PmxPlanError("unsupported selected physics strategy")
     elif candidate.category == "resource_assets":
-        if edit.after != "report_paths_only":
+        if edit.after not in {"report_paths_only", "copy_referenced"}:
             raise PmxPlanError("unsupported selected resource-assets strategy")
     elif candidate.category == "geometry_fit":
         if edit.after not in {"none", "surface_envelope"}:
@@ -6724,6 +6761,28 @@ def _operation_target_cleanup_mode(
     return edit.after
 
 
+def _operation_resource_assets_selection(
+    selection: PmxOperationSelection,
+) -> str:
+    """Return the explicitly selected external-asset strategy."""
+    selected = tuple(
+        candidate
+        for candidate in selection.selected_candidates
+        if candidate.category == "resource_assets"
+    )
+    if len(selected) != 1:
+        raise PmxPlanError(
+            "selected operation must contain exactly one resource-assets strategy"
+        )
+    edit = _single_operation_edit(selected[0])
+    if edit.field_path != "resource_assets.part.mode" or edit.after not in {
+        "report_paths_only",
+        "copy_referenced",
+    }:
+        raise PmxPlanError("unsupported selected resource-assets strategy")
+    return cast(str, edit.after)
+
+
 def _operation_report_sequence_count(
     report: Mapping[str, object],
     field_name: str,
@@ -6813,6 +6872,36 @@ def _operation_policy_value(
     return default
 
 
+def _operation_resource_assets_mode(options: Mapping[str, object]) -> str:
+    """Return the explicit external-asset action for an operation plan.
+
+    Asset copying is deliberately separate from the PMX texture-table merge
+    policy.  Accept the flat ``resource_assets`` option and the nested aliases
+    used by callers serializing a resource policy, while keeping the default
+    report-only behavior.
+    """
+    raw: object = options.get("resource_assets")
+    if raw is None:
+        policy = options.get("resource_policy")
+        if isinstance(policy, PmxResourcePolicy):
+            raw = getattr(policy, "external_assets", None)
+        elif isinstance(policy, Mapping):
+            for key in ("external_assets", "asset_mode", "resource_assets"):
+                if key in policy:
+                    raw = policy[key]
+                    break
+    if raw is None:
+        raw = options.get("asset_mode", options.get("external_assets"))
+    if isinstance(raw, Mapping):
+        raw = raw.get("mode", raw.get("action"))
+    mode = "report_paths_only" if raw is None else str(raw)
+    if mode not in {"report_paths_only", "copy_referenced"}:
+        raise PmxPlanError(
+            "resource_assets must be report_paths_only or copy_referenced"
+        )
+    return mode
+
+
 def _operation_removal_policy(options: Mapping[str, object]) -> PmxRemovalPolicy:
     target_materials = (
         _operation_policy_value(
@@ -6878,6 +6967,7 @@ def _operation_resource_policy(options: Mapping[str, object]) -> PmxResourcePoli
                 options, "resource_policy", "display_frames", "merge_named"
             )
         ),
+        external_assets=_operation_resource_assets_mode(options),
     )
 
 
@@ -6960,6 +7050,491 @@ def _operation_variant_state(
     return {cast(str | int, key): cast(float, value) for key, value in raw.items()}
 
 
+def _normalize_texture_relative_path(value: str) -> str:
+    """Normalize a PMX asset path and reject paths outside an asset root."""
+    if not isinstance(value, str) or not value.strip() or "\x00" in value:
+        raise ValueError("texture path must be a non-empty string")
+    normalized = value.replace("\\", "/")
+    posix = PurePosixPath(normalized)
+    windows = PureWindowsPath(normalized)
+    if (
+        posix.is_absolute()
+        or windows.is_absolute()
+        or bool(windows.drive)
+        or any(part == ".." for part in posix.parts)
+    ):
+        raise ValueError(f"texture path escapes its asset root: {value!r}")
+    if any(part in {"", "."} for part in posix.parts):
+        normalized = "/".join(part for part in posix.parts if part not in {"", "."})
+    if not normalized:
+        raise ValueError("texture path must resolve to a file")
+    return normalized
+
+
+def _resolve_texture_asset(root: Path, relative: str) -> Path:
+    """Resolve an asset beneath ``root`` while enforcing symlink boundaries."""
+    base = root.expanduser().resolve()
+    candidate = (base / Path(relative)).resolve()
+    try:
+        candidate.relative_to(base)
+    except ValueError as exc:
+        raise ValueError(f"texture path escapes asset root: {relative!r}") from exc
+    return candidate
+
+
+def _hash_texture_asset(
+    path: Path,
+    cache: dict[Path, tuple[int, int, str]] | None = None,
+) -> str:
+    """Hash one external asset and reuse a stable stat-keyed result.
+
+    The file is streamed in bounded chunks.  A second stat check rejects a
+    file that changes while it is being hashed instead of producing an
+    untraceable partial-copy decision.
+    """
+    before = path.stat()
+    signature = (before.st_size, before.st_mtime_ns)
+    if cache is not None:
+        cached = cache.get(path)
+        if cached is not None and cached[:2] == signature:
+            return cached[2]
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    after = path.stat()
+    after_signature = (after.st_size, after.st_mtime_ns)
+    if after_signature != signature:
+        raise OSError(f"texture asset changed while hashing: {path}")
+    result = digest.hexdigest()
+    if cache is not None:
+        cache[path] = (*after_signature, result)
+    return result
+
+
+def _operation_texture_asset_roots(
+    plan: PmxOperationPlan,
+) -> tuple[Path | None, Path | None]:
+    """Resolve source/target asset roots from one immutable operation plan."""
+    source_path: Path | None = None
+    target_path: Path | None = None
+    source_root_override = False
+    target_root_override = False
+    raw_inputs = plan.normalized_spec.get("inputs", {})
+    if isinstance(raw_inputs, Mapping):
+        role_paths = {
+            str(role): Path(snapshot["path"]).resolve()
+            for role, snapshot in raw_inputs.items()
+            if isinstance(snapshot, Mapping) and isinstance(snapshot.get("path"), str)
+        }
+        source_path = role_paths.get("source")
+        target_path = role_paths.get("target")
+    options = plan.normalized_spec.get("options", {})
+    asset_roots = options.get("asset_roots", {}) if isinstance(options, Mapping) else {}
+    if not isinstance(asset_roots, Mapping):
+        raise PmxPlanError("asset_roots option must be a mapping")
+    source_override = asset_roots.get("source")
+    target_override = asset_roots.get("target")
+    if source_override is not None:
+        if not isinstance(source_override, str):
+            raise PmxPlanError("asset_roots.source must be a path string")
+        source_path = Path(source_override).expanduser().resolve()
+        source_root_override = True
+    if target_override is not None:
+        if not isinstance(target_override, str):
+            raise PmxPlanError("asset_roots.target must be a path string")
+        target_path = Path(target_override).expanduser().resolve()
+        target_root_override = True
+    return (
+        source_path
+        if source_root_override
+        else source_path.parent
+        if source_path is not None
+        else None,
+        target_path
+        if target_root_override
+        else target_path.parent
+        if target_path is not None
+        else None,
+    )
+
+
+def _texture_hash_renamed_path(relative: str, source_hash: str) -> str:
+    """Return a deterministic sibling path used to isolate a source asset."""
+    path = PurePosixPath(relative)
+    suffix = path.suffix
+    stem = path.name[: -len(suffix)] if suffix else path.name
+    return str(path.with_name(f"{stem}~{source_hash[:8]}{suffix}"))
+
+
+def _rename_model_texture(model: PmxModel, index: int, path: str) -> None:
+    """Rename one texture-table entry and keep material path mirrors in sync."""
+    if not 0 <= index < len(model.textures):
+        raise PmxPlanError(f"texture index is out of range: {index}")
+    model.textures[index] = path
+    for material in model.materials:
+        for index_name, path_name in (
+            ("texture_index", "texture_path"),
+            ("sphere_texture_index", "sphere_path"),
+            ("toon_texture_index", "toon_path"),
+        ):
+            if getattr(material, index_name, -1) == index:
+                setattr(material, path_name, path)
+
+
+def _operation_texture_asset_audit(
+    model: PmxModel,
+    source: PmxModel,
+    graph: PmxDependencyGraph,
+    plan: PmxOperationPlan,
+    *,
+    variant_key: str,
+    output_path: str | None,
+    mode: str,
+    resource_policy: PmxResourcePolicy,
+    hash_cache: dict[Path, tuple[int, int, str]] | None = None,
+) -> tuple[
+    tuple[Mapping[str, PmxOperationValue], ...], tuple[PmxDiagnostic, ...], bool
+]:
+    """Audit or plan external texture copies for one assembled variant.
+
+    The helper never creates directories or copies assets.  It may rename a
+    texture path on the isolated preflight model when a destination collision
+    is resolved by ``rename_and_report``; the later apply stage owns copying.
+    """
+    actions: list[Mapping[str, PmxOperationValue]] = []
+    diagnostics: list[PmxDiagnostic] = []
+    renamed = False
+    source_root, target_root = _operation_texture_asset_roots(plan)
+    if mode == "copy_referenced" and output_path is None:
+        diagnostics.append(
+            PmxDiagnostic(
+                "error",
+                "texture_copy_requires_output",
+                "copy_referenced requires a planned PMX output path",
+                "planned_outputs",
+                action_required=True,
+            )
+        )
+    selected_source_paths: set[str] = set()
+    for index in graph.selected.get("texture", ()):
+        if 0 <= index < len(source.textures):
+            try:
+                selected_source_paths.add(
+                    _normalize_texture_relative_path(source.textures[index])
+                )
+            except ValueError:
+                continue
+    destination_root = Path(output_path).resolve().parent if output_path else None
+    if mode == "copy_referenced" and destination_root is not None:
+        for role, root in (("source", source_root), ("target", target_root)):
+            if root is None:
+                continue
+            try:
+                destination_root.relative_to(root)
+            except ValueError:
+                continue
+            diagnostics.append(
+                PmxDiagnostic(
+                    "error",
+                    "texture_copy_output_inside_asset_root",
+                    f"planned texture output directory is inside {role} asset root: "
+                    f"{destination_root}",
+                    f"planned_outputs[{variant_key}]",
+                    action_required=True,
+                )
+            )
+
+    for texture_index, raw_path in enumerate(model.textures):
+        try:
+            relative = _normalize_texture_relative_path(raw_path)
+        except ValueError as exc:
+            diagnostics.append(
+                PmxDiagnostic(
+                    "error",
+                    "texture_asset_boundary",
+                    str(exc),
+                    f"textures[{texture_index}]",
+                    action_required=True,
+                )
+            )
+            actions.append(
+                {
+                    "stage": "assets",
+                    "variant_key": variant_key,
+                    "kind": "texture",
+                    "texture_index": texture_index,
+                    "relative_path": raw_path,
+                    "decision": "boundary_rejected",
+                }
+            )
+            continue
+
+        original_relative = relative
+        preferred_role = "source" if relative in selected_source_paths else "target"
+        roots = (("source", source_root), ("target", target_root))
+        roots = tuple(
+            sorted(roots, key=lambda item: 0 if item[0] == preferred_role else 1)
+        )
+        candidates: list[tuple[str, Path, bool]] = []
+        for role, root in roots:
+            if root is None:
+                continue
+            try:
+                resolved = _resolve_texture_asset(root, relative)
+            except ValueError as exc:
+                diagnostics.append(
+                    PmxDiagnostic(
+                        "error",
+                        "texture_asset_boundary",
+                        str(exc),
+                        f"textures[{texture_index}]",
+                        action_required=True,
+                    )
+                )
+                continue
+            candidates.append((role, resolved, resolved.is_file()))
+
+        preferred = next(
+            (item for item in candidates if item[0] == preferred_role), None
+        )
+        alternate = next(
+            (item for item in candidates if item[0] != preferred_role), None
+        )
+        preferred_file = preferred[1] if preferred and preferred[2] else None
+        alternate_file = alternate[1] if alternate and alternate[2] else None
+        effective = preferred if preferred_file is not None else alternate
+        source_file = effective[1] if effective and effective[2] else None
+        source_role = effective[0] if effective and effective[2] else None
+        fallback_used = preferred_file is None and source_file is not None
+        if fallback_used:
+            diagnostics.append(
+                PmxDiagnostic(
+                    "warning",
+                    "texture_source_fallback",
+                    f"preferred {preferred_role} texture is missing; using "
+                    f"{source_role} asset for {relative}",
+                    f"textures[{texture_index}]",
+                    action_required=True,
+                )
+            )
+        if source_file is None:
+            diagnostics.append(
+                PmxDiagnostic(
+                    "error" if mode == "copy_referenced" else "warning",
+                    "missing_texture_asset",
+                    f"{preferred_role} texture asset does not exist: {relative}",
+                    f"textures[{texture_index}]",
+                    action_required=mode == "copy_referenced",
+                )
+            )
+
+        source_hash: str | None = None
+        source_size: int | None = None
+        alternate_hash: str | None = None
+        destination: Path | None = None
+        destination_exists = False
+        destination_hash: str | None = None
+        decision = "missing"
+        if source_file is not None:
+            source_size = source_file.stat().st_size
+            if mode == "copy_referenced":
+                source_hash = _hash_texture_asset(source_file, hash_cache)
+                if alternate_file is not None:
+                    alternate_hash = _hash_texture_asset(alternate_file, hash_cache)
+                if (
+                    relative in selected_source_paths
+                    and preferred_file is not None
+                    and alternate_file is not None
+                    and alternate_hash != source_hash
+                ):
+                    diagnostics.append(
+                        PmxDiagnostic(
+                            "error",
+                            "texture_source_conflict",
+                            f"source and target assets differ for the same path: "
+                            f"{relative}",
+                            f"textures[{texture_index}]",
+                            action_required=True,
+                        )
+                    )
+                    decision = "source_target_conflict"
+
+            if destination_root is not None:
+                try:
+                    destination = _resolve_texture_asset(destination_root, relative)
+                except ValueError as exc:
+                    diagnostics.append(
+                        PmxDiagnostic(
+                            "error",
+                            "texture_asset_boundary",
+                            str(exc),
+                            f"planned_outputs[{variant_key}].textures[{texture_index}]",
+                            action_required=True,
+                        )
+                    )
+                else:
+                    destination_exists = destination.exists()
+                    if mode == "copy_referenced":
+                        input_asset_paths = {item[1] for item in candidates if item[2]}
+                        if destination in input_asset_paths:
+                            diagnostics.append(
+                                PmxDiagnostic(
+                                    "error",
+                                    "texture_copy_overwrites_input",
+                                    f"destination would overwrite source asset: "
+                                    f"{destination}",
+                                    f"planned_outputs[{variant_key}]",
+                                    action_required=True,
+                                )
+                            )
+                        if destination_exists and not destination.is_file():
+                            decision = "conflict"
+                            diagnostics.append(
+                                PmxDiagnostic(
+                                    "error",
+                                    "texture_destination_conflict",
+                                    f"destination texture path is not a file: "
+                                    f"{destination}",
+                                    f"planned_outputs[{variant_key}]",
+                                    action_required=True,
+                                )
+                            )
+                        elif destination_exists:
+                            destination_hash = _hash_texture_asset(
+                                destination, hash_cache
+                            )
+                            if (
+                                destination_hash == source_hash
+                                and decision != "source_target_conflict"
+                            ):
+                                decision = "already_present"
+                            elif decision != "source_target_conflict":
+                                conflict = resource_policy.texture_path_conflict
+                                if conflict == "error":
+                                    decision = "conflict"
+                                    diagnostics.append(
+                                        PmxDiagnostic(
+                                            "error",
+                                            "texture_destination_conflict",
+                                            "destination texture differs from source: "
+                                            f"{destination}",
+                                            f"planned_outputs[{variant_key}]",
+                                            action_required=True,
+                                        )
+                                    )
+                                elif conflict == "keep":
+                                    decision = "kept"
+                                    diagnostics.append(
+                                        PmxDiagnostic(
+                                            "warning",
+                                            "texture_destination_kept",
+                                            "existing destination retained: "
+                                            f"{destination}",
+                                            f"planned_outputs[{variant_key}]",
+                                            action_required=True,
+                                        )
+                                    )
+                                else:
+                                    if source_hash is None:
+                                        raise PmxPlanError(
+                                            "texture rename requires a source hash"
+                                        )
+                                    renamed_relative = _texture_hash_renamed_path(
+                                        relative, source_hash
+                                    )
+                                    destination = _resolve_texture_asset(
+                                        destination_root, renamed_relative
+                                    )
+                                    destination_exists = destination.exists()
+                                    if destination_exists and not destination.is_file():
+                                        decision = "conflict"
+                                        diagnostics.append(
+                                            PmxDiagnostic(
+                                                "error",
+                                                "texture_destination_conflict",
+                                                "renamed texture path is not a file: "
+                                                f"{destination}",
+                                                f"planned_outputs[{variant_key}]",
+                                                action_required=True,
+                                            )
+                                        )
+                                    elif destination_exists:
+                                        destination_hash = _hash_texture_asset(
+                                            destination, hash_cache
+                                        )
+                                        if destination_hash == source_hash:
+                                            decision = "already_present"
+                                        else:
+                                            decision = "conflict"
+                                            diagnostics.append(
+                                                PmxDiagnostic(
+                                                    "error",
+                                                    "texture_destination_conflict",
+                                                    "renamed destination texture "
+                                                    "differs from source: "
+                                                    f"{destination}",
+                                                    f"planned_outputs[{variant_key}]",
+                                                    action_required=True,
+                                                )
+                                            )
+                                    else:
+                                        decision = "renamed"
+                                    if decision in {"renamed", "already_present"}:
+                                        _rename_model_texture(
+                                            model, texture_index, renamed_relative
+                                        )
+                                        relative = renamed_relative
+                                        renamed = True
+            if mode == "copy_referenced" and decision == "missing":
+                decision = "copy"
+            elif mode == "report_paths_only" and source_file is not None:
+                decision = "report"
+
+        actions.append(
+            {
+                "stage": "assets",
+                "variant_key": variant_key,
+                "kind": "texture",
+                "texture_index": texture_index,
+                "relative_path": relative,
+                "original_relative_path": original_relative,
+                "preferred_role": preferred_role,
+                "preferred_path": str(preferred[1]) if preferred else None,
+                "preferred_exists": preferred_file is not None,
+                "fallback_used": fallback_used,
+                "source_role": source_role,
+                "source_path": str(source_file) if source_file else None,
+                "source_exists": source_file is not None,
+                "source_size": source_size,
+                "source_sha256": source_hash,
+                "alternate_path": str(alternate[1]) if alternate else None,
+                "alternate_exists": alternate_file is not None,
+                "alternate_sha256": alternate_hash,
+                "destination_path": str(destination) if destination else None,
+                "destination_exists": destination_exists,
+                "destination_sha256": destination_hash,
+                "decision": decision,
+                "action": (
+                    "report_paths_only" if mode == "report_paths_only" else decision
+                ),
+                "conflict_policy": resource_policy.texture_path_conflict,
+            }
+        )
+
+    if mode == "copy_referenced" and (source_root is None or target_root is None):
+        diagnostics.append(
+            PmxDiagnostic(
+                "error",
+                "texture_copy_requires_file_inputs",
+                "copy_referenced requires file-backed source and target inputs",
+                "inputs",
+                action_required=True,
+            )
+        )
+    return tuple(actions), tuple(diagnostics), renamed
+
+
 def preflight_pmx_operation(
     plan: PmxOperationPlan,
     selection: PmxOperationSelection,
@@ -6986,9 +7561,9 @@ def preflight_pmx_operation(
     Note:
         This function never creates directories or writes PMX files. Target
         cleanup runs only when its independent candidate is explicitly
-        selected; external texture copying remains a separate report-only
-        strategy. Weighted rest-pose transfer likewise runs only when its
-        independent candidate is selected.
+        selected; external texture copying is a separate preflight-only
+        strategy and never copies files here. Weighted rest-pose transfer
+        likewise runs only when its independent candidate is selected.
     """
     if not isinstance(plan, PmxOperationPlan):
         raise TypeError("plan must be PmxOperationPlan")
@@ -7022,6 +7597,7 @@ def preflight_pmx_operation(
     blocking.extend(_operation_output_diagnostics(plan, options))
     removal = _operation_removal_policy(options)
     target_cleanup_mode = _operation_target_cleanup_mode(selection)
+    resource_assets_mode = _operation_resource_assets_selection(selection)
     if (
         target_cleanup_mode == "remove_target_dedicated"
         and not removal.target_materials
@@ -7064,6 +7640,7 @@ def preflight_pmx_operation(
     mapping_actions: list[Mapping[str, PmxOperationValue]] = []
     resource_actions: list[Mapping[str, PmxOperationValue]] = []
     weight_transfer_actions: list[Mapping[str, object]] = []
+    texture_hash_cache: dict[Path, tuple[int, int, str]] = {}
     warnings = list(plan.warnings)
     try:
         dependency_policy = str(options.get("dependency_policy", "closed"))
@@ -7183,6 +7760,7 @@ def preflight_pmx_operation(
                 }
             )
         resource = _operation_resource_policy(options)
+        resource = replace(resource, external_assets=resource_assets_mode)
         resource_actions.extend(
             {
                 "stage": "assemble_policy",
@@ -7195,6 +7773,7 @@ def preflight_pmx_operation(
                 "texture_path_conflict",
                 "materials",
                 "display_frames",
+                "external_assets",
             )
         )
         resource_actions.append(
@@ -7252,16 +7831,39 @@ def preflight_pmx_operation(
                 ),
             )
             verified = _strict_model_roundtrip(assembled.model)
+            variant_key = _variant_candidate_key(index, name)
+            asset_actions, asset_diagnostics, asset_renamed = (
+                _operation_texture_asset_audit(
+                    verified,
+                    source,
+                    graph,
+                    plan,
+                    variant_key=variant_key,
+                    output_path=_operation_variant_output_path(plan, index),
+                    mode=resource_assets_mode,
+                    resource_policy=resource,
+                    hash_cache=texture_hash_cache,
+                )
+            )
+            if asset_diagnostics:
+                blocking.extend(
+                    item for item in asset_diagnostics if item.severity == "error"
+                )
+                warnings.extend(
+                    item for item in asset_diagnostics if item.severity != "error"
+                )
+            if asset_renamed:
+                verified = _strict_model_roundtrip(verified)
             after_counts = _counts(verified)
             deltas = {
                 kind: after_counts[kind] - target_counts[kind]
                 for kind in sorted(after_counts)
             }
-            variant_key = _variant_candidate_key(index, name)
             cleanup_report = cast(
                 Mapping[str, object], assembled.report.get("removal_report", {})
             )
             variant_actions = (
+                *asset_actions,
                 {
                     "stage": "target_cleanup",
                     "action": target_cleanup_mode,
@@ -7316,7 +7918,7 @@ def preflight_pmx_operation(
                     for kind, index_mapping in assembled.mapping.items()
                 },
             }
-            variant_diagnostics = tuple(baked.diagnostics)
+            variant_diagnostics = tuple(baked.diagnostics) + tuple(asset_diagnostics)
             if fitted is not None:
                 variant_diagnostics = (
                     *variant_diagnostics,
@@ -7345,7 +7947,7 @@ def preflight_pmx_operation(
                     },
                 )
             )
-    except (PmxError, TypeError, ValueError) as exc:
+    except (OSError, PmxError, TypeError, ValueError) as exc:
         blocking_error = PmxDiagnostic(
             "error",
             "operation_preflight_failed",
@@ -7372,7 +7974,7 @@ def preflight_pmx_operation(
         {
             "stage": "assets",
             "kind": "texture",
-            "action": "report_paths_only",
+            "action": resource_assets_mode,
             "count": len(extracted.model.textures),
         }
     )

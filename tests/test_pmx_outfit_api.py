@@ -789,6 +789,401 @@ def test_operation_preflight_executes_selected_target_cleanup_and_rejects_stale_
         )
 
 
+def _asset_models(
+    source_path: Path,
+    target_path: Path,
+    *,
+    source_texture: str = "cloth.png",
+    target_texture: str | None = None,
+) -> tuple[PmxModel, PmxModel]:
+    source = _model()
+    target = _model()
+    source.textures = [source_texture]
+    source.materials[0].texture_index = 0
+    source.materials[0].texture_path = source_texture
+    if target_texture is not None:
+        target.textures = [target_texture]
+        target.materials[0].texture_index = 0
+        target.materials[0].texture_path = target_texture
+    pypmxvmd.save_pmx(source, source_path)
+    pypmxvmd.save_pmx(target, target_path)
+    return source, target
+
+
+def _asset_selection(
+    plan: pypmxvmd.PmxOperationPlan,
+    source_path: Path,
+    target_path: Path,
+) -> pypmxvmd.PmxOperationSelection:
+    selected = list(_one_proposed_candidate_per_group(plan))
+    asset = next(
+        item
+        for item in plan.candidates
+        if item.category == "resource_assets"
+        and item.edits[0].after == "copy_referenced"
+    )
+    selected = [
+        asset if item.choice_group == asset.choice_group else item for item in selected
+    ]
+    return pypmxvmd.select_pmx_operation_candidates(
+        plan,
+        pypmxvmd.PmxOperationSelectionRequest(plan.plan_id, tuple(selected)),
+        inputs={"source": source_path, "target": target_path},
+    )
+
+
+def _asset_plan(
+    source_path: Path,
+    target_path: Path,
+    workspace: PmxWorkspace,
+    *,
+    resource_policy: pypmxvmd.PmxResourcePolicy | None = None,
+) -> pypmxvmd.PmxOperationPlan:
+    return plan_pmx_operation(
+        operation="assemble_variants",
+        inputs={"source": source_path, "target": target_path},
+        selection=PmxPartSelection(material_names=("上衣",)),
+        variants=({"name": "asset-variant", "mode": "static"},),
+        workspace=workspace,
+        resource_assets="copy_referenced",
+        resource_policy=resource_policy,
+    )
+
+
+def test_operation_preflight_plans_external_texture_copy_without_writing(
+    tmp_path: Path,
+):
+    source_dir = tmp_path / "source"
+    target_dir = tmp_path / "target"
+    source_dir.mkdir()
+    target_dir.mkdir()
+    source_path = source_dir / "source.pmx"
+    target_path = target_dir / "target.pmx"
+    _asset_models(source_path, target_path)
+    (source_dir / "cloth.png").write_bytes(b"cloth")
+    workspace = PmxWorkspace(tmp_path / "workspace")
+    plan = _asset_plan(source_path, target_path, workspace)
+    selection = _asset_selection(plan, source_path, target_path)
+
+    result = pypmxvmd.preflight_pmx_operation(
+        plan,
+        selection,
+        inputs={"source": source_path, "target": target_path},
+    )
+
+    assert result.ready
+    assets = [
+        item
+        for item in result.resource_actions
+        if item.get("stage") == "assets" and "texture_index" in item
+    ]
+    assert len(assets) == 1
+    assert assets[0]["decision"] == "copy"
+    assert assets[0]["source_role"] == "source"
+    assert assets[0]["source_sha256"]
+    assert not (workspace.root / "data/outputs/cloth.png").exists()
+
+
+def test_operation_preflight_texture_missing_and_boundary_fail_closed(
+    tmp_path: Path,
+):
+    source_dir = tmp_path / "source"
+    target_dir = tmp_path / "target"
+    source_dir.mkdir()
+    target_dir.mkdir()
+    source_path = source_dir / "source.pmx"
+    target_path = target_dir / "target.pmx"
+    _asset_models(source_path, target_path, source_texture="missing.png")
+    workspace = PmxWorkspace(tmp_path / "missing-workspace")
+    plan = _asset_plan(source_path, target_path, workspace)
+    selection = _asset_selection(plan, source_path, target_path)
+    missing = pypmxvmd.preflight_pmx_operation(
+        plan,
+        selection,
+        inputs={"source": source_path, "target": target_path},
+    )
+    assert not missing.ready
+    assert any(item.code == "missing_texture_asset" for item in missing.blocking_errors)
+
+    boundary_source = _model()
+    boundary_target = _model()
+    boundary_source.textures = ["../escape.png"]
+    boundary_source.materials[0].texture_index = 0
+    boundary_source.materials[0].texture_path = "../escape.png"
+    boundary_source_path = source_dir / "boundary-source.pmx"
+    boundary_target_path = target_dir / "boundary-target.pmx"
+    pypmxvmd.save_pmx(boundary_source, boundary_source_path)
+    pypmxvmd.save_pmx(boundary_target, boundary_target_path)
+    boundary_plan = _asset_plan(boundary_source_path, boundary_target_path, workspace)
+    boundary_selection = _asset_selection(
+        boundary_plan, boundary_source_path, boundary_target_path
+    )
+    boundary = pypmxvmd.preflight_pmx_operation(
+        boundary_plan,
+        boundary_selection,
+        inputs={"source": boundary_source_path, "target": boundary_target_path},
+    )
+    assert not boundary.ready
+    assert any(
+        item.code == "texture_asset_boundary" for item in boundary.blocking_errors
+    )
+
+
+@pytest.mark.parametrize(
+    ("conflict_policy", "ready", "decision"),
+    [
+        ("error", False, "conflict"),
+        ("rename_and_report", True, "renamed"),
+    ],
+)
+def test_operation_preflight_texture_destination_conflict_policy(
+    tmp_path: Path,
+    conflict_policy: str,
+    ready: bool,
+    decision: str,
+):
+    source_dir = tmp_path / "source"
+    target_dir = tmp_path / "target"
+    source_dir.mkdir()
+    target_dir.mkdir()
+    source_path = source_dir / "source.pmx"
+    target_path = target_dir / "target.pmx"
+    _asset_models(source_path, target_path)
+    (source_dir / "cloth.png").write_bytes(b"source")
+    workspace = PmxWorkspace(tmp_path / "workspace")
+    (workspace.root / "data/outputs/cloth.png").write_bytes(b"different")
+    plan = _asset_plan(
+        source_path,
+        target_path,
+        workspace,
+        resource_policy=pypmxvmd.PmxResourcePolicy(
+            texture_path_conflict=conflict_policy
+        ),
+    )
+    selection = _asset_selection(plan, source_path, target_path)
+    result = pypmxvmd.preflight_pmx_operation(
+        plan,
+        selection,
+        inputs={"source": source_path, "target": target_path},
+    )
+    assert result.ready is ready
+    assets = [
+        item
+        for item in result.resource_actions
+        if item.get("stage") == "assets" and "texture_index" in item
+    ]
+    assert assets[0]["decision"] == decision
+    if not ready:
+        assert any(
+            item.code == "texture_destination_conflict"
+            for item in result.blocking_errors
+        )
+    else:
+        assert result.variants[0].model.textures == ["cloth~41cf6794.png"]
+
+
+def test_operation_preflight_rejects_different_source_target_texture_content(
+    tmp_path: Path,
+):
+    source_dir = tmp_path / "source"
+    target_dir = tmp_path / "target"
+    source_dir.mkdir()
+    target_dir.mkdir()
+    source_path = tmp_path / "source.pmx"
+    target_path = tmp_path / "target.pmx"
+    _asset_models(
+        source_path,
+        target_path,
+        source_texture="shared.png",
+        target_texture="shared.png",
+    )
+    (source_dir / "shared.png").write_bytes(b"source")
+    (target_dir / "shared.png").write_bytes(b"target")
+    # Keep PMX parents distinct from the explicit asset roots to exercise the
+    # real external-assets layout without copying any source files.
+    workspace = PmxWorkspace(tmp_path / "workspace")
+    plan = _asset_plan(
+        source_path,
+        target_path,
+        workspace,
+    )
+    plan = plan_pmx_operation(
+        operation="assemble_variants",
+        inputs={"source": source_path, "target": target_path},
+        selection=PmxPartSelection(material_names=("上衣",)),
+        variants=({"name": "asset-variant", "mode": "static"},),
+        workspace=workspace,
+        resource_assets="copy_referenced",
+        asset_roots={"source": str(source_dir), "target": str(target_dir)},
+    )
+    selection = _asset_selection(plan, source_path, target_path)
+    result = pypmxvmd.preflight_pmx_operation(
+        plan,
+        selection,
+        inputs={"source": source_path, "target": target_path},
+    )
+    assert not result.ready
+    assert any(
+        item.code == "texture_source_conflict" for item in result.blocking_errors
+    )
+
+
+def test_operation_preflight_rejects_absolute_texture_path(tmp_path: Path):
+    source_dir = tmp_path / "source"
+    target_dir = tmp_path / "target"
+    source_dir.mkdir()
+    target_dir.mkdir()
+    source_path = source_dir / "source.pmx"
+    target_path = target_dir / "target.pmx"
+    _asset_models(source_path, target_path, source_texture="C:/escape.png")
+    workspace = PmxWorkspace(tmp_path / "workspace")
+    plan = _asset_plan(source_path, target_path, workspace)
+    selection = _asset_selection(plan, source_path, target_path)
+
+    result = pypmxvmd.preflight_pmx_operation(
+        plan,
+        selection,
+        inputs={"source": source_path, "target": target_path},
+    )
+
+    assert not result.ready
+    assert any(item.code == "texture_asset_boundary" for item in result.blocking_errors)
+
+
+def test_operation_preflight_rejects_output_inside_input_asset_root(tmp_path: Path):
+    source_dir = tmp_path / "source"
+    target_dir = tmp_path / "target"
+    source_dir.mkdir()
+    target_dir.mkdir()
+    source_path = source_dir / "source.pmx"
+    target_path = target_dir / "target.pmx"
+    _asset_models(source_path, target_path)
+    (source_dir / "cloth.png").write_bytes(b"source")
+    workspace = PmxWorkspace(source_dir / "workspace")
+    plan = _asset_plan(source_path, target_path, workspace)
+    selection = _asset_selection(plan, source_path, target_path)
+
+    result = pypmxvmd.preflight_pmx_operation(
+        plan,
+        selection,
+        inputs={"source": source_path, "target": target_path},
+    )
+
+    assert not result.ready
+    assert any(
+        item.code == "texture_copy_output_inside_asset_root"
+        for item in result.blocking_errors
+    )
+
+
+def test_operation_preflight_reports_directory_destination_conflict(tmp_path: Path):
+    source_dir = tmp_path / "source"
+    target_dir = tmp_path / "target"
+    source_dir.mkdir()
+    target_dir.mkdir()
+    source_path = source_dir / "source.pmx"
+    target_path = target_dir / "target.pmx"
+    _asset_models(source_path, target_path)
+    (source_dir / "cloth.png").write_bytes(b"source")
+    workspace = PmxWorkspace(tmp_path / "workspace")
+    (workspace.root / "data/outputs/cloth.png").mkdir()
+    plan = _asset_plan(source_path, target_path, workspace)
+    selection = _asset_selection(plan, source_path, target_path)
+
+    result = pypmxvmd.preflight_pmx_operation(
+        plan,
+        selection,
+        inputs={"source": source_path, "target": target_path},
+    )
+
+    assert not result.ready
+    assert any(
+        item.code == "texture_destination_conflict" for item in result.blocking_errors
+    )
+    action = next(
+        item
+        for item in result.resource_actions
+        if item.get("stage") == "assets" and "texture_index" in item
+    )
+    assert action["decision"] == "conflict"
+
+
+def test_operation_preflight_reuses_hash_named_destination(tmp_path: Path):
+    source_dir = tmp_path / "source"
+    target_dir = tmp_path / "target"
+    source_dir.mkdir()
+    target_dir.mkdir()
+    source_path = source_dir / "source.pmx"
+    target_path = target_dir / "target.pmx"
+    _asset_models(source_path, target_path)
+    source_asset = source_dir / "cloth.png"
+    source_asset.write_bytes(b"source")
+    workspace = PmxWorkspace(tmp_path / "workspace")
+    (workspace.root / "data/outputs/cloth.png").write_bytes(b"different")
+    (workspace.root / "data/outputs/cloth~41cf6794.png").write_bytes(b"source")
+    plan = _asset_plan(source_path, target_path, workspace)
+    selection = _asset_selection(plan, source_path, target_path)
+
+    result = pypmxvmd.preflight_pmx_operation(
+        plan,
+        selection,
+        inputs={"source": source_path, "target": target_path},
+    )
+
+    assert result.ready
+    action = next(
+        item
+        for item in result.resource_actions
+        if item.get("stage") == "assets" and "texture_index" in item
+    )
+    assert action["decision"] == "already_present"
+    assert action["destination_path"].endswith("cloth~41cf6794.png")
+    assert result.variants[0].model.textures == ["cloth~41cf6794.png"]
+
+
+def test_operation_preflight_hashes_reused_texture_once(tmp_path: Path, monkeypatch):
+    source_dir = tmp_path / "source"
+    target_dir = tmp_path / "target"
+    source_dir.mkdir()
+    target_dir.mkdir()
+    source_path = source_dir / "source.pmx"
+    target_path = target_dir / "target.pmx"
+    _asset_models(source_path, target_path)
+    source_asset = source_dir / "cloth.png"
+    source_asset.write_bytes(b"source")
+    workspace = PmxWorkspace(tmp_path / "workspace")
+    plan = plan_pmx_operation(
+        operation="assemble_variants",
+        inputs={"source": source_path, "target": target_path},
+        selection=PmxPartSelection(material_names=("上衣",)),
+        variants=(
+            {"name": "asset-variant-1", "mode": "static"},
+            {"name": "asset-variant-2", "mode": "static"},
+        ),
+        workspace=workspace,
+        resource_assets="copy_referenced",
+    )
+    selection = _asset_selection(plan, source_path, target_path)
+    original_open = Path.open
+    open_count = 0
+
+    def counted_open(self: Path, *args, **kwargs):
+        nonlocal open_count
+        if self.resolve() == source_asset.resolve():
+            open_count += 1
+        return original_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", counted_open)
+    result = pypmxvmd.preflight_pmx_operation(
+        plan,
+        selection,
+        inputs={"source": source_path, "target": target_path},
+    )
+
+    assert result.ready
+    assert open_count == 1
+
+
 def test_face_selection_reorders_material_ranges_and_reports_face_mapping():
     model = _model()
     model.vertices.extend(
