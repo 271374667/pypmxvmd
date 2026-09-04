@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import struct
 from copy import deepcopy
 from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
@@ -17,9 +18,12 @@ from pypmxvmd.common.models.pmx import (
     PmxBoneIkLink,
     PmxHeader,
     PmxModel,
+    PmxMorph,
+    PmxMorphItemBone,
+    PmxMorphItemGroup,
 )
 from pypmxvmd.common.models.vmd import VmdBoneFrame, VmdHeader, VmdMotion
-from pypmxvmd.common.pmx import propose_pmx_motion_repairs
+from pypmxvmd.common.pmx import MorphType, propose_pmx_motion_repairs
 
 
 def _control_flags(*, ik: bool = False) -> BoneFlags:
@@ -604,6 +608,68 @@ def _path_repair_selection(
     return model_path, motion_path, plan, selection
 
 
+def _group_nested_repair_selection(
+    tmp_path: Path,
+    *,
+    bone_count: int | None = None,
+) -> tuple[
+    Path,
+    Path,
+    pypmxvmd.PmxMotionRepairPlan,
+    pypmxvmd.PmxMotionRepairSelection,
+]:
+    model = _repair_model()
+    if bone_count is not None:
+        while len(model.bones) < bone_count:
+            model.bones.append(PmxBone(name_jp=f"補助{len(model.bones)}"))
+    model.morphs = [
+        PmxMorph(
+            name_jp="骨変形",
+            morph_type=MorphType.BONE,
+            items=[PmxMorphItemBone(0)],
+        ),
+        PmxMorph(
+            name_jp="下位グループ",
+            morph_type=MorphType.GROUP,
+            items=[PmxMorphItemGroup(0, 1.0)],
+        ),
+        PmxMorph(
+            name_jp="上位グループ",
+            morph_type=MorphType.GROUP,
+            items=[PmxMorphItemGroup(0, -1.0)],
+        ),
+    ]
+    model_path = tmp_path / "group-nested-source.pmx"
+    motion_path = tmp_path / "source.vmd"
+    pypmxvmd.save_pmx(model, model_path)
+    pypmxvmd.save_vmd(_repair_motion(), motion_path)
+
+    document = pypmxvmd.load_pmx_document(model_path)
+    span = document.record_span_for("morphs[2]")
+    data = bytearray(document.source_bytes)
+    offset = span.start_offset
+    for _ in range(2):
+        size = struct.unpack_from("<i", data, offset)[0]
+        offset += 4 + size
+    offset += 2 + 4
+    index_format = {1: "<b", 2: "<h", 4: "<i"}[document.model.header.morph_index_size]
+    assert struct.unpack_from(index_format, data, offset)[0] == 0
+    struct.pack_into(index_format, data, offset, 1)
+    model_path.write_bytes(data)
+
+    report = pypmxvmd.diagnose_pmx_motion(model_path, motion_path)
+    plan = pypmxvmd.propose_pmx_motion_repairs(model_path, report)
+    selected = tuple(
+        item for item in plan.candidates if item.category in {"root_chain", "leg_ik"}
+    )
+    selection = pypmxvmd.select_pmx_motion_repairs(
+        model_path,
+        plan,
+        _selection_request(plan, *selected),
+    )
+    return model_path, motion_path, plan, selection
+
+
 def test_apply_creates_verified_root_and_leg_repair_at_new_path(
     tmp_path: Path,
 ) -> None:
@@ -651,6 +717,101 @@ def test_apply_creates_verified_root_and_leg_repair_at_new_path(
     assert hashlib.sha256(motion_path.read_bytes()).hexdigest() == motion_hash
     with pytest.raises(FrozenInstanceError):
         result.output_path = "changed.pmx"  # type: ignore[misc]
+
+
+def test_apply_preserves_existing_group_nested_morph_outside_bone_section(
+    tmp_path: Path,
+) -> None:
+    model_path, motion_path, plan, selection = _group_nested_repair_selection(tmp_path)
+    output_path = tmp_path / "source-preserved.pmx"
+    source_document = pypmxvmd.load_pmx_document(model_path)
+    source_hash = hashlib.sha256(model_path.read_bytes()).hexdigest()
+    motion_hash = hashlib.sha256(motion_path.read_bytes()).hexdigest()
+
+    result = pypmxvmd.apply_pmx_motion_repairs(
+        model_path,
+        plan,
+        selection,
+        pypmxvmd.PmxMotionRepairApplyRequest(
+            selection.selection_id,
+            plan.plan_id,
+            plan.diagnostic_fingerprint,
+            str(output_path),
+        ),
+    )
+
+    output_document = pypmxvmd.load_pmx_document(output_path)
+    source_section = next(
+        item for item in source_document.report.sections if item.name == "bones"
+    )
+    output_section = next(
+        item for item in output_document.report.sections if item.name == "bones"
+    )
+    names = {
+        bone.name_jp: index for index, bone in enumerate(output_document.model.bones)
+    }
+
+    assert result.write_mode == "source-preserved-bone-section"
+    assert result.preserved_source_validation_issues == (
+        "Invalid PMX field morphs[2].items[0].morph_index: "
+        "expected non-group morph target, actual=1",
+    )
+    assert output_document.source_bytes[: source_section.start_offset] == (
+        source_document.source_bytes[: source_section.start_offset]
+    )
+    assert output_document.source_bytes[output_section.end_offset :] == (
+        source_document.source_bytes[source_section.end_offset :]
+    )
+    assert output_document.model.morphs == source_document.model.morphs
+    assert (
+        output_document.model.bones[names["センター"]].parent_index == names["全ての親"]
+    )
+    assert (
+        output_document.model.bones[names["グルーブ"]].parent_index == names["センター"]
+    )
+    assert output_document.model.bones[names["腰"]].parent_index == names["グルーブ"]
+    for side in ("左", "右"):
+        assert (
+            not output_document.model.bones[names[f"{side}足ＩＫ"]]
+            .ik_links[1]
+            .has_limits
+        )
+    with pytest.raises(
+        pypmxvmd.PmxValidationError,
+        match="non-group morph target",
+    ):
+        output_document.model.validate()
+    assert hashlib.sha256(model_path.read_bytes()).hexdigest() == source_hash
+    assert hashlib.sha256(motion_path.read_bytes()).hexdigest() == motion_hash
+
+
+def test_source_preserved_apply_rejects_bone_index_width_change(
+    tmp_path: Path,
+) -> None:
+    model_path, _, plan, selection = _group_nested_repair_selection(
+        tmp_path,
+        bone_count=127,
+    )
+    assert pypmxvmd.load_pmx(model_path).header.bone_index_size == 1
+    output_path = tmp_path / "too-many-bones.pmx"
+
+    with pytest.raises(
+        pypmxvmd.PmxTransactionError,
+        match="wider Bone index",
+    ):
+        pypmxvmd.apply_pmx_motion_repairs(
+            model_path,
+            plan,
+            selection,
+            pypmxvmd.PmxMotionRepairApplyRequest(
+                selection.selection_id,
+                plan.plan_id,
+                plan.diagnostic_fingerprint,
+                str(output_path),
+            ),
+        )
+
+    assert not output_path.exists()
 
 
 def test_apply_returns_explicit_runtime_mapping_without_writing_vmd(

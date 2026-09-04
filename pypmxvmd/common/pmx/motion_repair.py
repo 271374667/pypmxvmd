@@ -12,24 +12,32 @@ import json
 import math
 import os
 import re
+import struct
 import tempfile
 from collections import defaultdict, deque
 from copy import deepcopy
 from dataclasses import dataclass, fields, is_dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, Mapping, TypeAlias
+from typing import Literal, Mapping, TypeAlias
 
-from pypmxvmd.common.models.pmx import BoneFlags, PmxBone, PmxModel
+from pypmxvmd.common.models.pmx import BoneFlags, PmxBone, PmxModel, PmxMorphItemGroup
 from pypmxvmd.common.parsers.pmx_parser import PmxParser
-from pypmxvmd.common.pmx.errors import PmxPlanError, PmxPlanStaleError
+from pypmxvmd.common.pmx.document import PmxDocument, find_semantic_mismatch
+from pypmxvmd.common.pmx.editing import _encode_bone_record
+from pypmxvmd.common.pmx.errors import (
+    PmxPatchError,
+    PmxPlanError,
+    PmxPlanStaleError,
+    PmxTransactionError,
+    PmxValidationError,
+)
 from pypmxvmd.common.pmx.motion_diagnostics import (
     PmxIkChainDiagnostic,
     PmxMotionDiagnosticReport,
     PmxMotionSource,
 )
-
-if TYPE_CHECKING:
-    from pypmxvmd.common.pmx.transaction import PmxEditTransaction
+from pypmxvmd.common.pmx.types import MorphType
+from pypmxvmd.common.pmx.validator import validate_pmx_bone_section, validate_pmx_model
 
 JsonScalar: TypeAlias = str | int | float | bool | None
 JsonValue: TypeAlias = JsonScalar | list["JsonValue"] | dict[str, "JsonValue"]
@@ -38,6 +46,7 @@ RepairCategory: TypeAlias = Literal["root_chain", "name_mapping", "leg_ik"]
 RepairStatus: TypeAlias = Literal["proposed", "blocked", "unrepairable"]
 RepairOperation: TypeAlias = Literal["add", "replace", "remove", "map"]
 RepairConfidence: TypeAlias = Literal["none", "low", "medium", "high"]
+RepairWriteMode: TypeAlias = Literal["canonical", "source-preserved-bone-section"]
 
 SCHEMA_VERSION = "pypmxvmd-motion-repair-plan/v1"
 SELECTION_SCHEMA_VERSION = "pypmxvmd-motion-repair-selection/v1"
@@ -368,7 +377,7 @@ class PmxMotionRepairNameMapping(_RepairValue):
 
 @dataclass(frozen=True, slots=True)
 class PmxMotionRepairApplyResult(_RepairValue):
-    """Describe a verified canonical PMX output and its structured changes.
+    """Describe a verified PMX output and its structured changes.
 
     Attributes:
         selection_id: Exact selection that authorized the operation.
@@ -378,11 +387,13 @@ class PmxMotionRepairApplyResult(_RepairValue):
         source_pmx_sha256: Hash of the unchanged source PMX snapshot.
         source_vmd_sha256: Hash of the unchanged source VMD snapshot.
         output_path: Resolved path of the newly created PMX.
-        output_sha256: SHA-256 of the verified canonical output bytes.
+        output_sha256: SHA-256 of the verified output bytes.
         output_size: Output size in bytes.
         pmx_edits: Concrete PMX field changes applied transactionally.
         runtime_name_mappings: Explicit mappings returned without VMD writes.
-        write_mode: Canonical PMX encoding mode used by the transaction.
+        preserved_source_validation_issues: Existing non-Bone validation issues
+            retained byte-for-byte in a source-preserved output.
+        write_mode: Canonical or source-preserved Bone-section encoding mode.
         strict_reparse: Whether the exact output bytes passed strict reparse.
         source_hashes_verified: Whether both path source hashes were rechecked.
         schema_version: Apply-result JSON schema identifier.
@@ -399,7 +410,8 @@ class PmxMotionRepairApplyResult(_RepairValue):
     output_size: int
     pmx_edits: tuple[PmxMotionRepairAppliedEdit, ...]
     runtime_name_mappings: tuple[PmxMotionRepairNameMapping, ...]
-    write_mode: Literal["canonical"] = "canonical"
+    preserved_source_validation_issues: tuple[str, ...] = ()
+    write_mode: RepairWriteMode = "canonical"
     strict_reparse: bool = True
     source_hashes_verified: bool = True
     schema_version: str = APPLY_SCHEMA_VERSION
@@ -1571,7 +1583,7 @@ def _apply_bone_flags(value: RepairValue, field_path: str) -> BoneFlags:
 
 
 def _apply_root_candidate(
-    transaction: PmxEditTransaction,
+    model: PmxModel,
     plan: PmxMotionRepairPlan,
     candidate: PmxMotionRepairCandidate,
 ) -> tuple[PmxMotionRepairAppliedEdit, ...]:
@@ -1603,7 +1615,8 @@ def _apply_root_candidate(
     )
     center_flags_value = edits[f"{center_prefix}.bone_flags"].after
     groove_flags_value = edits[f"{groove_prefix}.bone_flags"].after
-    center_index = transaction.add_bone(
+    center_index = len(model.bones)
+    model.bones.append(
         PmxBone(
             name_jp=center_name,
             position=list(center_position),
@@ -1614,7 +1627,8 @@ def _apply_root_candidate(
             ),
         )
     )
-    groove_index = transaction.add_bone(
+    groove_index = len(model.bones)
+    model.bones.append(
         PmxBone(
             name_jp=groove_name,
             position=list(groove_position),
@@ -1636,7 +1650,7 @@ def _apply_root_candidate(
     branch_match = _BONE_PARENT_PATH.fullmatch(branch_edit.field_path)
     if branch_match is None:
         raise PmxPlanError("root-chain body branch path is invalid")
-    transaction.update_bone(int(branch_match.group(1)), parent_index=groove_index)
+    model.bones[int(branch_match.group(1))].parent_index = groove_index
 
     concrete: list[PmxMotionRepairAppliedEdit] = []
     prefixes = {center_prefix: center_index, groove_prefix: groove_index}
@@ -1668,7 +1682,7 @@ def _apply_root_candidate(
 
 
 def _apply_leg_ik_candidate(
-    transaction: PmxEditTransaction,
+    model: PmxModel,
     candidate: PmxMotionRepairCandidate,
 ) -> tuple[PmxMotionRepairAppliedEdit, ...]:
     matches = []
@@ -1678,12 +1692,12 @@ def _apply_leg_ik_candidate(
             raise PmxPlanError(f"invalid foot-IK edit path: {edit.field_path}")
         matches.append((int(match.group(1)), int(match.group(2)), edit))
     controller_index, link_index, _ = matches[0]
-    links = deepcopy(transaction.model.bones[controller_index].ik_links)
+    links = deepcopy(model.bones[controller_index].ik_links)
     link = links[link_index]
     link.limit_min = None
     link.limit_max = None
     link.has_limits = False
-    transaction.update_bone(controller_index, ik_links=links)
+    model.bones[controller_index].ik_links = links
     return tuple(
         PmxMotionRepairAppliedEdit(
             candidate.candidate_id,
@@ -1734,13 +1748,172 @@ def _publish_new_pmx(target: Path, data: bytes) -> None:
         temporary_path.unlink(missing_ok=True)
 
 
+def _preservable_group_morph_issues(model: PmxModel) -> tuple[str, ...]:
+    """Return source Group Morph violations only when no other issue remains."""
+    try:
+        validate_pmx_model(model)
+    except PmxValidationError as exc:
+        if not (
+            exc.field.startswith("morphs[") and exc.expected == "non-group morph target"
+        ):
+            raise PmxTransactionError(str(exc), field_path=exc.field) from exc
+    else:
+        return ()
+
+    probe = deepcopy(model)
+    non_group_indices = tuple(
+        index
+        for index, morph in enumerate(probe.morphs)
+        if morph.morph_type is not MorphType.GROUP
+    )
+    issues: list[str] = []
+    for morph_index, morph in enumerate(probe.morphs):
+        if morph.morph_type is not MorphType.GROUP:
+            continue
+        for item_index, item in enumerate(morph.items):
+            if not isinstance(item, PmxMorphItemGroup):
+                continue
+            target = item.morph_index
+            if not 0 <= target < len(probe.morphs):
+                continue
+            if probe.morphs[target].morph_type is not MorphType.GROUP:
+                continue
+            field = f"morphs[{morph_index}].items[{item_index}].morph_index"
+            issues.append(
+                str(PmxValidationError(field, "non-group morph target", target))
+            )
+            replacement = next(
+                (index for index in non_group_indices if index != morph_index),
+                None,
+            )
+            if replacement is None:
+                raise PmxTransactionError(
+                    "source Group Morph validation probe has no non-group target",
+                    field_path=field,
+                )
+            item.morph_index = replacement
+
+    if not issues:
+        raise PmxTransactionError(
+            "source validation failed without a preservable Group Morph issue"
+        )
+    try:
+        validate_pmx_model(probe)
+    except PmxValidationError as exc:
+        raise PmxTransactionError(str(exc), field_path=exc.field) from exc
+    return tuple(issues)
+
+
+def _bone_index_capacity(index_size: int) -> int:
+    return {1: 128, 2: 32_768, 4: 2**31}[index_size]
+
+
+def _encode_source_preserved_bones(
+    document: PmxDocument,
+    model: PmxModel,
+) -> bytes:
+    """Rebuild only the Bone section and preserve every other source byte."""
+    baseline = document.model
+    if len(model.bones) < len(baseline.bones):
+        raise PmxTransactionError(
+            "source-preserved Bone repair cannot delete existing Bone records",
+            field_path="bones",
+        )
+    capacity = _bone_index_capacity(baseline.header.bone_index_size)
+    if len(model.bones) > capacity:
+        raise PmxTransactionError(
+            "source-preserved Bone repair would require a wider Bone index",
+            field_path="header.bone_index_size",
+        )
+
+    comparison = deepcopy(model)
+    comparison.bones = deepcopy(baseline.bones)
+    mismatch = find_semantic_mismatch(comparison, baseline)
+    if mismatch is not None:
+        raise PmxTransactionError(
+            f"source-preserved Bone repair changed a non-Bone field: {mismatch}"
+        )
+    try:
+        validate_pmx_bone_section(model, limits=document.limits)
+    except PmxValidationError as exc:
+        raise PmxTransactionError(str(exc), field_path=exc.field) from exc
+
+    section = next(
+        (item for item in document.report.sections if item.name == "bones"),
+        None,
+    )
+    if section is None:
+        raise PmxTransactionError("source document has no complete Bone section")
+    spans = tuple(
+        document.record_span_for(f"bones[{index}]")
+        for index in range(len(baseline.bones))
+    )
+    expected_start = section.start_offset + 4
+    if spans:
+        contiguous = spans[0].start_offset == expected_start
+        contiguous = contiguous and spans[-1].end_offset == section.end_offset
+        contiguous = contiguous and all(
+            left.end_offset == right.start_offset
+            for left, right in zip(spans, spans[1:])
+        )
+    else:
+        contiguous = expected_start == section.end_offset
+    if not contiguous:
+        raise PmxTransactionError(
+            "source document does not expose a contiguous complete Bone section"
+        )
+    encoded_count = struct.unpack_from(
+        "<i", document.source_bytes, section.start_offset
+    )[0]
+    if encoded_count != len(baseline.bones):
+        raise PmxTransactionError("source Bone count does not match tracked records")
+
+    try:
+        bone_bytes = b"".join(
+            _encode_bone_record(bone, baseline.header) for bone in model.bones
+        )
+    except (KeyError, UnicodeEncodeError, struct.error, OverflowError) as exc:
+        raise PmxTransactionError(
+            f"could not encode repaired Bone section: {exc}"
+        ) from exc
+    replacement = struct.pack("<i", len(model.bones)) + bone_bytes
+    output: bytes = (
+        document.source_bytes[: section.start_offset]
+        + replacement
+        + document.source_bytes[section.end_offset :]
+    )
+    if len(output) > document.limits.max_source_bytes:
+        raise PmxTransactionError("repaired PMX exceeds max_source_bytes")
+    try:
+        reparsed = document.strict_reparse(output)
+    except PmxPatchError as exc:
+        raise PmxTransactionError(str(exc)) from exc
+    mismatch = find_semantic_mismatch(reparsed, model)
+    if mismatch is not None:
+        raise PmxTransactionError(
+            f"source-preserved Bone repair changed semantics: {mismatch}"
+        )
+    output_section = next(
+        item for item in reparsed.parse_report.sections if item.name == "bones"
+    )
+    if (
+        output[: section.start_offset] != document.source_bytes[: section.start_offset]
+        or output[output_section.end_offset :]
+        != document.source_bytes[section.end_offset :]
+    ):
+        raise PmxTransactionError(
+            "source-preserved Bone repair changed bytes outside the Bone section"
+        )
+    return output
+
+
 def apply_pmx_motion_repairs(
     model_path: str | Path,
     plan: PmxMotionRepairPlan,
     selection: PmxMotionRepairSelection,
     request: PmxMotionRepairApplyRequest,
 ) -> PmxMotionRepairApplyResult:
-    """Apply one validated selection to a new canonical PMX output.
+    """Apply one validated selection to a new verified PMX output.
 
     Args:
         model_path: Unchanged path-backed PMX source used by diagnosis.
@@ -1749,8 +1922,8 @@ def apply_pmx_motion_repairs(
         request: Selection identities and a new non-existing PMX output path.
 
     Returns:
-        Immutable JSON-serializable output hashes, concrete PMX diffs, and
-        explicit runtime name mappings.
+        Immutable JSON-serializable output hashes, concrete PMX diffs,
+        preserved source issues, and explicit runtime name mappings.
 
     Raises:
         TypeError: Public values or ``model_path`` have the wrong type.
@@ -1797,12 +1970,12 @@ def apply_pmx_motion_repairs(
     target = _validate_apply_output_path(plan, request)
     _revalidate_apply_selection(actual_model_path, plan, selection)
 
-    from pypmxvmd.common.pmx.document import PmxDocument
     from pypmxvmd.common.pmx.transaction import PmxEditTransaction
 
     document = PmxDocument.from_file(actual_model_path)
     if hashlib.sha256(document.source_bytes).hexdigest() != source_pmx_sha256:
         raise PmxPlanStaleError("PMX source changed before apply transaction")
+    preserved_issues = _preservable_group_morph_issues(document.model)
 
     applied_edits: list[PmxMotionRepairAppliedEdit] = []
     name_mappings: list[PmxMotionRepairNameMapping] = []
@@ -1811,23 +1984,33 @@ def apply_pmx_motion_repairs(
         for candidate in selection.selected_candidates:
             if candidate.category == "root_chain":
                 applied_edits.extend(
-                    _apply_root_candidate(transaction, plan, candidate)
+                    _apply_root_candidate(transaction.model, plan, candidate)
                 )
             elif candidate.category == "leg_ik":
-                applied_edits.extend(_apply_leg_ik_candidate(transaction, candidate))
+                applied_edits.extend(
+                    _apply_leg_ik_candidate(transaction.model, candidate)
+                )
             elif candidate.category == "name_mapping":
                 name_mappings.append(_selected_name_mapping(candidate))
             else:
                 raise PmxPlanError(
                     f"unsupported repair category during apply: {candidate.category!r}"
                 )
-        transaction_result = transaction.commit()
+        if preserved_issues:
+            output_bytes = _encode_source_preserved_bones(
+                document,
+                transaction.model,
+            )
+            write_mode: RepairWriteMode = "source-preserved-bone-section"
+        else:
+            output_bytes = transaction.commit().output_bytes
+            write_mode = "canonical"
     except BaseException:
         transaction.rollback()
         raise
 
     _verify_selection_sources(plan)
-    _publish_new_pmx(target, transaction_result.output_bytes)
+    _publish_new_pmx(target, output_bytes)
     try:
         _verify_selection_sources(plan)
     except BaseException:
@@ -1841,10 +2024,12 @@ def apply_pmx_motion_repairs(
         source_pmx_sha256,
         source_vmd_sha256,
         str(target),
-        hashlib.sha256(transaction_result.output_bytes).hexdigest(),
-        len(transaction_result.output_bytes),
+        hashlib.sha256(output_bytes).hexdigest(),
+        len(output_bytes),
         tuple(applied_edits),
         tuple(name_mappings),
+        preserved_issues,
+        write_mode,
     )
 
 

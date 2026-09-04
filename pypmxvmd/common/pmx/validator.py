@@ -212,6 +212,42 @@ class PmxValidator:
         model._validated = True
         return True
 
+    def validate_bone_section(self, model: "PmxModel") -> bool:
+        """Validate Bone records without certifying preserved PMX sections.
+
+        Args:
+            model: Complete parsed model whose Bone section will be rebuilt.
+
+        Returns:
+            True when the header, collection limits, Bone names, Bone payloads,
+            references, and dependency graphs satisfy the PMX contract.
+
+        Raises:
+            PmxValidationError: The Bone section or its encoding context is invalid.
+
+        Note:
+            This partial validator exists for source-backed section replacement.
+            It does not mark the model validated and must not be presented as
+            evidence that preserved non-Bone sections are semantically valid.
+        """
+        from pypmxvmd.common.models.pmx import PmxModel
+
+        if not isinstance(model, PmxModel):
+            _fail("model", "PmxModel", model)
+        self._validate_header(model)
+        self._validate_collections(model)
+        self._validate_bones(model)
+        _check_strings(
+            (
+                (f"bones[{index}].{name}", getattr(bone, name))
+                for index, bone in enumerate(model.bones)
+                for name in ("name_jp", "name_en")
+            ),
+            model.header.text_encoding,
+            self.limits.max_string_bytes,
+        )
+        return True
+
     def _validate_header(self, model: Any) -> None:
         from pypmxvmd.common.models.pmx import PmxHeader
 
@@ -1094,4 +1130,16 @@ def validate_pmx_model(
     return PmxValidator(limits=limits, strict_eof=strict_eof).validate(model)
 
 
-__all__ = ["PmxValidator", "validate_pmx_model"]
+def validate_pmx_bone_section(
+    model: "PmxModel",
+    *,
+    limits: PmxLimits = DEFAULT_PMX_LIMITS,
+) -> bool:
+    """Validate one Bone section for source-backed section replacement.
+
+    This deliberately does not validate or approve preserved non-Bone sections.
+    """
+    return PmxValidator(limits=limits).validate_bone_section(model)
+
+
+__all__ = ["PmxValidator", "validate_pmx_bone_section", "validate_pmx_model"]
