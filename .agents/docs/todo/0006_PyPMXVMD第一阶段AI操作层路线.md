@@ -1,7 +1,7 @@
 # 0006_PyPMXVMD第一阶段 AI 操作层路线
 
 > 状态: 进行中 | 优先级: 最高 | 创建: 2026-09-04 | 完成: -
-> 关联 checkpoint: `.agents/docs/checkpoint/0021_第一阶段多候选推断协议-handoff.md`
+> 关联 checkpoint: `.agents/docs/checkpoint/0022_第一阶段候选选择与应用-handoff.md`
 > 战略依据: `.agents/docs/knowledge/software/0004_三项目战略路线_以PyPMXVMD为主线.md`
 
 ## 背景
@@ -69,3 +69,8 @@ PyPMXVMD 足够成熟之前冻结，Saba 当前只作为独立验证器，不再
   名称映射、IK target/link/limit/parent/append、PMX Display Frame 与 VMD display/IK 开关；
   合成/API 定向 `35 passed`，IK/VMD/parser 扩展集合 `85 passed`。真实输入仅作本地只读
   smoke 且哈希不变；尚未生成修复候选或执行 Saba/MMD 运行时验收。
+- 2026-09-04：完成公开只读 `propose_pmx_motion_repairs()`（`618d820`），以不可变
+  `pypmxvmd-motion-repair-plan/v1` 输出稳定 ID、定性置信度、source guard、前置条件、
+  before/after edit、证据、依赖/冲突和 blocked/unrepairable 原因。根链、显式名称映射、
+  左右脚 IK 限位均为独立候选；名称映射不自动选择目标。合成/API 定向 `43 passed`；
+  四模型真实只读 smoke 与登记结论一致且输入哈希不变。尚未实现选择、apply 或运行时验收。
