@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -154,6 +156,275 @@ def test_workspace_and_plan_require_explicit_confirmation(tmp_path: Path):
     approval = plan.approve(plan.required_confirmations)
     result = apply_plan(plan, approval=approval)
     assert result["plan_id"] == plan.plan_id
+
+
+def _operation_candidate_plan(
+    source: PmxModel,
+    target: PmxModel,
+    *,
+    workspace: PmxWorkspace | None = None,
+) -> pypmxvmd.PmxOperationPlan:
+    return plan_pmx_operation(
+        operation="assemble_variants",
+        inputs={"source": source, "target": target},
+        selection=PmxPartSelection(material_names=("上衣",)),
+        variants=(
+            {"name": "p1", "mode": "static"},
+            {"name": "p2", "mode": "preserve_controls"},
+        ),
+        workspace=workspace,
+    )
+
+
+def _one_proposed_candidate_per_group(
+    plan: pypmxvmd.PmxOperationPlan,
+) -> tuple[pypmxvmd.PmxOperationCandidate, ...]:
+    by_id = {item.candidate_id: item for item in plan.candidates}
+    return tuple(
+        next(
+            by_id[candidate_id]
+            for candidate_id in requirement.candidate_ids
+            if by_id[candidate_id].status == "proposed"
+        )
+        for requirement in plan.choice_requirements
+    )
+
+
+def test_operation_plan_proposes_deterministic_independent_candidates():
+    source = _model()
+    target = _model()
+    target.bones.append(PmxBone(name_jp="センター", name_en="center-copy"))
+
+    first = _operation_candidate_plan(source, target)
+    second = _operation_candidate_plan(source, target)
+
+    assert first.plan_id == second.plan_id
+    assert json.dumps(
+        first.to_dict(), ensure_ascii=False, sort_keys=True
+    ) == json.dumps(second.to_dict(), ensure_ascii=False, sort_keys=True)
+    assert {item.category for item in first.candidates} == {
+        "control_mode",
+        "bone_binding",
+        "weight_transfer",
+        "physics_policy",
+        "resource_assets",
+        "geometry_fit",
+    }
+    control_requirements = [
+        item
+        for item in first.choice_requirements
+        if item.choice_group.startswith("control_mode:")
+    ]
+    assert len(control_requirements) == 2
+    assert all((item.minimum, item.maximum) == (1, 1) for item in control_requirements)
+    bone_candidates = [
+        item
+        for item in first.candidates
+        if item.choice_group == "bone_binding:bone:0" and item.status == "proposed"
+    ]
+    assert {item.edits[0].after for item in bone_candidates} == {0, 1, "append"}
+    assert not first.planned_outputs
+    for public_name in (
+        "PmxOperationCandidate",
+        "PmxOperationChoiceRequirement",
+        "PmxOperationSelectionRequest",
+        "PmxOperationSelection",
+        "edit_pmx_operation_candidate",
+        "select_pmx_operation_candidates",
+    ):
+        assert public_name in pypmxvmd.__all__
+
+
+def test_operation_candidate_edit_and_selection_are_read_only(tmp_path: Path):
+    source = _model()
+    target = _model()
+    target.bones[0].name_jp = "移動親"
+    target.bones[0].name_en = "move"
+    workspace = PmxWorkspace(tmp_path / "候选")
+    plan = _operation_candidate_plan(source, target, workspace=workspace)
+    blocked = next(
+        item
+        for item in plan.candidates
+        if item.candidate_id == "bone-binding:bone:0:explicit"
+    )
+    edited = pypmxvmd.edit_pmx_operation_candidate(
+        blocked,
+        (
+            pypmxvmd.PmxOperationCandidateEditOverride(
+                blocked.edits[0].field_path,
+                0,
+            ),
+        ),
+    )
+    selected = list(_one_proposed_candidate_per_group(plan))
+    selected = [
+        edited if item.choice_group == blocked.choice_group else item
+        for item in selected
+    ]
+    request = pypmxvmd.PmxOperationSelectionRequest(
+        plan.plan_id,
+        tuple(reversed(selected)),
+    )
+
+    result = pypmxvmd.select_pmx_operation_candidates(
+        plan,
+        request,
+        inputs={"source": source, "target": target},
+    )
+
+    assert blocked.edits[0].after is None
+    resolved = next(
+        item
+        for item in result.selected_candidates
+        if item.candidate_id == blocked.candidate_id
+    )
+    assert resolved.status == "proposed"
+    assert resolved.edits[0].after == 0
+    assert result.candidate_ids == tuple(
+        item.candidate_id
+        for item in plan.candidates
+        if item.candidate_id in {requested.candidate_id for requested in selected}
+    )
+    assert all(not Path(item["path"]).exists() for item in plan.planned_outputs)
+    assert not tuple(workspace.root.rglob("*.pmx"))
+
+
+def test_operation_selection_rejects_choice_and_candidate_tampering():
+    source = _model()
+    target = _model()
+    plan = _operation_candidate_plan(source, target)
+    selected = _one_proposed_candidate_per_group(plan)
+    request = pypmxvmd.PmxOperationSelectionRequest(plan.plan_id, selected[:-1])
+    with pytest.raises(PmxPlanError, match="choice group"):
+        pypmxvmd.select_pmx_operation_candidates(
+            plan,
+            request,
+            inputs={"source": source, "target": target},
+        )
+
+    changed_candidate = replace(selected[0], confidence="low")
+    tampered_request = pypmxvmd.PmxOperationSelectionRequest(
+        plan.plan_id,
+        (changed_candidate, *selected[1:]),
+    )
+    with pytest.raises(PmxPlanError, match="protected metadata"):
+        pypmxvmd.select_pmx_operation_candidates(
+            plan,
+            tampered_request,
+            inputs={"source": source, "target": target},
+        )
+
+    changed_plan = replace(
+        plan,
+        candidates=(
+            replace(plan.candidates[0], confidence="low"),
+            *plan.candidates[1:],
+        ),
+    )
+    with pytest.raises(pypmxvmd.PmxPlanStaleError, match="plan content"):
+        pypmxvmd.select_pmx_operation_candidates(
+            changed_plan,
+            pypmxvmd.PmxOperationSelectionRequest(changed_plan.plan_id, selected),
+            inputs={"source": source, "target": target},
+        )
+
+
+def test_operation_selection_checks_dependencies_and_conflicts():
+    source = _model()
+    target = _model()
+    plan = plan_pmx_operation(
+        operation="assemble_variants",
+        inputs={"source": source, "target": target},
+        selection=PmxPartSelection(material_names=("上衣",)),
+        variants=({"name": "p1", "mode": "static"},),
+        surface_fit={"clearance": 0.025},
+    )
+    selected = list(_one_proposed_candidate_per_group(plan))
+    surface = next(
+        item
+        for item in plan.candidates
+        if item.candidate_id == "geometry-fit:part:surface-envelope"
+    )
+    preserve_controls = next(
+        item
+        for item in plan.candidates
+        if item.category == "control_mode"
+        and item.edits[0].after == "preserve_controls"
+    )
+    selected = [
+        surface if item.category == "geometry_fit" else item for item in selected
+    ]
+    conflicting = tuple(
+        preserve_controls if item.category == "control_mode" else item
+        for item in selected
+    )
+    with pytest.raises(PmxPlanError, match="conflicts with"):
+        pypmxvmd.select_pmx_operation_candidates(
+            plan,
+            pypmxvmd.PmxOperationSelectionRequest(plan.plan_id, conflicting),
+            inputs={"source": source, "target": target},
+        )
+
+    blocked_weight = next(
+        item
+        for item in plan.candidates
+        if item.candidate_id == "weight-transfer:part:weighted-bone-rest-pose"
+    )
+    missing_dependency = tuple(
+        blocked_weight if item.category == "weight_transfer" else item
+        for item in selected
+    )
+    with pytest.raises(PmxPlanError, match="missing dependencies"):
+        pypmxvmd.select_pmx_operation_candidates(
+            plan,
+            pypmxvmd.PmxOperationSelectionRequest(
+                plan.plan_id,
+                missing_dependency,
+            ),
+            inputs={"source": source, "target": target},
+        )
+
+
+def test_operation_selection_rejects_stale_in_memory_source():
+    source = _model()
+    target = _model()
+    plan = _operation_candidate_plan(source, target)
+    selected = _one_proposed_candidate_per_group(plan)
+    source.vertices[0].position[0] = 0.25
+
+    with pytest.raises(pypmxvmd.PmxPlanStaleError, match="hash changed"):
+        pypmxvmd.select_pmx_operation_candidates(
+            plan,
+            pypmxvmd.PmxOperationSelectionRequest(plan.plan_id, selected),
+            inputs={"source": source, "target": target},
+        )
+
+
+def test_operation_selection_rechecks_path_source_hashes(tmp_path: Path):
+    source = _model()
+    target = _model()
+    source_path = tmp_path / "source.pmx"
+    target_path = tmp_path / "target.pmx"
+    pypmxvmd.save_pmx(source, source_path)
+    pypmxvmd.save_pmx(target, target_path)
+    plan = plan_pmx_operation(
+        operation="assemble_variants",
+        inputs={"source": source_path, "target": target_path},
+        selection=PmxPartSelection(material_names=("上衣",)),
+        variants=({"name": "p1", "mode": "static"},),
+    )
+    request = pypmxvmd.PmxOperationSelectionRequest(
+        plan.plan_id,
+        _one_proposed_candidate_per_group(plan),
+    )
+
+    result = pypmxvmd.select_pmx_operation_candidates(plan, request)
+
+    assert result.plan_id == plan.plan_id
+    source.vertices[0].position[0] = 0.25
+    pypmxvmd.save_pmx(source, source_path)
+    with pytest.raises(pypmxvmd.PmxPlanStaleError, match="hash changed"):
+        pypmxvmd.select_pmx_operation_candidates(plan, request)
 
 
 def test_face_selection_reorders_material_ranges_and_reports_face_mapping():

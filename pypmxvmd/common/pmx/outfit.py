@@ -16,12 +16,12 @@ import shutil
 import tempfile
 import uuid
 from copy import deepcopy
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from enum import Enum
 from numbers import Real
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Iterable, Literal, Mapping, Sequence, TypeAlias, cast
 
 from pypmxvmd.common.models.pmx import (
     PmxBone,
@@ -51,6 +51,26 @@ from pypmxvmd.common.pmx.errors import (
 from pypmxvmd.common.pmx.types import MorphMaterialOperation, MorphType
 
 SCHEMA_VERSION = "1.0"
+SELECTION_SCHEMA_VERSION = "pypmxvmd-operation-selection/v1"
+
+PmxOperationValue: TypeAlias = (
+    str | int | float | bool | None | tuple[str | int | float | bool | None, ...]
+)
+PmxOperationCategory: TypeAlias = Literal[
+    "control_mode",
+    "bone_binding",
+    "weight_transfer",
+    "physics_policy",
+    "resource_assets",
+    "geometry_fit",
+]
+PmxOperationCandidateStatus: TypeAlias = Literal["proposed", "blocked", "unrepairable"]
+PmxOperationConfidence: TypeAlias = Literal["none", "low", "medium", "high"]
+
+_OPERATION_VARIANT_MODE_PATH = re.compile(r"^variants\[(\d+)\]\.mode$")
+_OPERATION_BONE_BINDING_PATH = re.compile(r"^bone_binding\.bones\[(\d+)\]\.target$")
+_OPERATION_BONE_FIELD_PATH = re.compile(r"^bones\[(\d+)\]\.(name_jp|name_en)$")
+_OPERATION_COUNT_PATH = re.compile(r"^counts\.([a-z_]+)$")
 
 
 def _json(value: Any) -> Any:
@@ -1062,6 +1082,167 @@ class PmxPlanApproval:
 
 
 @dataclass(frozen=True, slots=True)
+class PmxOperationSourceGuard:
+    """Bind an operation candidate to one exact input snapshot."""
+
+    role: str
+    source_id: str
+    sha256: str
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a deterministic JSON-compatible mapping."""
+        return _json(asdict(self))
+
+
+@dataclass(frozen=True, slots=True)
+class PmxOperationPrecondition:
+    """Describe one input or normalized-spec fact required at selection time."""
+
+    role: str
+    field_path: str
+    expected: PmxOperationValue
+    rationale: str
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a deterministic JSON-compatible mapping."""
+        return _json(asdict(self))
+
+
+@dataclass(frozen=True, slots=True)
+class PmxOperationCandidateEdit:
+    """Describe one proposed field value and whether callers may override it."""
+
+    field_path: str
+    before: PmxOperationValue
+    after: PmxOperationValue
+    editable: bool
+    rationale: str
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a deterministic JSON-compatible mapping."""
+        return _json(asdict(self))
+
+
+@dataclass(frozen=True, slots=True)
+class PmxOperationCandidateEditOverride:
+    """Replace only the ``after`` value of one editable candidate field."""
+
+    field_path: str
+    after: PmxOperationValue
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a deterministic JSON-compatible mapping."""
+        return _json(asdict(self))
+
+
+@dataclass(frozen=True, slots=True)
+class PmxOperationCandidate:
+    """Represent one immutable, independently selectable outfit proposal.
+
+    Candidate identity, category, guards, evidence, dependencies, and conflicts
+    are protected metadata. Callers may replace only edit ``after`` values that
+    explicitly declare ``editable=True``.
+    """
+
+    candidate_id: str
+    category: PmxOperationCategory
+    choice_group: str
+    status: PmxOperationCandidateStatus
+    confidence: PmxOperationConfidence
+    source_guards: tuple[PmxOperationSourceGuard, ...]
+    preconditions: tuple[PmxOperationPrecondition, ...]
+    edits: tuple[PmxOperationCandidateEdit, ...]
+    evidence: tuple[PmxEvidence, ...]
+    dependencies: tuple[str, ...] = ()
+    conflicts: tuple[str, ...] = ()
+    blocked_reason: str | None = None
+    unrepairable_reason: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.candidate_id:
+            raise ValueError("candidate_id must not be empty")
+        if not self.choice_group:
+            raise ValueError("choice_group must not be empty")
+        if self.status == "blocked" and not self.blocked_reason:
+            raise ValueError("blocked candidates require blocked_reason")
+        if self.status == "unrepairable" and not self.unrepairable_reason:
+            raise ValueError("unrepairable candidates require unrepairable_reason")
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a deterministic JSON-compatible mapping."""
+        return _json(asdict(self))
+
+
+@dataclass(frozen=True, slots=True)
+class PmxOperationChoiceRequirement:
+    """Set the allowed selection cardinality for one independent choice group."""
+
+    choice_group: str
+    minimum: int
+    maximum: int
+    candidate_ids: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        if not self.choice_group:
+            raise ValueError("choice_group must not be empty")
+        if isinstance(self.minimum, bool) or isinstance(self.maximum, bool):
+            raise ValueError("choice cardinality must use integers")
+        if self.minimum < 0 or self.maximum < self.minimum:
+            raise ValueError("invalid choice cardinality")
+        if len(set(self.candidate_ids)) != len(self.candidate_ids):
+            raise ValueError("choice requirement contains duplicate candidate IDs")
+        if self.maximum > len(self.candidate_ids):
+            raise ValueError("choice maximum exceeds available candidates")
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a deterministic JSON-compatible mapping."""
+        return _json(asdict(self))
+
+
+@dataclass(frozen=True, slots=True)
+class PmxOperationSelectionRequest:
+    """Declare caller-edited candidates selected from one exact operation plan."""
+
+    plan_id: str
+    selected_candidates: tuple[PmxOperationCandidate, ...]
+
+    def __post_init__(self) -> None:
+        if not self.plan_id:
+            raise ValueError("plan_id must not be empty")
+        if not isinstance(self.selected_candidates, tuple) or any(
+            not isinstance(item, PmxOperationCandidate)
+            for item in self.selected_candidates
+        ):
+            raise TypeError(
+                "selected_candidates must be a tuple of PmxOperationCandidate"
+            )
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a deterministic JSON-compatible mapping."""
+        return _json(asdict(self))
+
+
+@dataclass(frozen=True, slots=True)
+class PmxOperationSelection:
+    """Record candidates that passed identity, guard, and choice validation."""
+
+    selection_id: str
+    plan_id: str
+    source_guards: tuple[PmxOperationSourceGuard, ...]
+    selected_candidates: tuple[PmxOperationCandidate, ...]
+    schema_version: str = SELECTION_SCHEMA_VERSION
+
+    @property
+    def candidate_ids(self) -> tuple[str, ...]:
+        """Return selected candidate IDs in deterministic plan order."""
+        return tuple(item.candidate_id for item in self.selected_candidates)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a deterministic JSON-compatible mapping."""
+        return _json(asdict(self))
+
+
+@dataclass(frozen=True, slots=True)
 class PmxOperationPlan:
     operation: str
     plan_id: str
@@ -1078,6 +1259,9 @@ class PmxOperationPlan:
     planned_outputs: tuple[Mapping[str, Any], ...] = ()
     schema_version: str = SCHEMA_VERSION
     library_version: str = ""
+    candidates: tuple[PmxOperationCandidate, ...] = ()
+    choice_requirements: tuple[PmxOperationChoiceRequirement, ...] = ()
+    dry_run: bool = True
 
     @property
     def ready(self) -> bool:
@@ -4571,6 +4755,627 @@ class PmxWorkspace:
         }
 
 
+def _is_operation_value(value: object) -> bool:
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return True
+    return isinstance(value, tuple) and all(
+        item is None or isinstance(item, (str, int, float, bool)) for item in value
+    )
+
+
+def edit_pmx_operation_candidate(
+    candidate: PmxOperationCandidate,
+    overrides: tuple[PmxOperationCandidateEditOverride, ...],
+) -> PmxOperationCandidate:
+    """Create a candidate copy with protected ``after`` overrides.
+
+    Args:
+        candidate: Candidate returned by :func:`plan_pmx_operation`.
+        overrides: Exact editable field paths and replacement values.
+
+    Returns:
+        A new candidate whose identity and protected metadata are unchanged.
+
+    Raises:
+        TypeError: Inputs do not use the public immutable value types.
+        ValueError: A path is unknown, duplicated, protected, or has a mutable value.
+    """
+    if not isinstance(candidate, PmxOperationCandidate):
+        raise TypeError("candidate must be PmxOperationCandidate")
+    if not isinstance(overrides, tuple) or any(
+        not isinstance(item, PmxOperationCandidateEditOverride) for item in overrides
+    ):
+        raise TypeError(
+            "overrides must be a tuple of PmxOperationCandidateEditOverride"
+        )
+    override_map: dict[str, PmxOperationValue] = {}
+    edit_map = {item.field_path: item for item in candidate.edits}
+    if len(edit_map) != len(candidate.edits):
+        raise ValueError("candidate contains duplicate edit paths")
+    for override in overrides:
+        if not override.field_path:
+            raise ValueError("override field_path must not be empty")
+        if override.field_path in override_map:
+            raise ValueError(f"duplicate override field path: {override.field_path}")
+        edit = edit_map.get(override.field_path)
+        if edit is None:
+            raise ValueError(f"unknown candidate edit path: {override.field_path}")
+        if not edit.editable:
+            raise ValueError(f"candidate edit is not editable: {override.field_path}")
+        if not _is_operation_value(override.after):
+            raise ValueError(f"invalid operation value for {override.field_path}")
+        override_map[override.field_path] = override.after
+    edits = tuple(
+        replace(item, after=override_map.get(item.field_path, item.after))
+        for item in candidate.edits
+    )
+    return replace(candidate, edits=edits)
+
+
+def _operation_source_guards(
+    snapshots_by_role: Mapping[str, PmxInputSnapshot],
+) -> tuple[PmxOperationSourceGuard, ...]:
+    return tuple(
+        PmxOperationSourceGuard(role, snapshot.source_id, snapshot.sha256)
+        for role, snapshot in sorted(snapshots_by_role.items())
+    )
+
+
+def _variant_candidate_key(index: int, name: str) -> str:
+    digest = hashlib.sha256(name.encode("utf-8")).hexdigest()[:12]
+    return f"{index}:{digest}"
+
+
+def _operation_candidate(
+    *,
+    candidate_id: str,
+    category: PmxOperationCategory,
+    choice_group: str,
+    status: PmxOperationCandidateStatus,
+    confidence: PmxOperationConfidence,
+    guards: tuple[PmxOperationSourceGuard, ...],
+    preconditions: tuple[PmxOperationPrecondition, ...],
+    field_path: str,
+    before: PmxOperationValue,
+    after: PmxOperationValue,
+    editable: bool,
+    rationale: str,
+    evidence: tuple[PmxEvidence, ...],
+    dependencies: tuple[str, ...] = (),
+    blocked_reason: str | None = None,
+    unrepairable_reason: str | None = None,
+) -> PmxOperationCandidate:
+    return PmxOperationCandidate(
+        candidate_id=candidate_id,
+        category=category,
+        choice_group=choice_group,
+        status=status,
+        confidence=confidence,
+        source_guards=guards,
+        preconditions=preconditions,
+        edits=(
+            PmxOperationCandidateEdit(
+                field_path,
+                before,
+                after,
+                editable,
+                rationale,
+            ),
+        ),
+        evidence=evidence,
+        dependencies=dependencies,
+        blocked_reason=blocked_reason,
+        unrepairable_reason=unrepairable_reason,
+    )
+
+
+def _control_mode_candidates(
+    variants: Sequence[Mapping[str, Any]],
+    guards: tuple[PmxOperationSourceGuard, ...],
+) -> list[PmxOperationCandidate]:
+    values = variants or ({"name": "output", "mode": "static"},)
+    result: list[PmxOperationCandidate] = []
+    for index, variant in enumerate(values):
+        name = str(variant.get("name", f"variant-{index}"))
+        current_mode = str(variant.get("mode", "static"))
+        key = _variant_candidate_key(index, name)
+        choice_group = f"control_mode:variant:{key}"
+        precondition = PmxOperationPrecondition(
+            "spec",
+            f"variants[{index}].mode",
+            current_mode,
+            "the normalized variant specification must remain unchanged",
+        )
+        result.extend(
+            _operation_candidate(
+                candidate_id=f"control-mode:{key}:{mode}",
+                category="control_mode",
+                choice_group=choice_group,
+                status="proposed",
+                confidence="high",
+                guards=guards,
+                preconditions=(precondition,),
+                field_path=f"variants[{index}].mode",
+                before=current_mode,
+                after=mode,
+                editable=False,
+                rationale=f"select {mode} independently for variant {name!r}",
+                evidence=(
+                    PmxEvidence(
+                        "existing_bake_mode",
+                        f"{mode} is implemented by bake_morph_state",
+                        confidence="exact",
+                    ),
+                ),
+            )
+            for mode in ("static", "preserve_controls")
+        )
+    return result
+
+
+def _rank_bone_targets(
+    source_bone: PmxBone,
+    target: PmxModel,
+    explicit_target: int | None,
+) -> tuple[tuple[int, float, str], ...]:
+    if explicit_target is not None:
+        if 0 <= explicit_target < len(target.bones):
+            return ((explicit_target, 1.0, "explicit mapping"),)
+        return ()
+    matches: list[tuple[int, float, str]] = []
+    for target_index, target_bone in enumerate(target.bones):
+        if source_bone.name_jp and source_bone.name_jp == target_bone.name_jp:
+            matches.append((target_index, 1.0, "exact Japanese name"))
+        elif source_bone.name_en and source_bone.name_en == target_bone.name_en:
+            matches.append((target_index, 0.99, "exact English name"))
+        elif source_bone.name_jp and _normalize_name(
+            source_bone.name_jp
+        ) == _normalize_name(target_bone.name_jp):
+            matches.append((target_index, 0.92, "normalized Japanese name"))
+    return tuple(sorted(matches, key=lambda item: (-item[1], item[0])))
+
+
+def _bone_binding_candidates(
+    source: PmxModel,
+    target: PmxModel,
+    analysis: PmxDependencyGraph,
+    suggestion: PmxBoneSuggestion,
+    explicit: Mapping[int, int],
+    guards: tuple[PmxOperationSourceGuard, ...],
+    source_id: str,
+    target_id: str,
+) -> list[PmxOperationCandidate]:
+    result: list[PmxOperationCandidate] = []
+    suggested_by_source = {
+        item.source.index: item
+        for item in suggestion.bindings
+        if item.source.index is not None
+    }
+    for source_index in analysis.bones:
+        source_bone = source.bones[source_index]
+        source_ref = _ref(source, "bone", source_index, source_id)
+        choice_group = f"bone_binding:bone:{source_index}"
+        base_preconditions = (
+            PmxOperationPrecondition(
+                "source",
+                f"bones[{source_index}].name_jp",
+                source_bone.name_jp,
+                "the source Bone identity must remain unchanged",
+            ),
+            PmxOperationPrecondition(
+                "source",
+                f"bones[{source_index}].name_en",
+                source_bone.name_en,
+                "the source Bone identity must remain unchanged",
+            ),
+        )
+        ranked = _rank_bone_targets(
+            source_bone,
+            target,
+            explicit.get(source_index),
+        )
+        suggested = suggested_by_source.get(source_index)
+        for rank, (target_index, score, reason) in enumerate(ranked):
+            target_bone = target.bones[target_index]
+            target_ref = _ref(target, "bone", target_index, target_id)
+            evidence = (
+                PmxEvidence(
+                    "bone_binding_candidate",
+                    reason,
+                    (source_ref, target_ref),
+                    "exact" if score >= 0.99 else "inferred",
+                ),
+            )
+            if suggested is not None and suggested.target == target_ref:
+                evidence = suggested.evidence or evidence
+            result.append(
+                _operation_candidate(
+                    candidate_id=(
+                        f"bone-binding:bone:{source_index}:target:{target_index}:"
+                        f"rank:{rank}"
+                    ),
+                    category="bone_binding",
+                    choice_group=choice_group,
+                    status="proposed",
+                    confidence="high" if score >= 0.99 else "medium",
+                    guards=guards,
+                    preconditions=(
+                        *base_preconditions,
+                        PmxOperationPrecondition(
+                            "target",
+                            f"bones[{target_index}].name_jp",
+                            target_bone.name_jp,
+                            "the proposed target Bone must remain unchanged",
+                        ),
+                        PmxOperationPrecondition(
+                            "target",
+                            f"bones[{target_index}].name_en",
+                            target_bone.name_en,
+                            "the proposed target Bone must remain unchanged",
+                        ),
+                    ),
+                    field_path=f"bone_binding.bones[{source_index}].target",
+                    before=None,
+                    after=target_index,
+                    editable=True,
+                    rationale="bind the source Bone to one explicit target Bone",
+                    evidence=evidence,
+                )
+            )
+        if not ranked:
+            result.append(
+                _operation_candidate(
+                    candidate_id=f"bone-binding:bone:{source_index}:explicit",
+                    category="bone_binding",
+                    choice_group=choice_group,
+                    status="blocked",
+                    confidence="none",
+                    guards=guards,
+                    preconditions=base_preconditions,
+                    field_path=f"bone_binding.bones[{source_index}].target",
+                    before=None,
+                    after=None,
+                    editable=True,
+                    rationale="require the caller to provide one target Bone index",
+                    evidence=(
+                        PmxEvidence(
+                            "unmatched_bone",
+                            "no unique automatic target was available",
+                            (source_ref,),
+                            "ambiguous",
+                        ),
+                    ),
+                    blocked_reason="an explicit target Bone index is required",
+                )
+            )
+        result.append(
+            _operation_candidate(
+                candidate_id=f"bone-binding:bone:{source_index}:append",
+                category="bone_binding",
+                choice_group=choice_group,
+                status="proposed",
+                confidence="medium",
+                guards=guards,
+                preconditions=base_preconditions,
+                field_path=f"bone_binding.bones[{source_index}].target",
+                before=None,
+                after="append",
+                editable=False,
+                rationale="append this dedicated source Bone through existing binding",
+                evidence=(
+                    PmxEvidence(
+                        "existing_append_policy",
+                        "bind_part_to_target supports explicit source Bone append",
+                        (source_ref,),
+                        "exact",
+                    ),
+                ),
+            )
+        )
+        result.append(
+            _operation_candidate(
+                candidate_id=f"bone-binding:bone:{source_index}:drop",
+                category="bone_binding",
+                choice_group=choice_group,
+                status="unrepairable",
+                confidence="none",
+                guards=guards,
+                preconditions=base_preconditions,
+                field_path=f"bone_binding.bones[{source_index}].target",
+                before=None,
+                after="drop",
+                editable=False,
+                rationale=(
+                    "drop a Bone only after proving it has no selected dependency"
+                ),
+                evidence=(
+                    PmxEvidence(
+                        "selected_dependency",
+                        "the dependency graph selected this Bone",
+                        (source_ref,),
+                        "exact",
+                    ),
+                ),
+                unrepairable_reason=(
+                    "a Bone in the selected dependency closure cannot be dropped"
+                ),
+            )
+        )
+    return result
+
+
+def _part_policy_candidates(
+    guards: tuple[PmxOperationSourceGuard, ...],
+    snapshots_by_role: Mapping[str, PmxInputSnapshot],
+    options: Mapping[str, Any],
+) -> list[PmxOperationCandidate]:
+    source = snapshots_by_role.get("source")
+    count_preconditions = (
+        ()
+        if source is None
+        else (
+            PmxOperationPrecondition(
+                "source",
+                "counts.vertex",
+                source.counts.get("vertex", 0),
+                "the selected source geometry snapshot must remain unchanged",
+            ),
+        )
+    )
+    result = [
+        _operation_candidate(
+            candidate_id="weight-transfer:part:preserve-source-layout",
+            category="weight_transfer",
+            choice_group="weight_transfer:part",
+            status="proposed",
+            confidence="high",
+            guards=guards,
+            preconditions=count_preconditions,
+            field_path="weight_transfer.part.mode",
+            before=None,
+            after="preserve_source_weights",
+            editable=False,
+            rationale=(
+                "preserve weight modes and coefficients while remapping Bone indexes"
+            ),
+            evidence=(
+                PmxEvidence(
+                    "existing_weight_binding",
+                    "bind_part_to_target preserves source weight layouts",
+                    confidence="exact",
+                ),
+            ),
+        ),
+        _operation_candidate(
+            candidate_id="weight-transfer:part:weighted-bone-rest-pose",
+            category="weight_transfer",
+            choice_group="weight_transfer:part",
+            status="blocked",
+            confidence="low",
+            guards=guards,
+            preconditions=count_preconditions,
+            field_path="weight_transfer.part.mode",
+            before=None,
+            after="weighted_bone_rest_pose",
+            editable=False,
+            rationale=(
+                "retarget geometry through weighted source/target rest-pose deltas"
+            ),
+            evidence=(
+                PmxEvidence(
+                    "local_script_only",
+                    "weighted rest-pose retargeting is not yet a public operation",
+                    confidence="inferred",
+                ),
+            ),
+            blocked_reason="the weighted rest-pose strategy is not public yet",
+        ),
+        _operation_candidate(
+            candidate_id="physics-policy:part:keep-source-and-target",
+            category="physics_policy",
+            choice_group="physics_policy:part",
+            status="proposed",
+            confidence="high",
+            guards=guards,
+            preconditions=count_preconditions,
+            field_path="physics_policy.part.mode",
+            before=None,
+            after="keep_source_and_target",
+            editable=False,
+            rationale="retain source clothing physics and existing target physics",
+            evidence=(
+                PmxEvidence(
+                    "existing_assembly_policy",
+                    "existing assembly preserves bound source and target physics",
+                    confidence="exact",
+                ),
+            ),
+        ),
+        _operation_candidate(
+            candidate_id="physics-policy:part:remove-target-dedicated",
+            category="physics_policy",
+            choice_group="physics_policy:part",
+            status="blocked",
+            confidence="low",
+            guards=guards,
+            preconditions=count_preconditions,
+            field_path="physics_policy.part.mode",
+            before=None,
+            after="remove_target_dedicated",
+            editable=False,
+            rationale=(
+                "remove only target physics proven to belong to replaced clothing"
+            ),
+            evidence=(
+                PmxEvidence(
+                    "local_cleanup_only",
+                    "the real target cleanup is not represented by this planner",
+                    confidence="inferred",
+                ),
+            ),
+            blocked_reason="target dedicated-physics cleanup needs shared preflight",
+        ),
+        _operation_candidate(
+            candidate_id="resource-assets:part:report-paths",
+            category="resource_assets",
+            choice_group="resource_assets:part",
+            status="proposed",
+            confidence="high",
+            guards=guards,
+            preconditions=count_preconditions,
+            field_path="resource_assets.part.mode",
+            before=None,
+            after="report_paths_only",
+            editable=False,
+            rationale="audit PMX texture paths without copying external assets",
+            evidence=(
+                PmxEvidence(
+                    "existing_resource_inspection",
+                    "inspection reports texture, Toon, and Sphere paths",
+                    confidence="exact",
+                ),
+            ),
+        ),
+        _operation_candidate(
+            candidate_id="resource-assets:part:copy-referenced",
+            category="resource_assets",
+            choice_group="resource_assets:part",
+            status="blocked",
+            confidence="low",
+            guards=guards,
+            preconditions=count_preconditions,
+            field_path="resource_assets.part.mode",
+            before=None,
+            after="copy_referenced",
+            editable=False,
+            rationale=(
+                "copy referenced external textures under an explicit conflict policy"
+            ),
+            evidence=(
+                PmxEvidence(
+                    "local_copy_only",
+                    "external asset copying currently exists only in a local script",
+                    confidence="inferred",
+                ),
+            ),
+            blocked_reason="external asset copying is not a public plan action",
+        ),
+        _operation_candidate(
+            candidate_id="geometry-fit:part:none",
+            category="geometry_fit",
+            choice_group="geometry_fit:part",
+            status="proposed",
+            confidence="high",
+            guards=guards,
+            preconditions=count_preconditions,
+            field_path="geometry_fit.part.mode",
+            before=None,
+            after="none",
+            editable=False,
+            rationale="preserve source geometry without inferred fitting",
+            evidence=(
+                PmxEvidence(
+                    "explicit_no_fit",
+                    "no geometry fit is the side-effect-free default",
+                    confidence="exact",
+                ),
+            ),
+        ),
+    ]
+    has_surface_fit = options.get("surface_fit") is not None
+    result.append(
+        _operation_candidate(
+            candidate_id="geometry-fit:part:surface-envelope",
+            category="geometry_fit",
+            choice_group="geometry_fit:part",
+            status="proposed" if has_surface_fit else "blocked",
+            confidence="medium" if has_surface_fit else "none",
+            guards=guards,
+            preconditions=count_preconditions,
+            field_path="geometry_fit.part.mode",
+            before=None,
+            after="surface_envelope",
+            editable=False,
+            rationale="apply the existing static target point-cloud surface envelope",
+            evidence=(
+                PmxEvidence(
+                    "existing_surface_fit",
+                    "fit_part_to_surface covers static geometry only",
+                    confidence="exact" if has_surface_fit else "inferred",
+                ),
+            ),
+            dependencies=("weight-transfer:part:preserve-source-layout",),
+            blocked_reason=(
+                None if has_surface_fit else "no surface_fit configuration was planned"
+            ),
+        )
+    )
+    return result
+
+
+def _finalize_operation_choices(
+    candidates: Sequence[PmxOperationCandidate],
+) -> tuple[
+    tuple[PmxOperationCandidate, ...],
+    tuple[PmxOperationChoiceRequirement, ...],
+]:
+    groups: dict[str, list[str]] = {}
+    for candidate in candidates:
+        groups.setdefault(candidate.choice_group, []).append(candidate.candidate_id)
+    preserve_control_ids = tuple(
+        item.candidate_id
+        for item in candidates
+        if item.category == "control_mode"
+        and _single_operation_edit(item).after == "preserve_controls"
+    )
+    surface_fit_id = "geometry-fit:part:surface-envelope"
+    finalized = tuple(
+        replace(
+            candidate,
+            conflicts=tuple(
+                dict.fromkeys(
+                    (
+                        *candidate.conflicts,
+                        *(
+                            candidate_id
+                            for candidate_id in groups[candidate.choice_group]
+                            if candidate_id != candidate.candidate_id
+                        ),
+                        *(
+                            preserve_control_ids
+                            if candidate.candidate_id == surface_fit_id
+                            else ()
+                        ),
+                        *(
+                            (surface_fit_id,)
+                            if candidate.candidate_id in preserve_control_ids
+                            else ()
+                        ),
+                    )
+                )
+            ),
+        )
+        for candidate in candidates
+    )
+    requirements = tuple(
+        PmxOperationChoiceRequirement(group, 1, 1, tuple(candidate_ids))
+        for group, candidate_ids in sorted(groups.items())
+    )
+    return finalized, requirements
+
+
+def _operation_plan_id(plan: PmxOperationPlan) -> str:
+    payload = plan.to_dict()
+    payload.pop("plan_id", None)
+    material = json.dumps(
+        payload,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return f"pmx-operation:{hashlib.sha256(material).hexdigest()}"
+
+
 def plan_pmx_operation(
     *,
     operation: str,
@@ -4581,9 +5386,33 @@ def plan_pmx_operation(
     workspace: PmxWorkspace | None = None,
     **options: Any,
 ) -> PmxOperationPlan:
+    """Build a deterministic dry-run plan and independent outfit candidates.
+
+    Args:
+        operation: Supported high-level operation name.
+        inputs: Role-keyed PMX models, documents, or read-only paths.
+        selection: Optional source part selection.
+        variants: Normalized variant mappings used to propose control modes.
+        bone_binding: Optional explicit source-to-target Bone indexes.
+        workspace: Optional isolated workspace used only to plan output paths.
+        **options: Additional JSON-compatible plan options.
+
+    Returns:
+        An immutable operation plan. ``assemble_variants`` plans also contain
+        independent candidates and choice requirements.
+
+    Raises:
+        ValueError: The operation name is empty.
+        PmxInspectionError: An input cannot be read safely.
+
+    Note:
+        Planning and candidate proposal never write a PMX. The legacy
+        :func:`apply_plan` approval path is intentionally unchanged here.
+    """
     if not operation:
         raise ValueError("operation is required")
     snapshots: list[PmxInputSnapshot] = []
+    snapshots_by_role: dict[str, PmxInputSnapshot] = {}
     models: dict[str, PmxModel] = {}
     blocking: list[PmxDiagnostic] = []
     warnings: list[PmxDiagnostic] = []
@@ -4591,6 +5420,7 @@ def plan_pmx_operation(
         model, snapshot = _input_model(value)
         models[role] = model
         snapshots.append(snapshot)
+        snapshots_by_role[role] = snapshot
         inspection = inspect_pmx(
             model if snapshot.path is None else value,
             profile="summary",
@@ -4615,19 +5445,15 @@ def plan_pmx_operation(
     normalized = {
         "operation": operation,
         "inputs": {
-            role: snap.to_dict() for role, snap in zip(sorted(inputs), snapshots)
+            role: snap.to_dict()
+            for role, snap in zip(sorted(inputs), snapshots, strict=True)
         },
         "selection": (selection or PmxPartSelection()).to_dict(),
-        "variants": _json(variants),
+        "variants": _json(variants or ({"name": "output", "mode": "static"},)),
         "options": _json(options),
     }
     if bone_binding:
         normalized["bone_binding"] = dict(sorted(bone_binding.items()))
-    plan_hash = hashlib.sha256(
-        json.dumps(
-            normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-        ).encode()
-    ).hexdigest()[:20]
     if operation not in {
         "assemble_part",
         "assemble_variants",
@@ -4643,9 +5469,48 @@ def plan_pmx_operation(
                 action_required=True,
             )
         )
+    graph: PmxDependencyGraph | None = None
     if selection and "source" in models:
         graph = analyze_part(models["source"], selection=selection)
         blocking.extend(graph.unresolved)
+    operation_candidates: tuple[PmxOperationCandidate, ...] = ()
+    choice_requirements: tuple[PmxOperationChoiceRequirement, ...] = ()
+    mapping_candidates: tuple[PmxBoneCandidate, ...] = ()
+    if operation == "assemble_variants":
+        candidate_values = _control_mode_candidates(
+            variants, _operation_source_guards(snapshots_by_role)
+        )
+        if graph is not None and {"source", "target"}.issubset(models):
+            explicit_binding = bone_binding or {}
+            suggestion = suggest_bone_bindings(
+                inputs["source"],
+                inputs["target"],
+                selection=graph,
+                explicit=explicit_binding,
+            )
+            mapping_candidates = suggestion.bindings
+            candidate_values.extend(
+                _bone_binding_candidates(
+                    models["source"],
+                    models["target"],
+                    graph,
+                    suggestion,
+                    explicit_binding,
+                    _operation_source_guards(snapshots_by_role),
+                    snapshots_by_role["source"].source_id,
+                    snapshots_by_role["target"].source_id,
+                )
+            )
+        candidate_values.extend(
+            _part_policy_candidates(
+                _operation_source_guards(snapshots_by_role),
+                snapshots_by_role,
+                options,
+            )
+        )
+        operation_candidates, choice_requirements = _finalize_operation_choices(
+            candidate_values
+        )
     required = (
         (
             "source-and-target-hashes-checked",
@@ -4657,7 +5522,7 @@ def plan_pmx_operation(
         else ()
     )
     if options.get("output_policy") == "overwrite":
-        required = tuple(required) + ("output-overwrite-approved",)
+        required = (*tuple(required), "output-overwrite-approved")
     outputs = []
     if workspace:
         for variant in variants or ({"name": "output"},):
@@ -4691,20 +5556,27 @@ def plan_pmx_operation(
             "write",
         )
     )
-    return PmxOperationPlan(
-        operation,
-        plan_hash,
-        tuple(snapshots),
-        normalized,
-        steps,
-        {role: snap.counts for role, snap in zip(sorted(inputs), snapshots)},
+    draft = PmxOperationPlan(
+        operation=operation,
+        plan_id="",
+        input_snapshots=tuple(snapshots),
+        normalized_spec=normalized,
+        steps=steps,
+        predicted_counts={
+            role: snap.counts
+            for role, snap in zip(sorted(inputs), snapshots, strict=True)
+        },
+        mapping_candidates=mapping_candidates,
         risks=tuple(warnings),
         blocking_errors=tuple(blocking),
         warnings=tuple(warnings),
         required_confirmations=required,
         planned_outputs=tuple(outputs),
         library_version=_library_version(),
+        candidates=operation_candidates,
+        choice_requirements=choice_requirements,
     )
+    return replace(draft, plan_id=_operation_plan_id(draft))
 
 
 def _library_version() -> str:
@@ -4714,6 +5586,359 @@ def _library_version() -> str:
         return str(pypmxvmd.__version__)
     except Exception:
         return "unknown"
+
+
+def _operation_plan_roles(plan: PmxOperationPlan) -> tuple[str, ...]:
+    raw_inputs = plan.normalized_spec.get("inputs")
+    if not isinstance(raw_inputs, Mapping):
+        raise PmxPlanError("operation plan has no role-keyed input snapshots")
+    roles = tuple(sorted(str(role) for role in raw_inputs))
+    if len(roles) != len(plan.input_snapshots):
+        raise PmxPlanError("operation plan input roles do not match its snapshots")
+    for role, snapshot in zip(roles, plan.input_snapshots, strict=True):
+        if _json(raw_inputs[role]) != snapshot.to_dict():
+            raise PmxPlanError(
+                f"normalized input snapshot does not match plan snapshot: {role}"
+            )
+    return roles
+
+
+def _plan_operation_source_guards(
+    plan: PmxOperationPlan,
+) -> tuple[PmxOperationSourceGuard, ...]:
+    roles = _operation_plan_roles(plan)
+    return tuple(
+        PmxOperationSourceGuard(role, snapshot.source_id, snapshot.sha256)
+        for role, snapshot in zip(roles, plan.input_snapshots, strict=True)
+    )
+
+
+def _load_operation_selection_models(
+    plan: PmxOperationPlan,
+    inputs: Mapping[str, PmxModel | PmxDocument | str | Path] | None,
+) -> dict[str, PmxModel]:
+    roles = _operation_plan_roles(plan)
+    if inputs is None:
+        if any(snapshot.path is None for snapshot in plan.input_snapshots):
+            raise PmxPlanStaleError(
+                "in-memory operation plans require the original role-keyed inputs"
+            )
+        selected_inputs: Mapping[str, PmxModel | PmxDocument | str | Path] = {
+            role: str(snapshot.path)
+            for role, snapshot in zip(roles, plan.input_snapshots, strict=True)
+            if snapshot.path is not None
+        }
+    else:
+        selected_inputs = inputs
+    if set(selected_inputs) != set(roles):
+        raise PmxPlanStaleError("selection inputs do not match the plan roles")
+    models: dict[str, PmxModel] = {}
+    for role, expected in zip(roles, plan.input_snapshots, strict=True):
+        try:
+            model, current = _input_model(selected_inputs[role])
+        except (OSError, PmxError) as exc:
+            raise PmxPlanStaleError(
+                f"unable to reload operation input {role!r}: {exc}"
+            ) from exc
+        if current.sha256 != expected.sha256:
+            raise PmxPlanStaleError(f"operation input hash changed: {role}")
+        if expected.path is not None and current.path != expected.path:
+            raise PmxPlanStaleError(f"operation input path changed: {role}")
+        if current.version != expected.version or current.counts != expected.counts:
+            raise PmxPlanStaleError(f"operation input structure changed: {role}")
+        models[role] = model
+    return models
+
+
+def _operation_precondition_value(
+    plan: PmxOperationPlan,
+    models: Mapping[str, PmxModel],
+    precondition: PmxOperationPrecondition,
+) -> PmxOperationValue:
+    if precondition.role == "spec":
+        match = _OPERATION_VARIANT_MODE_PATH.fullmatch(precondition.field_path)
+        variants = plan.normalized_spec.get("variants")
+        if match is None or not isinstance(variants, list):
+            raise PmxPlanError(
+                f"unsupported normalized-spec precondition: {precondition.field_path}"
+            )
+        index = int(match.group(1))
+        if not 0 <= index < len(variants) or not isinstance(variants[index], Mapping):
+            raise PmxPlanStaleError(
+                "variant precondition is no longer available: "
+                f"{precondition.field_path}"
+            )
+        value = variants[index].get("mode", "static")
+        if not _is_operation_value(value):
+            raise PmxPlanError(
+                f"variant precondition is not immutable: {precondition.field_path}"
+            )
+        return cast(PmxOperationValue, value)
+    model = models.get(precondition.role)
+    if model is None:
+        raise PmxPlanError(
+            f"candidate precondition uses unknown role: {precondition.role}"
+        )
+    count_match = _OPERATION_COUNT_PATH.fullmatch(precondition.field_path)
+    if count_match is not None:
+        kind = count_match.group(1)
+        counts = _counts(model)
+        if kind not in counts:
+            raise PmxPlanError(f"unsupported count precondition: {kind}")
+        return counts[kind]
+    bone_match = _OPERATION_BONE_FIELD_PATH.fullmatch(precondition.field_path)
+    if bone_match is not None:
+        index = int(bone_match.group(1))
+        if not 0 <= index < len(model.bones):
+            raise PmxPlanStaleError(
+                f"Bone precondition index is no longer valid: {precondition.field_path}"
+            )
+        value = getattr(model.bones[index], bone_match.group(2))
+        if not isinstance(value, str):
+            raise PmxPlanError(
+                f"Bone precondition is not a string: {precondition.field_path}"
+            )
+        return value
+    raise PmxPlanError(f"unsupported operation precondition: {precondition.field_path}")
+
+
+def _validate_operation_candidate_copy(
+    base: PmxOperationCandidate,
+    edited: PmxOperationCandidate,
+) -> None:
+    if replace(base, edits=edited.edits) != edited:
+        raise PmxPlanError(f"candidate protected metadata changed: {base.candidate_id}")
+    if len(base.edits) != len(edited.edits):
+        raise PmxPlanError(f"candidate edit count changed: {base.candidate_id}")
+    for base_edit, edited_edit in zip(base.edits, edited.edits, strict=True):
+        if replace(base_edit, after=edited_edit.after) != edited_edit:
+            raise PmxPlanError(f"candidate edit contract changed: {base.candidate_id}")
+        if not base_edit.editable and edited_edit.after != base_edit.after:
+            raise PmxPlanError(
+                f"candidate edit is not caller-editable: {edited_edit.field_path}"
+            )
+        if not _is_operation_value(edited_edit.after):
+            raise PmxPlanError(
+                f"candidate edit has a mutable value: {edited_edit.field_path}"
+            )
+
+
+def _single_operation_edit(
+    candidate: PmxOperationCandidate,
+) -> PmxOperationCandidateEdit:
+    if len(candidate.edits) != 1:
+        raise PmxPlanError(
+            f"candidate must contain exactly one edit: {candidate.candidate_id}"
+        )
+    return candidate.edits[0]
+
+
+def _validate_operation_candidate_semantics(
+    candidate: PmxOperationCandidate,
+    models: Mapping[str, PmxModel],
+) -> PmxOperationCandidate:
+    if candidate.status == "unrepairable":
+        raise PmxPlanError(
+            f"unrepairable candidate cannot be selected: {candidate.candidate_id}"
+        )
+    edit = _single_operation_edit(candidate)
+    if candidate.category == "control_mode":
+        if _OPERATION_VARIANT_MODE_PATH.fullmatch(edit.field_path) is None:
+            raise PmxPlanError(f"invalid control-mode edit path: {edit.field_path}")
+        if edit.after not in {"static", "preserve_controls"}:
+            raise PmxPlanError("control-mode candidate has an invalid mode")
+    elif candidate.category == "bone_binding":
+        match = _OPERATION_BONE_BINDING_PATH.fullmatch(edit.field_path)
+        if match is None:
+            raise PmxPlanError(f"invalid Bone-binding edit path: {edit.field_path}")
+        source = models.get("source")
+        target = models.get("target")
+        if source is None or target is None:
+            raise PmxPlanError("Bone-binding selection requires source and target")
+        source_index = int(match.group(1))
+        if not 0 <= source_index < len(source.bones):
+            raise PmxPlanStaleError("source Bone-binding index is no longer valid")
+        if edit.after == "append":
+            if candidate.status != "proposed":
+                raise PmxPlanError("blocked Bone append candidate is not selectable")
+        elif isinstance(edit.after, int) and not isinstance(edit.after, bool):
+            if not 0 <= edit.after < len(target.bones):
+                raise PmxPlanError("Bone-binding target index is out of range")
+            if candidate.status == "blocked":
+                return replace(
+                    candidate,
+                    status="proposed",
+                    confidence="low",
+                    blocked_reason=None,
+                )
+        else:
+            raise PmxPlanError(
+                "Bone-binding target must be an explicit target index or append"
+            )
+    elif candidate.category == "weight_transfer":
+        if edit.after != "preserve_source_weights":
+            raise PmxPlanError("unsupported selected weight-transfer strategy")
+    elif candidate.category == "physics_policy":
+        if edit.after != "keep_source_and_target":
+            raise PmxPlanError("unsupported selected physics strategy")
+    elif candidate.category == "resource_assets":
+        if edit.after != "report_paths_only":
+            raise PmxPlanError("unsupported selected resource-assets strategy")
+    elif candidate.category == "geometry_fit":
+        if edit.after not in {"none", "surface_envelope"}:
+            raise PmxPlanError("unsupported selected geometry-fit strategy")
+    else:
+        raise PmxPlanError(
+            f"unsupported operation candidate category: {candidate.category!r}"
+        )
+    if candidate.status != "proposed":
+        raise PmxPlanError(
+            f"blocked candidate cannot be selected: {candidate.candidate_id}"
+        )
+    return candidate
+
+
+def _operation_selection_id(
+    plan_id: str,
+    candidates: tuple[PmxOperationCandidate, ...],
+) -> str:
+    material = json.dumps(
+        {
+            "plan_id": plan_id,
+            "selected_candidates": [item.to_dict() for item in candidates],
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return f"pmx-operation-selection:{hashlib.sha256(material).hexdigest()}"
+
+
+def select_pmx_operation_candidates(
+    plan: PmxOperationPlan,
+    request: PmxOperationSelectionRequest,
+    *,
+    inputs: Mapping[str, PmxModel | PmxDocument | str | Path] | None = None,
+) -> PmxOperationSelection:
+    """Validate caller-edited candidates without writing a PMX.
+
+    Args:
+        plan: Exact plan returned by :func:`plan_pmx_operation`.
+        request: Explicit candidate copies selected from that plan.
+        inputs: Original role-keyed inputs, required for in-memory plans.
+
+    Returns:
+        An immutable selection in deterministic plan order.
+
+    Raises:
+        TypeError: ``plan`` or ``request`` has the wrong public type.
+        PmxPlanStaleError: Plan identity or an input snapshot changed.
+        PmxPlanError: Candidate metadata, edits, dependencies, conflicts, or
+            choice-group cardinality are invalid.
+
+    Note:
+        Selection is a pure validation step. It does not approve or invoke
+        :func:`apply_plan` and does not create a PMX output.
+    """
+    if not isinstance(plan, PmxOperationPlan):
+        raise TypeError("plan must be PmxOperationPlan")
+    if not isinstance(request, PmxOperationSelectionRequest):
+        raise TypeError("request must be PmxOperationSelectionRequest")
+    if plan.plan_id != _operation_plan_id(plan):
+        raise PmxPlanStaleError("operation plan content no longer matches plan_id")
+    if request.plan_id != plan.plan_id:
+        raise PmxPlanStaleError("selection request plan_id does not match the plan")
+    if not plan.candidates or not plan.choice_requirements:
+        raise PmxPlanError("operation plan does not contain selectable candidates")
+    if not request.selected_candidates:
+        raise PmxPlanError("selection request must contain candidates")
+    models = _load_operation_selection_models(plan, inputs)
+    expected_guards = _plan_operation_source_guards(plan)
+    available: dict[str, PmxOperationCandidate] = {}
+    grouped: dict[str, list[str]] = {}
+    for candidate in plan.candidates:
+        if candidate.candidate_id in available:
+            raise PmxPlanError(
+                f"plan contains duplicate candidate ID: {candidate.candidate_id}"
+            )
+        if candidate.source_guards != expected_guards:
+            raise PmxPlanStaleError(
+                f"candidate source guards do not match plan: {candidate.candidate_id}"
+            )
+        available[candidate.candidate_id] = candidate
+        grouped.setdefault(candidate.choice_group, []).append(candidate.candidate_id)
+    required_groups: set[str] = set()
+    for requirement in plan.choice_requirements:
+        if requirement.choice_group in required_groups:
+            raise PmxPlanError(
+                f"duplicate choice requirement: {requirement.choice_group}"
+            )
+        required_groups.add(requirement.choice_group)
+        if tuple(grouped.get(requirement.choice_group, ())) != (
+            requirement.candidate_ids
+        ):
+            raise PmxPlanError(
+                f"choice requirement candidates do not match group: "
+                f"{requirement.choice_group}"
+            )
+    if required_groups != set(grouped):
+        raise PmxPlanError("not every candidate group has one choice requirement")
+    requested: dict[str, PmxOperationCandidate] = {}
+    for candidate in request.selected_candidates:
+        if candidate.candidate_id in requested:
+            raise PmxPlanError(
+                f"duplicate selected candidate ID: {candidate.candidate_id}"
+            )
+        base = available.get(candidate.candidate_id)
+        if base is None:
+            raise PmxPlanError(
+                f"selected candidate is not in this plan: {candidate.candidate_id}"
+            )
+        _validate_operation_candidate_copy(base, candidate)
+        for precondition in candidate.preconditions:
+            current = _operation_precondition_value(plan, models, precondition)
+            if current != precondition.expected:
+                raise PmxPlanStaleError(
+                    f"candidate precondition changed: {precondition.role}:"
+                    f"{precondition.field_path}"
+                )
+        requested[candidate.candidate_id] = candidate
+    selected_ids = frozenset(requested)
+    for requirement in plan.choice_requirements:
+        count = len(selected_ids.intersection(requirement.candidate_ids))
+        if not requirement.minimum <= count <= requirement.maximum:
+            raise PmxPlanError(
+                f"choice group {requirement.choice_group} requires "
+                f"{requirement.minimum}..{requirement.maximum} selections; got {count}"
+            )
+    for candidate in requested.values():
+        missing = sorted(set(candidate.dependencies) - selected_ids)
+        if missing:
+            raise PmxPlanError(
+                f"candidate {candidate.candidate_id} has missing dependencies: "
+                + ", ".join(missing)
+            )
+        conflicts = sorted(set(candidate.conflicts).intersection(selected_ids))
+        if conflicts:
+            raise PmxPlanError(
+                f"candidate {candidate.candidate_id} conflicts with: "
+                + ", ".join(conflicts)
+            )
+    ordered = tuple(
+        requested[candidate.candidate_id]
+        for candidate in plan.candidates
+        if candidate.candidate_id in requested
+    )
+    resolved = tuple(
+        _validate_operation_candidate_semantics(candidate, models)
+        for candidate in ordered
+    )
+    return PmxOperationSelection(
+        _operation_selection_id(plan.plan_id, resolved),
+        plan.plan_id,
+        expected_guards,
+        resolved,
+    )
 
 
 def apply_plan(
@@ -4922,6 +6147,14 @@ __all__ = [
     "PmxBoneCandidate",
     "PmxBoneSuggestion",
     "PmxPlanApproval",
+    "PmxOperationSourceGuard",
+    "PmxOperationPrecondition",
+    "PmxOperationCandidateEdit",
+    "PmxOperationCandidateEditOverride",
+    "PmxOperationCandidate",
+    "PmxOperationChoiceRequirement",
+    "PmxOperationSelectionRequest",
+    "PmxOperationSelection",
     "PmxOperationPlan",
     "PmxWorkspaceSnapshot",
     "PmxWorkspace",
@@ -4942,5 +6175,7 @@ __all__ = [
     "suggest_bone_bindings",
     "compare_pmx_models",
     "plan_pmx_operation",
+    "edit_pmx_operation_candidate",
+    "select_pmx_operation_candidates",
     "apply_plan",
 ]
