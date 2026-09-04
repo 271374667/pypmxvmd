@@ -113,6 +113,21 @@ __all__ = [
     "PmxFieldSpan",
     "SemanticPatch",
     "semantic_patch",
+    "PmxBoneReference",
+    "PmxIkChainDiagnostic",
+    "PmxIkLinkDiagnostic",
+    "PmxIkSwitchDiagnostic",
+    "PmxMotionDiagnosticConfig",
+    "PmxMotionDiagnosticReport",
+    "PmxMotionDisplayDiagnostic",
+    "PmxMotionFinding",
+    "PmxMotionNameMapping",
+    "PmxMotionNameMappingEntry",
+    "PmxMotionSource",
+    "PmxMotionTrackDiagnostic",
+    "PmxRootMotionDiagnostic",
+    "PmxRootTrackDiagnostic",
+    "diagnose_pmx_motion",
     "DEFAULT_LEGACY_FIELD_PATTERNS",
     "LegacyPatchAudit",
     "LegacyPatchEngineAudit",
@@ -232,6 +247,27 @@ __all__ = [
 
 def __getattr__(name: str) -> object:
     """Lazily expose transactions and observation APIs without a model cycle."""
+    motion_diagnostic_names = {
+        "PmxBoneReference",
+        "PmxIkChainDiagnostic",
+        "PmxIkLinkDiagnostic",
+        "PmxIkSwitchDiagnostic",
+        "PmxMotionDiagnosticConfig",
+        "PmxMotionDiagnosticReport",
+        "PmxMotionDisplayDiagnostic",
+        "PmxMotionFinding",
+        "PmxMotionNameMapping",
+        "PmxMotionNameMappingEntry",
+        "PmxMotionSource",
+        "PmxMotionTrackDiagnostic",
+        "PmxRootMotionDiagnostic",
+        "PmxRootTrackDiagnostic",
+        "diagnose_pmx_motion",
+    }
+    if name in motion_diagnostic_names:
+        from pypmxvmd.common.pmx import motion_diagnostics
+
+        return getattr(motion_diagnostics, name)
     transaction_names = {
         "PmxEditTransaction",
         "PmxTransactionResult",
