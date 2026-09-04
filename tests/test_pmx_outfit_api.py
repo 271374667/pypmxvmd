@@ -15,7 +15,6 @@ from pypmxvmd.common.models.pmx import (
     PmxMaterial,
     PmxModel,
     PmxMorph,
-    PmxMorphItemBone,
     PmxMorphItemMaterial,
     PmxMorphItemVertex,
     PmxSoftBody,
@@ -34,8 +33,8 @@ from pypmxvmd.common.pmx.outfit import (
     fit_part_to_surface,
     inspect_pmx,
     plan_pmx_operation,
-    who_references,
     weighted_bone_rest_pose,
+    who_references,
 )
 from pypmxvmd.common.pmx.types import MorphMaterialOperation, MorphType, WeightMode
 from tests.fixtures.pmx_builder import build_pmx21_fixture
@@ -209,6 +208,7 @@ def test_operation_plan_proposes_deterministic_independent_candidates():
         "control_mode",
         "bone_binding",
         "weight_transfer",
+        "target_cleanup",
         "physics_policy",
         "resource_assets",
         "geometry_fit",
@@ -227,6 +227,15 @@ def test_operation_plan_proposes_deterministic_independent_candidates():
     ]
     assert {item.edits[0].after for item in bone_candidates} == {0, 1, "append"}
     assert not first.planned_outputs
+    cleanup = {
+        item.edits[0].after: item.status
+        for item in first.candidates
+        if item.category == "target_cleanup"
+    }
+    assert cleanup == {
+        "preserve_target": "proposed",
+        "remove_target_dedicated": "blocked",
+    }
     for public_name in (
         "PmxOperationCandidate",
         "PmxOperationChoiceRequirement",
@@ -616,8 +625,10 @@ def test_operation_preflight_executes_selected_weighted_rest_pose_independently(
         "weight_mode_counts",
         "weight_sums",
     }
-    assert not any(
-        item.get("stage") == "target_cleanup" for item in result.resource_actions
+    assert any(
+        item.get("stage") == "target_cleanup"
+        and item.get("action") == "preserve_target"
+        for item in result.resource_actions
     )
     for public_name in (
         "PmxOperationVariantPreflight",
@@ -734,15 +745,18 @@ def test_operation_preflight_translates_source_bone_indexes_after_extraction():
     assert result.variants[0].mapping["bone_binding"] == {0: 0, 1: 1}
 
 
-def test_operation_preflight_rejects_stale_input_and_blocks_target_cleanup():
+def test_operation_preflight_executes_selected_target_cleanup_and_rejects_stale_input():
     source = _model()
     target = _model()
+    target.materials[0].name_jp = "旧服装"
     plan = plan_pmx_operation(
         operation="assemble_variants",
         inputs={"source": source, "target": target},
         selection=PmxPartSelection(material_names=("上衣",)),
         variants=({"name": "p1", "mode": "static"},),
-        removal_policy=pypmxvmd.PmxRemovalPolicy(target_materials=("旧服装",)),
+        removal_policy=pypmxvmd.PmxRemovalPolicy(
+            target_materials=("旧服装",), morph_references="drop"
+        ),
     )
     selection = _selected_operation(plan, source, target)
     result = pypmxvmd.preflight_pmx_operation(
@@ -751,11 +765,13 @@ def test_operation_preflight_rejects_stale_input_and_blocks_target_cleanup():
         inputs={"source": source, "target": target},
     )
 
-    assert not result.ready
-    assert result.blocking_errors[0].code == "target_cleanup_strategy_blocked"
-    assert not result.variants
-    with pytest.raises(PmxPlanError, match="target clothing cleanup"):
-        result.require_ready()
+    assert result.ready
+    assert result.variants
+    assert any(
+        item.get("stage") == "target_cleanup"
+        and item.get("action") == "remove_target_dedicated"
+        for item in result.resource_actions
+    )
 
     with pytest.raises(pypmxvmd.PmxPlanStaleError, match="selection content"):
         pypmxvmd.preflight_pmx_operation(
@@ -1412,6 +1428,68 @@ def test_safe_removal_keeps_shared_bones_rigid_bodies_and_joints():
         result.model.joints[0].rigidbody2_index,
     ) == (0, 0)
     assert len(result.model.vertices) == 9
+
+
+def test_target_cleanup_drops_material_morph_and_exclusive_physics_with_orphans():
+    target = build_outfit_fixture(cloth_name="原服装")
+    source = build_outfit_fixture(include_morphs=False, include_physics=False)
+    part = pypmxvmd.extract_part(
+        source,
+        selection=PmxPartSelection(material_names=("服装",)),
+    )
+
+    result = pypmxvmd.assemble_part(
+        target,
+        part,
+        removal_policy=pypmxvmd.PmxRemovalPolicy(
+            target_materials=("原服装",),
+            bones="keep",
+            rigid_bodies="dependency_only",
+            joints="dependency_only",
+            orphan_vertices="keep",
+            morph_references="drop",
+        ),
+    )
+
+    report = result.report["removal_report"]
+    assert report["removed_material_indices"] == (1,)
+    assert report["removed_face_indices"] == (1,)
+    assert report["removed_vertex_indices"] == ()
+    assert report["removed_bones"] == ()
+    assert report["removed_rigid_bodies"] == (0,)
+    assert report["removed_joints"] == (0,)
+    assert report["dropped_morph_items"] == ({"morph": 6, "item": 0, "material": 1},)
+    assert [body.name_jp for body in result.model.rigidbodies] == ["共享刚体"]
+    assert [joint.name_jp for joint in result.model.joints] == ["共享关节"]
+    assert [bone.name_jp for bone in result.model.bones[:3]] == [
+        "中心",
+        "服装骨",
+        "共享骨",
+    ]
+    assert target.materials[1].name_jp == "原服装"
+
+
+def test_target_cleanup_candidate_requires_explicit_target_materials():
+    source = build_outfit_fixture(include_morphs=False, include_physics=False)
+    target = build_outfit_fixture(include_morphs=False, include_physics=False)
+    plan = plan_pmx_operation(
+        operation="assemble_variants",
+        inputs={"source": source, "target": target},
+        selection=PmxPartSelection(material_names=("服装",)),
+        variants=({"name": "p1"},),
+        removal_policy=pypmxvmd.PmxRemovalPolicy(
+            target_materials=("服装",), morph_references="drop"
+        ),
+    )
+    cleanup = {
+        item.edits[0].after: item.status
+        for item in plan.candidates
+        if item.category == "target_cleanup"
+    }
+    assert cleanup == {
+        "preserve_target": "blocked",
+        "remove_target_dedicated": "proposed",
+    }
 
 
 def test_safe_removal_rejects_active_morph_and_display_frame_references():

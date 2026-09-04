@@ -360,6 +360,18 @@ def test_remove_part_by_material_name_compacts_exclusive_vertices():
     assert mapping["removed_materials"] == {1: -1}
 
 
+def test_remove_part_remaps_retained_soft_body_material_index():
+    model = _two_material_model()
+    model.softbodies = [PmxSoftBody(material_index=1)]
+    model.validate()
+
+    with pypmxvmd.edit_pmx(model) as transaction:
+        transaction.remove_part(material_indices=[0])
+
+    assert transaction.result is not None
+    assert transaction.result.model.softbodies[0].material_index == 0
+
+
 def test_remove_part_rejects_live_material_morph_reference_without_mutation():
     model = _two_material_model()
     model.morphs = [

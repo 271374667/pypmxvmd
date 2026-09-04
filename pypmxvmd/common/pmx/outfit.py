@@ -61,6 +61,7 @@ PmxOperationCategory: TypeAlias = Literal[
     "control_mode",
     "bone_binding",
     "weight_transfer",
+    "target_cleanup",
     "physics_policy",
     "resource_assets",
     "geometry_fit",
@@ -3888,6 +3889,32 @@ def _bone_is_referenced(model: PmxModel, bone_index: int) -> bool:
     return any(body.bone_index == bone_index for body in model.rigidbodies)
 
 
+def _drop_material_morph_references(
+    model: PmxModel,
+    selected_materials: set[int],
+) -> tuple[Mapping[str, int], ...]:
+    """Drop Material Morph items that target an explicitly removed Material."""
+    dropped: list[Mapping[str, int]] = []
+    for morph_index, morph in enumerate(model.morphs):
+        retained = []
+        for item_index, item in enumerate(morph.items):
+            if (
+                isinstance(item, PmxMorphItemMaterial)
+                and item.material_index in selected_materials
+            ):
+                dropped.append(
+                    {
+                        "morph": morph_index,
+                        "item": item_index,
+                        "material": item.material_index,
+                    }
+                )
+            else:
+                retained.append(item)
+        morph.items = retained
+    return tuple(dropped)
+
+
 def _safe_remove_physics(
     model: PmxModel,
     baseline: PmxModel,
@@ -3954,6 +3981,7 @@ def _safe_remove_physics(
         )
         if removed_weight and not retained_weight:
             removed_only_bones.add(bone_index)
+    exclusive_bones = set(removed_only_bones)
     warnings: list[PmxDiagnostic] = []
     if removal.bones == "keep":
         removed_only_bones.clear()
@@ -3970,7 +3998,7 @@ def _safe_remove_physics(
     candidate_rigid = {
         index
         for index, body in enumerate(baseline.rigidbodies)
-        if body.bone_index in removed_only_bones
+        if body.bone_index in exclusive_bones
     }
     for morph_index, morph in enumerate(model.morphs):
         if any(
@@ -3981,7 +4009,7 @@ def _safe_remove_physics(
             raise PmxAssemblyError(
                 f"cannot delete rigid bodies referenced by morphs[{morph_index}]"
             )
-    for soft_index, soft in enumerate(model.softbodies):
+    for soft_index, soft in enumerate(baseline.softbodies):
         if soft.material_index in selected_materials or any(
             anchor.rigidbody_index in candidate_rigid for anchor in soft.anchors
         ):
@@ -4001,6 +4029,10 @@ def _safe_remove_physics(
         or joint.rigidbody2_index in candidate_rigid
     }
     if removal.joints == "keep":
+        if candidate_rigid:
+            raise PmxAssemblyError(
+                "cannot keep Joints that reference removed rigid bodies"
+            )
         joints_to_remove.clear()
     elif removal.joints in {"drop_explicit", "error"} and joints_to_remove:
         raise PmxAssemblyError("Joint ownership is not explicit enough for removal")
@@ -4045,6 +4077,12 @@ def _safe_remove_physics(
             for anchor in soft.anchors:
                 anchor.rigidbody_index = rigid_map[anchor.rigidbody_index]
     if removed_only_bones:
+        if removal.rigid_bodies == "keep" and any(
+            body.bone_index in removed_only_bones for body in model.rigidbodies
+        ):
+            raise PmxAssemblyError(
+                "cannot keep rigid bodies that reference removed Bones"
+            )
         # Retained records must not point at a removed Bone.  A shared parent,
         # frame item, Morph or rigid body is evidence that the Bone is not safe.
         for bone in model.bones:
@@ -4177,19 +4215,56 @@ def assemble_part(
             transform=transform,
         ).model
     tx = PmxEditTransaction(target_model)
+    baseline = deepcopy(target_model)
     removal_report: Mapping[str, Any] = {
+        "mode": "preserve_target",
+        "target_materials": (),
+        "removed_material_indices": (),
+        "removed_face_indices": (),
+        "removed_vertex_indices": (),
+        "dropped_morph_items": (),
         "removed_bones": (),
         "removed_rigid_bodies": (),
         "removed_joints": (),
         "warnings": (),
+        "before_counts": _counts(baseline),
+        "after_counts": _counts(baseline),
     }
     if removal.target_materials:
-        baseline = deepcopy(target_model)
-        tx.remove_part(
+        selected_materials = {
+            index
+            for index, material in enumerate(baseline.materials)
+            if material.name_jp in removal.target_materials
+            or material.name_en in removal.target_materials
+        }
+        dropped_morph_items: tuple[Mapping[str, int], ...] = ()
+        if removal.morph_references == "drop" and selected_materials:
+            dropped_morph_items = _drop_material_morph_references(
+                tx.model, selected_materials
+            )
+        removal_mapping = tx.remove_part(
             material_names=removal.target_materials,
             compact_vertices=removal.orphan_vertices == "compact_if_safe",
         )
-        removal_report = _safe_remove_physics(tx.model, baseline, removal)
+        physics_report = _safe_remove_physics(tx.model, baseline, removal)
+        removed_materials = set(range(len(baseline.materials))) - set(
+            removal_mapping["materials"]
+        )
+        removed_faces = set(range(len(baseline.faces))) - set(removal_mapping["faces"])
+        removed_vertices = set(range(len(baseline.vertices))) - set(
+            removal_mapping["vertices"]
+        )
+        removal_report = {
+            "mode": "remove_target_dedicated",
+            "target_materials": tuple(removal.target_materials),
+            "removed_material_indices": tuple(sorted(removed_materials)),
+            "removed_face_indices": tuple(sorted(removed_faces)),
+            "removed_vertex_indices": tuple(sorted(removed_vertices)),
+            "dropped_morph_items": dropped_morph_items,
+            **physics_report,
+            "before_counts": _counts(baseline),
+            "after_counts": _counts(tx.model),
+        }
     mapping = tx.merge_part(part_model, include_frames=display_frame_policy != "drop")
     # The transaction-local model has changed section counts; its source parse
     # report is no longer authoritative and must not be reused by the writer.
@@ -5502,6 +5577,31 @@ def _part_policy_candidates(
             ),
         )
     )
+    target = snapshots_by_role.get("target")
+    target_cleanup_preconditions = (
+        ()
+        if target is None
+        else tuple(
+            PmxOperationPrecondition(
+                "target",
+                f"counts.{kind}",
+                target.counts.get(kind, 0),
+                "the target cleanup snapshot must remain unchanged",
+            )
+            for kind in (
+                "material",
+                "face",
+                "vertex",
+                "morph",
+                "frame",
+                "bone",
+                "rigid_body",
+                "joint",
+            )
+        )
+    )
+    removal = _operation_removal_policy(options)
+    has_target_cleanup = bool(removal.target_materials)
     result = [
         _operation_candidate(
             candidate_id="weight-transfer:part:preserve-source-layout",
@@ -5551,6 +5651,65 @@ def _part_policy_candidates(
             ),
         ),
         _operation_candidate(
+            candidate_id="target-cleanup:part:preserve-target",
+            category="target_cleanup",
+            choice_group="target_cleanup:part",
+            status="blocked" if has_target_cleanup else "proposed",
+            confidence="high" if not has_target_cleanup else "none",
+            guards=guards,
+            preconditions=target_cleanup_preconditions,
+            field_path="target_cleanup.part.mode",
+            before=None,
+            after="preserve_target",
+            editable=False,
+            rationale=(
+                "retain target Materials, Morph references, and physics resources"
+            ),
+            evidence=(
+                PmxEvidence(
+                    "explicit_cleanup_choice",
+                    "target cleanup is opt-in and never inferred from source selection",
+                    confidence="exact",
+                ),
+            ),
+            blocked_reason=(
+                "a target_materials removal policy requires the explicit cleanup "
+                "candidate"
+                if has_target_cleanup
+                else None
+            ),
+        ),
+        _operation_candidate(
+            candidate_id="target-cleanup:part:remove-target-dedicated",
+            category="target_cleanup",
+            choice_group="target_cleanup:part",
+            status="proposed" if has_target_cleanup else "blocked",
+            confidence="medium" if has_target_cleanup else "none",
+            guards=guards,
+            preconditions=target_cleanup_preconditions,
+            field_path="target_cleanup.part.mode",
+            before=None,
+            after="remove_target_dedicated",
+            editable=False,
+            rationale=(
+                "remove explicitly named target Materials and only dependency-proven "
+                "Face, Vertex, Bone, Rigid Body, Joint, and Morph references"
+            ),
+            evidence=(
+                PmxEvidence(
+                    "safe_target_cleanup",
+                    "assemble_part applies PmxRemovalPolicy with strict reference "
+                    "checks and reports every removed or retained section",
+                    confidence="exact",
+                ),
+            ),
+            blocked_reason=(
+                "target cleanup requires a non-empty removal_policy.target_materials"
+                if not has_target_cleanup
+                else None
+            ),
+        ),
+        _operation_candidate(
             candidate_id="physics-policy:part:keep-source-and-target",
             category="physics_policy",
             choice_group="physics_policy:part",
@@ -5588,12 +5747,15 @@ def _part_policy_candidates(
             ),
             evidence=(
                 PmxEvidence(
-                    "local_cleanup_only",
-                    "the real target cleanup is not represented by this planner",
+                    "independent_target_cleanup",
+                    "target physics deletion is owned by the explicit target_cleanup "
+                    "candidate; physics-only deletion remains separate",
                     confidence="inferred",
                 ),
             ),
-            blocked_reason="target dedicated-physics cleanup needs shared preflight",
+            blocked_reason=(
+                "physics-only deletion must be selected through target_cleanup"
+            ),
         ),
         _operation_candidate(
             candidate_id="resource-assets:part:report-paths",
@@ -6166,6 +6328,11 @@ def _validate_operation_candidate_semantics(
             "weighted_bone_rest_pose",
         }:
             raise PmxPlanError("unsupported selected weight-transfer strategy")
+    elif candidate.category == "target_cleanup":
+        if edit.field_path != "target_cleanup.part.mode":
+            raise PmxPlanError(f"invalid target-cleanup edit path: {edit.field_path}")
+        if edit.after not in {"preserve_target", "remove_target_dedicated"}:
+            raise PmxPlanError("unsupported selected target-cleanup strategy")
     elif candidate.category == "physics_policy":
         if edit.after != "keep_source_and_target":
             raise PmxPlanError("unsupported selected physics strategy")
@@ -6536,6 +6703,36 @@ def _operation_weight_transfer_mode(
     return edit.after
 
 
+def _operation_target_cleanup_mode(
+    selection: PmxOperationSelection,
+) -> str:
+    """Return the one explicitly selected target cleanup strategy."""
+    selected = tuple(
+        candidate
+        for candidate in selection.selected_candidates
+        if candidate.category == "target_cleanup"
+    )
+    if len(selected) != 1:
+        raise PmxPlanError(
+            "selected operation must contain exactly one target-cleanup strategy"
+        )
+    edit = _single_operation_edit(selected[0])
+    if edit.field_path != "target_cleanup.part.mode" or not isinstance(edit.after, str):
+        raise PmxPlanError("selected target-cleanup strategy has an invalid edit")
+    if edit.after not in {"preserve_target", "remove_target_dedicated"}:
+        raise PmxPlanError("unsupported selected target-cleanup strategy")
+    return edit.after
+
+
+def _operation_report_sequence_count(
+    report: Mapping[str, object],
+    field_name: str,
+) -> int:
+    """Count a tuple/list field in an auditable strategy report."""
+    value = report.get(field_name, ())
+    return len(value) if isinstance(value, (list, tuple)) else 0
+
+
 def _operation_options(plan: PmxOperationPlan) -> Mapping[str, object]:
     raw = plan.normalized_spec.get("options", {})
     if not isinstance(raw, Mapping):
@@ -6595,6 +6792,8 @@ def _operation_policy_value(
     raw_policy = options.get(policy_name)
     if raw_policy is None:
         policy: Mapping[object, object] = {}
+    elif isinstance(raw_policy, PmxRemovalPolicy):
+        policy = asdict(raw_policy)
     elif isinstance(raw_policy, Mapping):
         policy = raw_policy
     else:
@@ -6786,9 +6985,10 @@ def preflight_pmx_operation(
 
     Note:
         This function never creates directories or writes PMX files. Target
-        cleanup and external texture copying stay blocked until their public
-        strategies are implemented. Weighted rest-pose transfer runs only when
-        its independent candidate is explicitly selected.
+        cleanup runs only when its independent candidate is explicitly
+        selected; external texture copying remains a separate report-only
+        strategy. Weighted rest-pose transfer likewise runs only when its
+        independent candidate is selected.
     """
     if not isinstance(plan, PmxOperationPlan):
         raise TypeError("plan must be PmxOperationPlan")
@@ -6821,17 +7021,36 @@ def preflight_pmx_operation(
     blocking = list(plan.blocking_errors)
     blocking.extend(_operation_output_diagnostics(plan, options))
     removal = _operation_removal_policy(options)
-    if removal.target_materials:
+    target_cleanup_mode = _operation_target_cleanup_mode(selection)
+    if (
+        target_cleanup_mode == "remove_target_dedicated"
+        and not removal.target_materials
+    ):
         blocking.append(
             PmxDiagnostic(
                 "error",
-                "target_cleanup_strategy_blocked",
-                "target clothing cleanup is not an executable selected strategy",
-                "options.target_materials",
+                "target_cleanup_requires_materials",
+                "remove_target_dedicated requires removal_policy.target_materials",
+                "options.removal_policy.target_materials",
                 action_required=True,
             )
         )
-    if any(item.code == "target_cleanup_strategy_blocked" for item in blocking):
+    if target_cleanup_mode == "preserve_target" and removal.target_materials:
+        blocking.append(
+            PmxDiagnostic(
+                "error",
+                "target_cleanup_selection_mismatch",
+                "preserve_target conflicts with a non-empty target material "
+                "removal policy",
+                "options.removal_policy.target_materials",
+                action_required=True,
+            )
+        )
+    if any(
+        item.code
+        in {"target_cleanup_requires_materials", "target_cleanup_selection_mismatch"}
+        for item in blocking
+    ):
         return _operation_preflight_failure(
             plan,
             selection,
@@ -6978,6 +7197,13 @@ def preflight_pmx_operation(
                 "display_frames",
             )
         )
+        resource_actions.append(
+            {
+                "stage": "target_cleanup",
+                "action": target_cleanup_mode,
+                "target_materials": tuple(removal.target_materials),
+            }
+        )
         surface_config = _operation_surface_fit(options)
         variant_specs = _operation_variant_specs(plan, selection)
         geometry_mode = next(
@@ -7015,7 +7241,11 @@ def preflight_pmx_operation(
             assembled = assemble_part(
                 deepcopy(target),
                 part_model,
-                removal_policy=PmxRemovalPolicy(),
+                removal_policy=(
+                    removal
+                    if target_cleanup_mode == "remove_target_dedicated"
+                    else PmxRemovalPolicy()
+                ),
                 resource_policy=resource,
                 display_frame_policy=str(
                     variant.get("display_frames", resource.display_frames)
@@ -7028,14 +7258,45 @@ def preflight_pmx_operation(
                 for kind in sorted(after_counts)
             }
             variant_key = _variant_candidate_key(index, name)
-            variant_actions = tuple(
+            cleanup_report = cast(
+                Mapping[str, object], assembled.report.get("removal_report", {})
+            )
+            variant_actions = (
                 {
-                    "stage": "assemble",
-                    "kind": kind,
-                    "action": "count_delta",
-                    "count": deltas[kind],
-                }
-                for kind in sorted(deltas)
+                    "stage": "target_cleanup",
+                    "action": target_cleanup_mode,
+                    "target_materials": tuple(removal.target_materials),
+                    "removed_material_count": _operation_report_sequence_count(
+                        cleanup_report, "removed_material_indices"
+                    ),
+                    "removed_face_count": _operation_report_sequence_count(
+                        cleanup_report, "removed_face_indices"
+                    ),
+                    "removed_vertex_count": _operation_report_sequence_count(
+                        cleanup_report, "removed_vertex_indices"
+                    ),
+                    "removed_bone_count": _operation_report_sequence_count(
+                        cleanup_report, "removed_bones"
+                    ),
+                    "removed_rigid_body_count": _operation_report_sequence_count(
+                        cleanup_report, "removed_rigid_bodies"
+                    ),
+                    "removed_joint_count": _operation_report_sequence_count(
+                        cleanup_report, "removed_joints"
+                    ),
+                    "dropped_morph_item_count": _operation_report_sequence_count(
+                        cleanup_report, "dropped_morph_items"
+                    ),
+                },
+                *tuple(
+                    {
+                        "stage": "assemble",
+                        "kind": kind,
+                        "action": "count_delta",
+                        "count": deltas[kind],
+                    }
+                    for kind in sorted(deltas)
+                ),
             )
             resource_actions.extend(
                 {
@@ -7129,6 +7390,7 @@ def preflight_pmx_operation(
             {"name": "bind", "status": "completed"},
             {"name": "weight_transfer", "status": "completed"},
             {"name": "bake", "status": "completed"},
+            {"name": "target_cleanup", "status": "completed"},
             {"name": "assemble", "status": "completed"},
             {"name": "validate", "status": "completed"},
             {"name": "write", "status": "not_started"},

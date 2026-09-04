@@ -2202,6 +2202,9 @@ class PmxEditTransaction:
             for item in morph.items:
                 if isinstance(item, PmxMorphItemMaterial) and item.material_index != -1:
                     item.material_index = material_map[item.material_index]
+        for soft_body in self.model.softbodies:
+            if soft_body.material_index != -1:
+                soft_body.material_index = material_map[soft_body.material_index]
 
         vertex_map = {index: index for index in range(len(self.model.vertices))}
         if compact_vertices:
