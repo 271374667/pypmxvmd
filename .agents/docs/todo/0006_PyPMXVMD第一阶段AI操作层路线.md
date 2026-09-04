@@ -74,3 +74,8 @@ PyPMXVMD 足够成熟之前冻结，Saba 当前只作为独立验证器，不再
   before/after edit、证据、依赖/冲突和 blocked/unrepairable 原因。根链、显式名称映射、
   左右脚 IK 限位均为独立候选；名称映射不自动选择目标。合成/API 定向 `43 passed`；
   四模型真实只读 smoke 与登记结论一致且输入哈希不变。尚未实现选择、apply 或运行时验收。
+- 2026-09-04：完成候选 copy-on-write 编辑与显式选择协议（`521219c`）。调用方只能覆盖
+  `edit.after`，选择时校验计划身份、PMX/VMD source hash、字段 precondition、冲突和依赖；
+  blocked 名称映射需显式提供唯一、可平移且连接身体锚点的目标，仍禁止
+  `センター -> 全ての親`。定向 `51 passed`，真实选择 smoke 保持全部输入哈希不变；
+  尚未实现 apply 或运行时验收。该提交标题由 `oco -y` 错误生成，未获许可不改写历史。
