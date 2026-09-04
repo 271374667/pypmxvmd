@@ -1,7 +1,7 @@
 # PyPMXVMD · 架构总览
 
 > 类型: 活文档（原地更新，不编号、不归档）  |  最后更新: 2026-09-04
-> 基线 commit: `a67079a`  |  适用版本: `2.7.1`
+> 基线 commit: `76ac541`  |  适用版本: `2.7.1`
 > 维护: AI 在四个关键节点更新（见 `.agents/rules/15_architecture_doc.md` §4）
 
 ## 1. 这个项目是干什么的
@@ -34,7 +34,7 @@
 | `pypmxvmd/common/pmx/{cursor,report,validator,writer,document}.py` | PMX 边界检查、完整性证据、校验、canonical/source-backed 写出 | `PmxCursor`、`PmxDocument`、`PmxValidator`、`PmxWriter` | 严格格式层契约 | models、标准库 | 编辑、事务、换装、修复、顶层 API |
 | `pypmxvmd/common/pmx/editing.py` | 单 section 集合编辑与引用重映射 | `Pmx*Editor` | copy-on-write 编辑结果 | document、models、validator | 顶层 API、事务 |
 | `pypmxvmd/common/pmx/transaction.py` | 跨 section 原子编辑、临时引用与物理组件验证 | `PmxEditTransaction` | 事务结果和索引映射 | editing、document、validator | 顶层 API、AI 操作层 |
-| `pypmxvmd/common/pmx/outfit.py` | 观察、依赖闭包、部件提取/绑定/组装、工作区和换装计划 | `inspect_pmx`、`PmxVariantBuilder`、`plan_pmx_operation` | 换装与资源候选能力 | parsers、document、models、validator；可选 numpy/scipy | 顶层 API、换装调用方 |
+| `pypmxvmd/common/pmx/outfit.py` | 观察、依赖闭包、部件提取/绑定/组装、工作区和换装计划 | `inspect_pmx`、`PmxVariantBuilder`、`plan_pmx_operation` | 换装资源规划、候选编辑与选择能力 | parsers、document、models、validator；可选 numpy/scipy | 顶层 API、换装调用方 |
 | `pypmxvmd/common/pmx/motion_diagnostics.py` | PMX + VMD 的根链、IK、显示与名称映射只读诊断 | `diagnose_pmx_motion` | 结构化诊断报告 | models、parsers | motion_repair、顶层 API |
 | `pypmxvmd/common/pmx/motion_repair.py` | 诊断后的候选、编辑、选择和受保护 apply | `propose_*` / `select_*` / `apply_*` | 可审计修复协议 | diagnostics、transaction、writer、validator | 顶层 API |
 | `scripts/` | Cython、wheel 与分发验证 | 三个构建脚本 | 可复现构建流程 | uv/setuptools/cibuildwheel | 开发者、CI |
@@ -105,4 +105,5 @@
 
 | 日期 | commit | 改了什么 |
 | --- | --- | --- |
+| 2026-09-04 | `76ac541` | 为换装计划增加独立候选、受限编辑、显式选择和输入过期校验；apply 路径暂不变 |
 | 2026-09-04 | `a67079a` | 按规范 v3.0 建立首版架构总览，并登记 ruff/ty 工具链、模块调用流和格式安全不变量 |

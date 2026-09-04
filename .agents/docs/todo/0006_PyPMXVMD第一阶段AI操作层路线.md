@@ -1,7 +1,7 @@
 # 0006_PyPMXVMD第一阶段 AI 操作层路线
 
 > 状态: 进行中 | 优先级: 最高 | 创建: 2026-09-04 | 完成: -
-> 关联 checkpoint: `.agents/docs/checkpoint/0024_换装权重迁移候选协议审计.md`
+> 关联 checkpoint: `.agents/docs/checkpoint/0025_换装候选协议实现-handoff.md`
 > 战略依据: `.agents/docs/knowledge/software/0004_三项目战略路线_以PyPMXVMD为主线.md`
 
 ## 背景
@@ -101,5 +101,9 @@ PyPMXVMD 足够成熟之前冻结，Saba 当前只作为独立验证器，不再
 - 2026-09-04：完成路线第 2 项首个只读差距审计。Phase 0.5-6 的依赖/提取/绑定/烘焙/组装
   底层能力继续复用；缺口收敛为 `PmxOperationPlan` 尚无多候选、copy-on-write 编辑和显式
   selection，真实换装脚本的加权静止姿态迁移、target 清理和纹理复制也尚未进入计划协议。
-  设计与首个代码节点见 `.agents/docs/checkpoint/0024_换装权重迁移候选协议审计.md`；审计未生成
-  或覆盖 PMX，Botan 物理、Rebuilder 和 Saba 均未混入。
+  审计未生成或覆盖 PMX，Botan 物理、Rebuilder 和 Saba 均未混入。
+- 2026-09-04：`76ac541` 完成换装 proposal/edit/select 首个代码节点。`assemble_variants` 计划现生成六类
+  独立候选、稳定 identity 和 choice group；Bone binding 支持同一 source Bone 的多个 target
+  候选及受限显式编辑。选择会校验计划内容、source/target hash、precondition、基数、依赖与
+  冲突，且不调用 writer。现有 `apply_plan()` 暂不消费 selection；下一步见
+  `.agents/docs/checkpoint/0025_换装候选协议实现-handoff.md`。
