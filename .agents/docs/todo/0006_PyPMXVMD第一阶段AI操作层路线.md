@@ -1,7 +1,7 @@
 # 0006_PyPMXVMD第一阶段 AI 操作层路线
 
 > 状态: 进行中 | 优先级: 最高 | 创建: 2026-09-04 | 完成: -
-> 关联 checkpoint: `.agents/docs/checkpoint/0027_换装加权静止姿态迁移-handoff.md`
+> 关联 checkpoint: `.agents/docs/checkpoint/0028_换装目标清理候选.md`
 > 战略依据: `.agents/docs/knowledge/software/0004_三项目战略路线_以PyPMXVMD为主线.md`
 
 ## 背景
@@ -117,3 +117,8 @@ PyPMXVMD 足够成熟之前冻结，Saba 当前只作为独立验证器，不再
   delta、权重模式/和与影响计数。RigidBody/Joint 不由权重策略移动，物理选择保持独立。
   target 清理、外部纹理复制和旧 apply 接线仍 blocked；下一步见
   `.agents/docs/checkpoint/0027_换装加权静止姿态迁移-handoff.md`。
+- 2026-09-04：`e6f72bf` 将 target Material/Face/Vertex/Morph 与依赖闭合的 Bone/Rigid Body/Joint
+  清理提升为独立 `target_cleanup:part` 候选，并接入同一共享内存 preflight。合成模型覆盖
+  共享资源保留、孤立 Vertex、Material Morph/Soft Body 引用、stale guard 和 fail-closed；
+  清理报告记录删除索引与前后计数。下一步补外部纹理资产策略，旧 apply 仍不接线；当前交接见
+  `.agents/docs/checkpoint/0028_换装目标清理候选.md`。
