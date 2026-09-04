@@ -49,8 +49,11 @@ uv run pytest -q -m "not slow" # 冒烟，确认基线是绿的
       （完成项、当前项、下一项、验证结果、已知限制）
 - [ ] 长任务：更新或新增 checkpoint 文档（见 `07_task_tracking.md`）
 - [ ] 新知识点 → `.agents/docs/knowledge/`；修掉的坑 → `.agents/docs/questions/`
-- [ ] 关键节点 git 提交（中文 Conventional Commits，见 `05_git_and_commits.md`）
-- [ ] 交付说明按 `05_git_and_commits.md` §8 的模板写
+- [ ] 任务完成时检查 `.agents/docs/checkpoint/`，将已完成、已取消或已被取代的快照归档
+      （动态交接页 `0001_当前进度与接手指南.md` 只更新、不归档；见 `07_task_tracking.md` §5）
+- [ ] 关键节点 git 提交：精确暂存后优先执行 `oco -y`；仅当它失败时手写中文
+      Conventional Commits（见 `05_git_and_commits.md` §3、§4）
+- [ ] 交付说明按 `05_git_and_commits.md` §9 的模板写
 
 ## 5. 红线速记
 
@@ -70,7 +73,10 @@ uv run pytest -q -m "not slow" # 冒烟，确认基线是绿的
 除非用户当场明确说"做完这个再停"。然后按顺序执行：
 
 1. **冻结工作**：停止写代码；未完成的修改留在工作树，不做半途提交、不回滚。
-2. **写交接 checkpoint**（自动编号）：
+2. **清理过时 checkpoint**：扫描 `.agents/docs/checkpoint/`，将已完成、已取消或已被更新
+   快照取代的 checkpoint 归档并清理引用。动态交接页 `0001_当前进度与接手指南.md`
+   只更新、不归档。先清理，再写本次交接快照（见 `07_task_tracking.md` §5）。
+3. **写交接 checkpoint**（自动编号）：
 
    ```bash
    python ~/.workbuddy/skills/project-ai-normalize/scripts/newdoc.py \
@@ -81,9 +87,9 @@ uv run pytest -q -m "not slow" # 冒烟，确认基线是绿的
    已完成（**含最近 commit 哈希**）/ 进行中与下一步（**精确到文件路径和具体操作**）/
    关键决策与上下文 / 未验证事项与风险。
 
-3. **同步动态交接页**：更新 `.agents/docs/checkpoint/0001_当前进度与接手指南.md`
+4. **同步动态交接页**：更新 `.agents/docs/checkpoint/0001_当前进度与接手指南.md`
    的"当前阶段 / 当前任务"。
-4. **输出新对话启动提示词**（代码块包裹，让用户一键复制）：
+5. **输出新对话启动提示词**（代码块包裹，让用户一键复制）：
 
 ```text
 请接手 PyPMXVMD 的一个进行中任务，上下文交接如下：

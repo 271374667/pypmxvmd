@@ -33,7 +33,7 @@
 | 构建 | `python scripts/build_cython.py` → `python scripts/build_wheels.py` |
 | 目标平台 | Windows 10/11 64bit（`cibuildwheel` 仅 `cp311-win_amd64`） |
 | 远程 | `origin` → https://github.com/271374667/pypmxvmd.git |
-| 规范版本 | v2.0（2026-09-01 建立，取代旧的 `.agents/01-07` 平铺结构） |
+| 规范版本 | v2.1（2026-09-04，补入 oco 提交流程与 checkpoint 归档规则） |
 
 **目录地图**
 
@@ -47,7 +47,7 @@ pypmxvmd/
 ├── temp/                # 临时工作区，规则见 rules/08
 ├── outputs/             # 构建与运行输出统一根（dist/build 收敛于此，规则见 rules/13）
 └── .agents/
-    ├── rules/           # 12 份细则，按需加载
+    ├── rules/           # 13 份细则，按需加载
     ├── skills/          # 本项目专属技能（Codex 项目级 skills 同名约定）
     └── docs/
         ├── knowledge/   # 精华知识（software/ 子分类） + _archive/
@@ -97,6 +97,8 @@ pypmxvmd/
 5. **中文提交**：Conventional Commits + 中文描述，一次提交一件事。
 6. **节点自行提交**：长任务 / 多功能点 / 大型重构，每完成一个可独立验证的节点就
    `git commit`（中文 Conventional Commits，一次一事，用 `git add <明确路径>` 而非 `-A`）。
+   本地提交优先用 `oco -y` 生成提交信息并完成提交；仅当 `oco -y` 不可用或失败时，
+   才按规范手写提交信息（见 `rules/05` §4）。
    需征询用户的只有三类：`git push`、release / tag / 强推 / 历史改写、`docs/` 非公开文档入库
    （详见 `rules/05` §2）。工作树里来源不明的改动默认属于用户，不顺手提交。
 
@@ -213,7 +215,7 @@ python scripts/build_wheels.py   # 打包 cp311-win_amd64 wheel
 - 修改引用后运行校验：
 
 ```bash
-python ~/.workbuddy/skills/project-ai-normalize/scripts/newdoc.py check --root .
+python ~/.workbuddy/skills/project-ai-normalize/scripts/newdoc.py --root . check
 ```
 
 - 旧版规范（`.agents/01-07` 平铺结构）已迁移；原文保存在

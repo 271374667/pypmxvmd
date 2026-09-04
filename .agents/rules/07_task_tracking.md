@@ -71,7 +71,34 @@ checkpoint/ →  进度快照（做到哪了、下一步是什么、恢复所需
    （不一致以**代码现状**为准，并更新 checkpoint）
 5. 继续推进 → 更新 checkpoint → 关键节点 commit
 
-## 5. 长任务的提交节奏
+## 5. checkpoint 的归档（防上下文污染）
+
+过时 checkpoint 描述的是失效进度，继续留在活动目录会误导后续会话，因此必须及时归档。
+
+**需要归档的情况：**
+
+- 关联 todo 已完成，验收标准全部满足；
+- checkpoint 对应任务已放弃或取消；
+- 内容已被更新的 checkpoint 完全取代。
+
+**归档方法：**
+
+1. 优先执行 `python <skill>/scripts/newdoc.py archive <文件路径>`；没有脚本环境时，
+   手动移入 `checkpoint/_archive/` 并按 `04_docs_system.md` §4 补归档说明。
+2. 同步清理 todo、其他 checkpoint、`AGENTS.md` 或动态交接页中指向旧路径的引用。
+3. 运行 `python <skill>/scripts/newdoc.py --root . check` 验证编号与引用。
+
+动态交接页 `.agents/docs/checkpoint/0001_当前进度与接手指南.md` 是例外：它是唯一状态源，
+只更新内容，**不归档**。
+
+**两个强制检查节点：**
+
+| 时机 | 动作 |
+| --- | --- |
+| 准备交接新会话前 | 先归档所有失效快照，再创建交接 checkpoint |
+| 任务阶段性或全部完成时 | 归档刚完成、取消或被取代的 checkpoint，活动目录只保留仍需继续执行的快照 |
+
+## 6. 长任务的提交节奏
 
 配合 `05_git_and_commits.md`：
 
@@ -80,7 +107,7 @@ checkpoint/ →  进度快照（做到哪了、下一步是什么、恢复所需
 - 准备做大范围改动前 → 先 commit 一个干净点作为回退锚点
 - 会话结束前 → 即使任务没完成也要 commit（WIP 也要留），并写/更新 checkpoint
 
-## 6. explore：调研任务
+## 7. explore：调研任务
 
 我让你"调研一下 / 查一下 / 这个方案可行吗"时：
 
@@ -89,7 +116,7 @@ checkpoint/ →  进度快照（做到哪了、下一步是什么、恢复所需
 3. **我确认可行** → 归档该 explore（注明归档原因与去向）+ 创建对应 todo
 4. **我否决** → 归档并注明否决原因（避免以后重复调研）
 
-## 7. 与 knowledge / questions 的边界
+## 8. 与 knowledge / questions 的边界
 
 - 任务过程中**学到的可复用知识**（为什么这样设计、这个参数怎么调）→ knowledge
 - 任务过程中**踩到并修好的坑** → questions

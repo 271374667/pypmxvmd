@@ -141,7 +141,7 @@
 
 - 引用一律使用**相对项目根**的路径，例如 `.agents/docs/knowledge/software/0001_xxx.md`。
 - 在 AGENTS.md 或 rules 中引用文档时，确保文档存在；移动/归档后**必须同步更新引用**。
-- 校验命令：`python <skill>/scripts/newdoc.py check --root <项目根>`
+- 校验命令：`python <skill>/scripts/newdoc.py --root <项目根> check`
   （检查编号重复、引用断链、空 `_archive`）。
 
 ## 7. 已有文件的整理（规范化存量文档）
