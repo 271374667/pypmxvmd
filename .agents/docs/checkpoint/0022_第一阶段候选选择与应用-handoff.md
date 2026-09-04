@@ -1,7 +1,7 @@
 # 0022_第一阶段候选选择与应用-handoff
 
 > 关联任务: `.agents/docs/todo/0006_PyPMXVMD第一阶段AI操作层路线.md`  |  更新: 2026-09-04  |  进度: Botan 新输出与 Saba 有限轨迹验证完成，人工视觉验收待执行
-> 最近 commit: `ee61cc7`（运动修复 apply 交接）；Botan 兼容写出节点待提交
+> 最近 commit: `d8379b5`（Botan 兼容写出与有限验证）
 
 ## 已完成
 

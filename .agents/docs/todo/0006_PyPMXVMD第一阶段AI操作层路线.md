@@ -84,7 +84,7 @@ PyPMXVMD 足够成熟之前冻结，Saba 当前只作为独立验证器，不再
   事务内完成根链/左右脚 IK 修改、集中验证、canonical 编码与 strict reparse，返回具体
   before/after diff。名称映射作为 runtime 数据返回且不写 VMD。定向 `61 passed`；尚未
   对真实 Botan 生成新输出或执行 Saba、PMXEditor/MMD 验收。
-- 2026-09-04：完成 Botan 受限兼容写出和 Saba 五点轨迹验证（代码节点待提交）。validator
+- 2026-09-04：完成 Botan 受限兼容写出和 Saba 五点轨迹验证（`d8379b5`）。validator
   继续拒绝规格禁止的 Group-to-Group Morph；apply 仅在源模型全部问题均属该既有违规时
   重建 Bone section，保留并报告违规，Bone index 需扩宽则拒绝。显式选择根链和左右脚 IK
   后生成独立新输出，源 PMX/VMD hash 不变；Saba 关闭物理验证原件 `腰` 五点相对位移全零，
