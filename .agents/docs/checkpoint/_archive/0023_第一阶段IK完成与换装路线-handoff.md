@@ -1,3 +1,5 @@
+> 归档时间: 2026-09-04  |  归档原因: 任务已完成  |  原路径: .agents/docs/checkpoint/0023_第一阶段IK完成与换装路线-handoff.md
+
 # 0023_第一阶段IK完成与换装路线-handoff
 
 > 关联任务: `.agents/docs/todo/0006_PyPMXVMD第一阶段AI操作层路线.md`  |  更新: 2026-09-04  |  进度: 路线第 1 项完成，第 2 项待接手

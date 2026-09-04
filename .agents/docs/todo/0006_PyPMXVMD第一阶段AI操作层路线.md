@@ -1,7 +1,7 @@
 # 0006_PyPMXVMD第一阶段 AI 操作层路线
 
 > 状态: 进行中 | 优先级: 最高 | 创建: 2026-09-04 | 完成: -
-> 关联 checkpoint: `.agents/docs/checkpoint/0023_第一阶段IK完成与换装路线-handoff.md`
+> 关联 checkpoint: `.agents/docs/checkpoint/0024_换装权重迁移候选协议审计.md`
 > 战略依据: `.agents/docs/knowledge/software/0004_三项目战略路线_以PyPMXVMD为主线.md`
 
 ## 背景
@@ -98,3 +98,8 @@ PyPMXVMD 足够成熟之前冻结，Saba 当前只作为独立验证器，不再
 - 2026-09-04：用户确认变形顺序修正输出的 IK 已正常，路线第 1 项完成当前验收。物理异常
   明确延后并独立登记为 `.agents/docs/todo/0007_Botan物理异常后续诊断.md`；主路线下一项
   转入换头/换衣服与权重迁移。
+- 2026-09-04：完成路线第 2 项首个只读差距审计。Phase 0.5-6 的依赖/提取/绑定/烘焙/组装
+  底层能力继续复用；缺口收敛为 `PmxOperationPlan` 尚无多候选、copy-on-write 编辑和显式
+  selection，真实换装脚本的加权静止姿态迁移、target 清理和纹理复制也尚未进入计划协议。
+  设计与首个代码节点见 `.agents/docs/checkpoint/0024_换装权重迁移候选协议审计.md`；审计未生成
+  或覆盖 PMX，Botan 物理、Rebuilder 和 Saba 均未混入。
