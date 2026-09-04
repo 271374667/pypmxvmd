@@ -1,5 +1,6 @@
 """Contracts for read-only PMX/VMD motion repair candidates."""
 
+import hashlib
 import json
 from copy import deepcopy
 from dataclasses import FrozenInstanceError, replace
@@ -35,6 +36,7 @@ def _repair_model(
     include_center: bool = False,
     limited: bool = True,
     include_anchor: bool = True,
+    include_mapping_target: bool = False,
 ) -> PmxModel:
     model = PmxModel()
     model.header = PmxHeader(version=2.0, name_jp="候補テスト")
@@ -65,6 +67,17 @@ def _repair_model(
             ]
         )
         parent_index = 2
+    if include_mapping_target:
+        mapping_index = len(model.bones)
+        model.bones.append(
+            PmxBone(
+                name_jp="移動親",
+                position=[0.0, 8.0, 0.0],
+                parent_index=parent_index,
+                bone_flags=_control_flags(),
+            )
+        )
+        parent_index = mapping_index
     anchor_name = "腰" if include_anchor else "胴体"
     waist_index = len(model.bones)
     model.bones.append(
@@ -140,6 +153,38 @@ def _candidate(
     candidate_id: str,
 ) -> pypmxvmd.PmxMotionRepairCandidate:
     return next(item for item in plan.candidates if item.candidate_id == candidate_id)
+
+
+def _selection_request(
+    plan: pypmxvmd.PmxMotionRepairPlan,
+    *candidates: pypmxvmd.PmxMotionRepairCandidate,
+) -> pypmxvmd.PmxMotionRepairSelectionRequest:
+    return pypmxvmd.PmxMotionRepairSelectionRequest(
+        plan.plan_id,
+        plan.diagnostic_fingerprint,
+        candidates,
+    )
+
+
+def _replace_plan_candidates(
+    plan: pypmxvmd.PmxMotionRepairPlan,
+    candidates: tuple[pypmxvmd.PmxMotionRepairCandidate, ...],
+) -> pypmxvmd.PmxMotionRepairPlan:
+    material = json.dumps(
+        {
+            "diagnostic_fingerprint": plan.diagnostic_fingerprint,
+            "config": plan.config.to_dict(),
+            "candidates": [candidate.to_dict() for candidate in candidates],
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return replace(
+        plan,
+        plan_id=f"motion-repair:{hashlib.sha256(material).hexdigest()}",
+        candidates=candidates,
+    )
 
 
 def test_proposes_independent_root_mapping_and_leg_ik_candidates() -> None:
@@ -283,10 +328,224 @@ def test_path_hash_guard_rejects_a_stale_diagnostic(tmp_path: Path) -> None:
         pypmxvmd.propose_pmx_motion_repairs(_repair_model(), report)
 
 
+def test_selects_root_and_leg_candidates_as_an_independent_combination() -> None:
+    model = _repair_model()
+    report = pypmxvmd.diagnose_pmx_motion(model, _repair_motion())
+    plan = pypmxvmd.propose_pmx_motion_repairs(model, report)
+    root = _candidate(plan, "root-chain:standard-center-groove")
+    legs = tuple(item for item in plan.candidates if item.category == "leg_ik")
+
+    selection = pypmxvmd.select_pmx_motion_repairs(
+        model,
+        plan,
+        _selection_request(plan, *reversed(legs), root),
+    )
+    encoded = json.loads(json.dumps(selection.to_dict(), ensure_ascii=False))
+
+    assert selection.candidate_ids == (
+        root.candidate_id,
+        legs[0].candidate_id,
+        legs[1].candidate_id,
+    )
+    assert selection.schema_version == "pypmxvmd-motion-repair-selection/v1"
+    assert encoded["selected_candidates"][0]["category"] == "root_chain"
+
+
+def test_explicit_safe_name_mapping_can_resolve_blocked_candidate() -> None:
+    model = _repair_model(include_mapping_target=True, limited=False)
+    model_before = deepcopy(model)
+    report = pypmxvmd.diagnose_pmx_motion(model, _repair_motion())
+    plan = pypmxvmd.propose_pmx_motion_repairs(model, report)
+    mapping = _candidate(plan, "name-map:センター")
+    edited = pypmxvmd.edit_pmx_motion_repair_candidate(
+        mapping,
+        (
+            pypmxvmd.PmxMotionRepairEditOverride(
+                mapping.edits[0].field_path,
+                "移動親",
+            ),
+        ),
+    )
+
+    selection = pypmxvmd.select_pmx_motion_repairs(
+        model,
+        plan,
+        _selection_request(plan, edited),
+    )
+
+    assert selection.selected_candidates[0].status == "proposed"
+    assert selection.selected_candidates[0].blocked_reason is None
+    assert mapping.status == "blocked"
+    assert [bone.to_list() for bone in model.bones] == [
+        bone.to_list() for bone in model_before.bones
+    ]
+
+
+def test_center_to_global_parent_mapping_is_rejected_even_when_explicit() -> None:
+    model = _repair_model(limited=False)
+    report = pypmxvmd.diagnose_pmx_motion(model, _repair_motion())
+    plan = pypmxvmd.propose_pmx_motion_repairs(model, report)
+    mapping = _candidate(plan, "name-map:センター")
+    edited = pypmxvmd.edit_pmx_motion_repair_candidate(
+        mapping,
+        (
+            pypmxvmd.PmxMotionRepairEditOverride(
+                mapping.edits[0].field_path,
+                "全ての親",
+            ),
+        ),
+    )
+
+    with pytest.raises(pypmxvmd.PmxPlanError, match="IK descendants"):
+        pypmxvmd.select_pmx_motion_repairs(
+            model,
+            plan,
+            _selection_request(plan, edited),
+        )
+
+
+def test_root_and_mapping_candidates_conflict_before_selection() -> None:
+    model = _repair_model(include_mapping_target=True, limited=False)
+    report = pypmxvmd.diagnose_pmx_motion(model, _repair_motion())
+    plan = pypmxvmd.propose_pmx_motion_repairs(model, report)
+    root = _candidate(plan, "root-chain:standard-center-groove")
+    mapping = _candidate(plan, "name-map:センター")
+    edited = pypmxvmd.edit_pmx_motion_repair_candidate(
+        mapping,
+        (
+            pypmxvmd.PmxMotionRepairEditOverride(
+                mapping.edits[0].field_path,
+                "移動親",
+            ),
+        ),
+    )
+
+    with pytest.raises(pypmxvmd.PmxPlanError, match="conflicts"):
+        pypmxvmd.select_pmx_motion_repairs(
+            model,
+            plan,
+            _selection_request(plan, root, edited),
+        )
+
+
+def test_selection_rejects_missing_dependencies_and_protected_edits() -> None:
+    model = _repair_model()
+    report = pypmxvmd.diagnose_pmx_motion(model, _repair_motion())
+    plan = pypmxvmd.propose_pmx_motion_repairs(model, report)
+    leg = next(item for item in plan.candidates if item.category == "leg_ik")
+    dependent_leg = replace(
+        leg,
+        dependencies=("root-chain:standard-center-groove",),
+    )
+    dependent_plan = _replace_plan_candidates(
+        plan,
+        tuple(
+            dependent_leg if item.candidate_id == leg.candidate_id else item
+            for item in plan.candidates
+        ),
+    )
+
+    with pytest.raises(pypmxvmd.PmxPlanError, match="missing dependencies"):
+        pypmxvmd.select_pmx_motion_repairs(
+            model,
+            dependent_plan,
+            _selection_request(dependent_plan, dependent_leg),
+        )
+
+    tampered = replace(leg, confidence="high")
+    with pytest.raises(pypmxvmd.PmxPlanError, match="protected metadata"):
+        pypmxvmd.select_pmx_motion_repairs(
+            model,
+            plan,
+            _selection_request(plan, tampered),
+        )
+
+
+def test_selection_rejects_stale_plan_identity_and_model_field() -> None:
+    model = _repair_model()
+    report = pypmxvmd.diagnose_pmx_motion(model, _repair_motion())
+    plan = pypmxvmd.propose_pmx_motion_repairs(model, report)
+    root = _candidate(plan, "root-chain:standard-center-groove")
+    stale_request = pypmxvmd.PmxMotionRepairSelectionRequest(
+        "different-plan",
+        plan.diagnostic_fingerprint,
+        (root,),
+    )
+
+    with pytest.raises(pypmxvmd.PmxPlanStaleError, match="plan_id"):
+        pypmxvmd.select_pmx_motion_repairs(model, plan, stale_request)
+
+    changed_plan = replace(
+        plan,
+        candidates=tuple(
+            replace(item, confidence="high") if item is root else item
+            for item in plan.candidates
+        ),
+    )
+    with pytest.raises(pypmxvmd.PmxPlanStaleError, match="plan content"):
+        pypmxvmd.select_pmx_motion_repairs(
+            model,
+            changed_plan,
+            _selection_request(changed_plan, root),
+        )
+
+    waist = next(bone for bone in model.bones if bone.name_jp == "腰")
+    waist.parent_index = -1
+    assert model.validate()
+    with pytest.raises(pypmxvmd.PmxPlanStaleError, match="parent changed"):
+        pypmxvmd.select_pmx_motion_repairs(
+            model,
+            plan,
+            _selection_request(plan, root),
+        )
+
+
+def test_selection_rechecks_both_path_source_hashes(tmp_path: Path) -> None:
+    model_path = tmp_path / "model.pmx"
+    motion_path = tmp_path / "motion.vmd"
+    pypmxvmd.save_pmx(_repair_model(), model_path)
+    pypmxvmd.save_vmd(_repair_motion(), motion_path)
+    report = pypmxvmd.diagnose_pmx_motion(model_path, motion_path)
+    plan = pypmxvmd.propose_pmx_motion_repairs(model_path, report)
+    root = _candidate(plan, "root-chain:standard-center-groove")
+    motion_path.write_bytes(motion_path.read_bytes() + b"stale")
+
+    with pytest.raises(pypmxvmd.PmxPlanStaleError, match="vmd source hash"):
+        pypmxvmd.select_pmx_motion_repairs(
+            model_path,
+            plan,
+            _selection_request(plan, root),
+        )
+
+
+def test_edit_helper_rejects_unknown_or_duplicate_paths() -> None:
+    model = _repair_model()
+    report = pypmxvmd.diagnose_pmx_motion(model, _repair_motion())
+    plan = pypmxvmd.propose_pmx_motion_repairs(model, report)
+    mapping = _candidate(plan, "name-map:センター")
+
+    with pytest.raises(ValueError, match="unknown"):
+        pypmxvmd.edit_pmx_motion_repair_candidate(
+            mapping,
+            (pypmxvmd.PmxMotionRepairEditOverride("unknown", "移動親"),),
+        )
+    override = pypmxvmd.PmxMotionRepairEditOverride(
+        mapping.edits[0].field_path,
+        "移動親",
+    )
+    with pytest.raises(ValueError, match="duplicate"):
+        pypmxvmd.edit_pmx_motion_repair_candidate(
+            mapping,
+            (override, override),
+        )
+
+
 def test_public_types_and_invalid_arguments_fail_fast() -> None:
     assert propose_pmx_motion_repairs is pypmxvmd.propose_pmx_motion_repairs
     assert "propose_pmx_motion_repairs" in pypmxvmd.__all__
     assert "PmxMotionRepairPlan" in pypmxvmd.__all__
+    assert "select_pmx_motion_repairs" in pypmxvmd.__all__
+    assert "PmxMotionRepairSelection" in pypmxvmd.__all__
     assert isinstance(
         pypmxvmd.PmxMotionRepairConfig(),
         pypmxvmd.PmxMotionRepairConfig,

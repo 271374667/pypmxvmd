@@ -8,12 +8,16 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass, fields, is_dataclass
+import math
+import re
+from collections import defaultdict, deque
+from dataclasses import dataclass, fields, is_dataclass, replace
 from pathlib import Path
 from typing import Literal, Mapping, TypeAlias
 
 from pypmxvmd.common.models.pmx import PmxModel
 from pypmxvmd.common.parsers.pmx_parser import PmxParser
+from pypmxvmd.common.pmx.errors import PmxPlanError, PmxPlanStaleError
 from pypmxvmd.common.pmx.motion_diagnostics import (
     PmxIkChainDiagnostic,
     PmxMotionDiagnosticReport,
@@ -29,7 +33,13 @@ RepairOperation: TypeAlias = Literal["add", "replace", "remove", "map"]
 RepairConfidence: TypeAlias = Literal["none", "low", "medium", "high"]
 
 SCHEMA_VERSION = "pypmxvmd-motion-repair-plan/v1"
+SELECTION_SCHEMA_VERSION = "pypmxvmd-motion-repair-selection/v1"
 ROOT_CHAIN_CANDIDATE_ID = "root-chain:standard-center-groove"
+
+_BONE_PARENT_PATH = re.compile(r"^bones\[(\d+)\]\.parent_index$")
+_IK_LINK_PATH = re.compile(
+    r"^bones\[(\d+)\]\.ik_links\[(\d+)\]\.(bone_index|limit_min|limit_max)$"
+)
 
 
 def _json_value(value: object) -> JsonValue:
@@ -131,6 +141,19 @@ class PmxMotionRepairEdit(_RepairValue):
 
 
 @dataclass(frozen=True, slots=True)
+class PmxMotionRepairEditOverride(_RepairValue):
+    """Replace one candidate edit's ``after`` value by exact field path.
+
+    Attributes:
+        field_path: Existing candidate edit path to replace.
+        after: New immutable JSON-compatible field value.
+    """
+
+    field_path: str
+    after: RepairValue
+
+
+@dataclass(frozen=True, slots=True)
 class PmxMotionRepairEvidence(_RepairValue):
     """Link one candidate to diagnostic facts and their field context."""
 
@@ -188,16 +211,79 @@ class PmxMotionRepairCandidate(_RepairValue):
 
 @dataclass(frozen=True, slots=True)
 class PmxMotionRepairPlan(_RepairValue):
-    """Collect deterministic, read-only candidates for one diagnostic report."""
+    """Collect deterministic, read-only candidates for one diagnostic report.
+
+    Attributes:
+        plan_id: Content-derived stable identity for stale-plan checks.
+        diagnostic_schema_version: Schema of the source diagnostic report.
+        diagnostic_fingerprint: SHA-256 of the source diagnostic report.
+        model_source: Diagnosed PMX source identity.
+        motion_source: Diagnosed VMD source identity.
+        config: Exact inference names embedded in this plan.
+        candidates: Ordered independent dry-run candidates.
+        dry_run: Always true for generated plans.
+        schema_version: Repair-plan JSON schema identifier.
+    """
 
     plan_id: str
     diagnostic_schema_version: str
     diagnostic_fingerprint: str
     model_source: PmxMotionSource
     motion_source: PmxMotionSource
+    config: PmxMotionRepairConfig
     candidates: tuple[PmxMotionRepairCandidate, ...]
     dry_run: bool = True
     schema_version: str = SCHEMA_VERSION
+
+
+@dataclass(frozen=True, slots=True)
+class PmxMotionRepairSelectionRequest(_RepairValue):
+    """Declare caller-edited candidates selected from one exact dry-run plan.
+
+    Attributes:
+        plan_id: Exact source plan identity.
+        diagnostic_fingerprint: Exact source diagnostic fingerprint.
+        selected_candidates: Immutable candidate copies explicitly selected.
+    """
+
+    plan_id: str
+    diagnostic_fingerprint: str
+    selected_candidates: tuple[PmxMotionRepairCandidate, ...]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.selected_candidates, tuple) or any(
+            not isinstance(item, PmxMotionRepairCandidate)
+            for item in self.selected_candidates
+        ):
+            raise TypeError(
+                "selected_candidates must be a tuple of PmxMotionRepairCandidate"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class PmxMotionRepairSelection(_RepairValue):
+    """Record candidates that passed source, conflict, and semantic validation.
+
+    Attributes:
+        selection_id: Content-derived stable selection identity.
+        plan_id: Exact source plan identity.
+        diagnostic_fingerprint: Exact source diagnostic fingerprint.
+        source_guards: PMX/VMD path and hash guards retained for future apply.
+        selected_candidates: Validated candidates in source-plan order.
+        schema_version: Selection JSON schema identifier.
+    """
+
+    selection_id: str
+    plan_id: str
+    diagnostic_fingerprint: str
+    source_guards: tuple[PmxMotionRepairSourceGuard, ...]
+    selected_candidates: tuple[PmxMotionRepairCandidate, ...]
+    schema_version: str = SELECTION_SCHEMA_VERSION
+
+    @property
+    def candidate_ids(self) -> tuple[str, ...]:
+        """Return selected stable IDs in deterministic request order."""
+        return tuple(item.candidate_id for item in self.selected_candidates)
 
 
 def _source_guard(source: PmxMotionSource) -> PmxMotionRepairSourceGuard:
@@ -670,6 +756,386 @@ def _leg_ik_candidates(
     return tuple(candidates)
 
 
+def _is_repair_value(value: object) -> bool:
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return True
+    return isinstance(value, tuple) and all(
+        item is None or isinstance(item, (str, int, float, bool)) for item in value
+    )
+
+
+def edit_pmx_motion_repair_candidate(
+    candidate: PmxMotionRepairCandidate,
+    overrides: tuple[PmxMotionRepairEditOverride, ...],
+) -> PmxMotionRepairCandidate:
+    """Create an immutable candidate copy with explicit ``after`` overrides.
+
+    Args:
+        candidate: Candidate returned by :func:`propose_pmx_motion_repairs`.
+        overrides: Exact field paths and replacement ``after`` values.
+
+    Returns:
+        A new candidate with protected metadata and ``before`` values preserved.
+
+    Raises:
+        TypeError: Inputs do not use the public immutable value types.
+        ValueError: An override path is missing, duplicated, or has an invalid value.
+
+    Note:
+        Candidate status and confidence are not caller-editable. A blocked explicit
+        mapping is resolved only by :func:`select_pmx_motion_repairs` after checking
+        the target Bone against the diagnosed model.
+    """
+    if not isinstance(candidate, PmxMotionRepairCandidate):
+        raise TypeError("candidate must be PmxMotionRepairCandidate")
+    if not isinstance(overrides, tuple) or any(
+        not isinstance(item, PmxMotionRepairEditOverride) for item in overrides
+    ):
+        raise TypeError("overrides must be a tuple of PmxMotionRepairEditOverride")
+    override_map: dict[str, RepairValue] = {}
+    for item in overrides:
+        if not item.field_path:
+            raise ValueError("override field_path must not be empty")
+        if item.field_path in override_map:
+            raise ValueError(f"duplicate override field path: {item.field_path}")
+        if not _is_repair_value(item.after):
+            raise ValueError(f"invalid repair value for {item.field_path}")
+        override_map[item.field_path] = item.after
+    known_paths = {item.field_path for item in candidate.edits}
+    unknown = sorted(set(override_map) - known_paths)
+    if unknown:
+        raise ValueError("unknown candidate edit path: " + ", ".join(unknown))
+    edits = tuple(
+        replace(item, after=override_map.get(item.field_path, item.after))
+        for item in candidate.edits
+    )
+    return replace(candidate, edits=edits)
+
+
+def _hash_path(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _verify_selection_sources(plan: PmxMotionRepairPlan) -> None:
+    for source in (plan.model_source, plan.motion_source):
+        if source.origin != "path":
+            continue
+        if source.path is None or source.sha256 is None:
+            raise PmxPlanStaleError(
+                f"path-backed {source.file_format} source has no hash guard"
+            )
+        path = Path(source.path)
+        if not path.is_file():
+            raise PmxPlanStaleError(
+                f"{source.file_format} source no longer exists: {path}"
+            )
+        if _hash_path(path) != source.sha256:
+            raise PmxPlanStaleError(f"{source.file_format} source hash changed: {path}")
+
+
+def _load_selection_model(
+    model_or_path: PmxModel | str | Path,
+    plan: PmxMotionRepairPlan,
+) -> PmxModel:
+    _verify_selection_sources(plan)
+    try:
+        return _load_model(model_or_path, plan.model_source)
+    except (FileNotFoundError, ValueError) as exc:
+        raise PmxPlanStaleError(str(exc)) from exc
+
+
+def _candidate_index(
+    plan: PmxMotionRepairPlan,
+) -> dict[str, PmxMotionRepairCandidate]:
+    result: dict[str, PmxMotionRepairCandidate] = {}
+    for candidate in plan.candidates:
+        if candidate.candidate_id in result:
+            raise PmxPlanError(
+                f"plan contains duplicate candidate ID: {candidate.candidate_id}"
+            )
+        result[candidate.candidate_id] = candidate
+    return result
+
+
+def _validate_plan_source_guards(plan: PmxMotionRepairPlan) -> None:
+    expected = tuple(
+        _source_guard(source) for source in (plan.model_source, plan.motion_source)
+    )
+    for candidate in plan.candidates:
+        if candidate.source_guards != expected:
+            candidate_id = candidate.candidate_id
+            raise PmxPlanStaleError(
+                f"candidate source guards do not match the plan: {candidate_id}"
+            )
+
+
+def _validate_edited_candidate(
+    base: PmxMotionRepairCandidate,
+    edited: PmxMotionRepairCandidate,
+) -> None:
+    if replace(base, edits=edited.edits) != edited:
+        raise PmxPlanError(f"candidate protected metadata changed: {base.candidate_id}")
+    if len(base.edits) != len(edited.edits):
+        raise PmxPlanError(f"candidate edit count changed: {base.candidate_id}")
+    for base_edit, edited_edit in zip(base.edits, edited.edits):
+        if replace(base_edit, after=edited_edit.after) != edited_edit:
+            raise PmxPlanError(f"candidate edit contract changed: {base.candidate_id}")
+        if not _is_repair_value(edited_edit.after):
+            raise PmxPlanError(
+                f"candidate edit has invalid value: {edited_edit.field_path}"
+            )
+
+
+def _model_bone_indices(model: PmxModel, name: str) -> tuple[int, ...]:
+    return tuple(
+        index for index, bone in enumerate(model.bones) if bone.name_jp == name
+    )
+
+
+def _reaches_body_anchor(
+    model: PmxModel,
+    start_index: int,
+    anchor_names: tuple[str, ...],
+) -> bool:
+    children: dict[int, list[int]] = defaultdict(list)
+    for index, bone in enumerate(model.bones):
+        if 0 <= bone.parent_index < len(model.bones):
+            children[bone.parent_index].append(index)
+    queue: deque[int] = deque([start_index])
+    visited = {start_index}
+    anchors = frozenset(anchor_names)
+    while queue:
+        index = queue.popleft()
+        if model.bones[index].name_jp in anchors:
+            return True
+        for child in children.get(index, ()):
+            if child not in visited:
+                visited.add(child)
+                queue.append(child)
+    return False
+
+
+def _edit_map(
+    candidate: PmxMotionRepairCandidate,
+) -> dict[str, PmxMotionRepairEdit]:
+    result: dict[str, PmxMotionRepairEdit] = {}
+    for edit in candidate.edits:
+        if edit.field_path in result:
+            raise PmxPlanError(f"candidate has duplicate edit path: {edit.field_path}")
+        result[edit.field_path] = edit
+    return result
+
+
+def _require_finite_vec3(value: RepairValue, field_path: str) -> None:
+    if (
+        not isinstance(value, tuple)
+        or len(value) != 3
+        or any(
+            isinstance(item, bool)
+            or not isinstance(item, (int, float))
+            or not math.isfinite(item)
+            for item in value
+        )
+    ):
+        raise PmxPlanError(f"{field_path} must be a finite vec3 tuple")
+
+
+def _plan_id_for(
+    diagnostic_fingerprint: str,
+    config: PmxMotionRepairConfig,
+    candidates: tuple[PmxMotionRepairCandidate, ...],
+) -> str:
+    material = json.dumps(
+        {
+            "diagnostic_fingerprint": diagnostic_fingerprint,
+            "config": config.to_dict(),
+            "candidates": [candidate.to_dict() for candidate in candidates],
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return f"motion-repair:{hashlib.sha256(material).hexdigest()}"
+
+
+def _validate_root_selection(
+    model: PmxModel,
+    plan: PmxMotionRepairPlan,
+    candidate: PmxMotionRepairCandidate,
+) -> PmxMotionRepairCandidate:
+    if candidate.status != "proposed":
+        raise PmxPlanError(
+            f"root-chain candidate is not selectable: {candidate.candidate_id}"
+        )
+    edits = _edit_map(candidate)
+    center_path = f"bones[add:{plan.config.center_name}]"
+    groove_path = f"bones[add:{plan.config.groove_name}]"
+    required_paths = {
+        f"{center_path}.name_jp",
+        f"{center_path}.position",
+        f"{center_path}.parent_index",
+        f"{center_path}.bone_flags",
+        f"{groove_path}.name_jp",
+        f"{groove_path}.position",
+        f"{groove_path}.parent_index",
+        f"{groove_path}.bone_flags",
+    }
+    if not required_paths <= set(edits):
+        raise PmxPlanError("root-chain candidate is missing required Bone fields")
+    center_name = edits[f"{center_path}.name_jp"].after
+    groove_name = edits[f"{groove_path}.name_jp"].after
+    if not isinstance(center_name, str) or center_name != plan.config.center_name:
+        raise PmxPlanError("root-chain center name must match the active VMD track")
+    if not isinstance(groove_name, str) or not groove_name:
+        raise PmxPlanError("root-chain groove name must be a non-empty string")
+    if center_name == groove_name:
+        raise PmxPlanError("root-chain center and groove names must be distinct")
+    for name in (center_name, groove_name):
+        if _model_bone_indices(model, name):
+            raise PmxPlanStaleError(f"root-chain Bone name is no longer absent: {name}")
+    _require_finite_vec3(
+        edits[f"{center_path}.position"].after,
+        f"{center_path}.position",
+    )
+    _require_finite_vec3(
+        edits[f"{groove_path}.position"].after,
+        f"{groove_path}.position",
+    )
+    for path in (f"{center_path}.bone_flags", f"{groove_path}.bone_flags"):
+        flags = edits[path].after
+        if not isinstance(flags, tuple) or not {
+            "rotateable",
+            "translateable",
+            "visible",
+            "enabled",
+        } <= set(flags):
+            raise PmxPlanError(f"{path} must retain standard root control flags")
+    base = next(
+        item for item in plan.candidates if item.candidate_id == candidate.candidate_id
+    )
+    base_edits = _edit_map(base)
+    if (
+        edits[f"{center_path}.parent_index"].after
+        != base_edits[f"{center_path}.parent_index"].after
+    ):
+        raise PmxPlanError("root-chain global parent reference cannot be changed")
+    if edits[f"{groove_path}.parent_index"].after != f"added:{center_name}":
+        raise PmxPlanError("root-chain groove must be parented to the added center")
+    branch_edits = [
+        item
+        for item in candidate.edits
+        if item.operation == "replace" and _BONE_PARENT_PATH.fullmatch(item.field_path)
+    ]
+    if len(branch_edits) != 1:
+        raise PmxPlanError("root-chain candidate must reparent exactly one body branch")
+    branch_edit = branch_edits[0]
+    match = _BONE_PARENT_PATH.fullmatch(branch_edit.field_path)
+    if match is None:
+        raise PmxPlanError("root-chain body branch path is invalid")
+    branch_index = int(match.group(1))
+    if not 0 <= branch_index < len(model.bones):
+        raise PmxPlanStaleError("root-chain body branch index is no longer valid")
+    if model.bones[branch_index].parent_index != branch_edit.before:
+        raise PmxPlanStaleError("root-chain body branch parent changed")
+    if not _reaches_body_anchor(model, branch_index, plan.config.body_anchor_names):
+        raise PmxPlanStaleError(
+            "root-chain body branch no longer reaches a body anchor"
+        )
+    if branch_edit.after != f"added:{groove_name}":
+        raise PmxPlanError("root-chain body branch must use the added groove")
+    return candidate
+
+
+def _validate_mapping_selection(
+    model: PmxModel,
+    plan: PmxMotionRepairPlan,
+    candidate: PmxMotionRepairCandidate,
+) -> PmxMotionRepairCandidate:
+    if len(candidate.edits) != 1 or candidate.edits[0].operation != "map":
+        raise PmxPlanError("name-mapping candidate must contain one map edit")
+    target_name = candidate.edits[0].after
+    if not isinstance(target_name, str) or not target_name:
+        raise PmxPlanError("name-mapping target must be an explicit Bone name")
+    source_name = candidate.candidate_id.removeprefix("name-map:")
+    if (
+        source_name == plan.config.center_name
+        and target_name == plan.config.global_parent_name
+    ):
+        raise PmxPlanError(
+            "mapping center to the global parent would also move its IK descendants"
+        )
+    indices = _model_bone_indices(model, target_name)
+    if len(indices) != 1:
+        raise PmxPlanError(
+            f"name-mapping target must match exactly one PMX Bone: {target_name!r}"
+        )
+    target_index = indices[0]
+    if not model.bones[target_index].bone_flags.translateable:
+        raise PmxPlanError(f"name-mapping target is not translatable: {target_name!r}")
+    if not _reaches_body_anchor(model, target_index, plan.config.body_anchor_names):
+        raise PmxPlanError(
+            f"name-mapping target does not reach a body anchor: {target_name!r}"
+        )
+    return replace(
+        candidate,
+        status="proposed",
+        confidence="low",
+        blocked_reason=None,
+    )
+
+
+def _validate_leg_ik_selection(
+    model: PmxModel,
+    candidate: PmxMotionRepairCandidate,
+) -> PmxMotionRepairCandidate:
+    if candidate.status != "proposed":
+        raise PmxPlanError(
+            f"blocked foot-IK candidate is not selectable: {candidate.candidate_id}"
+        )
+    matched: list[tuple[int, int, str, PmxMotionRepairEdit]] = []
+    for edit in candidate.edits:
+        match = _IK_LINK_PATH.fullmatch(edit.field_path)
+        if match is None:
+            raise PmxPlanError(f"invalid foot-IK edit path: {edit.field_path}")
+        matched.append((int(match.group(1)), int(match.group(2)), match.group(3), edit))
+    if {item[2] for item in matched} != {"limit_min", "limit_max"}:
+        raise PmxPlanError("foot-IK candidate must remove both link limits")
+    controllers = {(item[0], item[1]) for item in matched}
+    if len(controllers) != 1:
+        raise PmxPlanError("foot-IK candidate edits must target one link")
+    controller_index, link_index = next(iter(controllers))
+    if not 0 <= controller_index < len(model.bones):
+        raise PmxPlanStaleError("foot-IK controller index is no longer valid")
+    links = model.bones[controller_index].ik_links
+    if not 0 <= link_index < len(links):
+        raise PmxPlanStaleError("foot-IK link index is no longer valid")
+    link = links[link_index]
+    current = {
+        "limit_min": tuple(link.limit_min) if link.limit_min is not None else None,
+        "limit_max": tuple(link.limit_max) if link.limit_max is not None else None,
+    }
+    for _, _, field_name, edit in matched:
+        if current[field_name] != edit.before:
+            raise PmxPlanStaleError(f"foot-IK precondition changed: {edit.field_path}")
+        if edit.after is not None:
+            raise PmxPlanError(
+                f"foot-IK limit removal must use None: {edit.field_path}"
+            )
+    bone_path = f"bones[{controller_index}].ik_links[{link_index}].bone_index"
+    bone_preconditions = [
+        item for item in candidate.preconditions if item.field_path == bone_path
+    ]
+    if len(bone_preconditions) != 1:
+        raise PmxPlanError("foot-IK candidate has no unique bone-index precondition")
+    if link.bone_index != bone_preconditions[0].expected:
+        raise PmxPlanStaleError("foot-IK link bone index changed")
+    return candidate
+
+
 def _diagnostic_fingerprint(report: PmxMotionDiagnosticReport) -> str:
     payload = json.dumps(
         report.to_dict(), ensure_ascii=False, sort_keys=True, separators=(",", ":")
@@ -716,23 +1182,132 @@ def propose_pmx_motion_repairs(
         + _leg_ik_candidates(diagnostic)
     )
     fingerprint = _diagnostic_fingerprint(diagnostic)
-    plan_material = json.dumps(
+    return PmxMotionRepairPlan(
+        _plan_id_for(fingerprint, config, candidates),
+        diagnostic.schema_version,
+        fingerprint,
+        diagnostic.model_source,
+        diagnostic.motion_source,
+        config,
+        candidates,
+    )
+
+
+def select_pmx_motion_repairs(
+    model_or_path: PmxModel | str | Path,
+    plan: PmxMotionRepairPlan,
+    request: PmxMotionRepairSelectionRequest,
+) -> PmxMotionRepairSelection:
+    """Validate caller-edited candidates and record an explicit selection.
+
+    Args:
+        model_or_path: The unchanged PMX model or path used to build ``plan``.
+        plan: Exact dry-run plan returned by :func:`propose_pmx_motion_repairs`.
+        request: Caller-edited candidate copies selected from that plan.
+
+    Returns:
+        An immutable, JSON-serializable validated selection.
+
+    Raises:
+        TypeError: ``plan`` or ``request`` has the wrong public type.
+        PmxPlanStaleError: Source hashes, plan identity, or field values changed.
+        PmxPlanError: A candidate is invalid, blocked, conflicting, or incomplete.
+
+    Note:
+        This function remains read-only and has no apply behavior. Protected
+        candidate metadata cannot be edited. A name mapping is resolved only after
+        its explicit target passes topology checks.
+    """
+    if not isinstance(plan, PmxMotionRepairPlan):
+        raise TypeError("plan must be PmxMotionRepairPlan")
+    if not isinstance(request, PmxMotionRepairSelectionRequest):
+        raise TypeError("request must be PmxMotionRepairSelectionRequest")
+    if plan.plan_id != _plan_id_for(
+        plan.diagnostic_fingerprint,
+        plan.config,
+        plan.candidates,
+    ):
+        raise PmxPlanStaleError("plan content no longer matches its plan_id")
+    _validate_plan_source_guards(plan)
+    if request.plan_id != plan.plan_id:
+        raise PmxPlanStaleError("selection request plan_id does not match the plan")
+    if request.diagnostic_fingerprint != plan.diagnostic_fingerprint:
+        raise PmxPlanStaleError(
+            "selection request diagnostic fingerprint does not match the plan"
+        )
+    if not request.selected_candidates:
+        raise PmxPlanError("selection request must contain at least one candidate")
+    model = _load_selection_model(model_or_path, plan)
+    available = _candidate_index(plan)
+    requested: dict[str, PmxMotionRepairCandidate] = {}
+    for candidate in request.selected_candidates:
+        if not isinstance(candidate, PmxMotionRepairCandidate):
+            raise TypeError(
+                "selected_candidates must contain PmxMotionRepairCandidate values"
+            )
+        if candidate.candidate_id in requested:
+            raise PmxPlanError(
+                f"duplicate selected candidate ID: {candidate.candidate_id}"
+            )
+        base = available.get(candidate.candidate_id)
+        if base is None:
+            raise PmxPlanError(
+                f"selected candidate is not in this plan: {candidate.candidate_id}"
+            )
+        _validate_edited_candidate(base, candidate)
+        requested[candidate.candidate_id] = candidate
+    selected_ids = frozenset(requested)
+    for candidate in requested.values():
+        missing = sorted(set(candidate.dependencies) - selected_ids)
+        if missing:
+            raise PmxPlanError(
+                f"candidate {candidate.candidate_id} has missing dependencies: "
+                + ", ".join(missing)
+            )
+        conflicts = sorted(set(candidate.conflicts) & selected_ids)
+        if conflicts:
+            raise PmxPlanError(
+                f"candidate {candidate.candidate_id} conflicts with: "
+                + ", ".join(conflicts)
+            )
+        if candidate.status == "unrepairable":
+            raise PmxPlanError(
+                f"unrepairable candidate cannot be selected: {candidate.candidate_id}"
+            )
+    ordered = tuple(
+        requested[item.candidate_id]
+        for item in plan.candidates
+        if item.candidate_id in requested
+    )
+    resolved = []
+    for candidate in ordered:
+        if candidate.category == "root_chain":
+            resolved.append(_validate_root_selection(model, plan, candidate))
+        elif candidate.category == "name_mapping":
+            resolved.append(_validate_mapping_selection(model, plan, candidate))
+        elif candidate.category == "leg_ik":
+            resolved.append(_validate_leg_ik_selection(model, candidate))
+        else:
+            raise PmxPlanError(f"unsupported repair category: {candidate.category!r}")
+    source_guards = tuple(
+        _source_guard(source) for source in (plan.model_source, plan.motion_source)
+    )
+    payload = json.dumps(
         {
-            "diagnostic_fingerprint": fingerprint,
-            "config": config.to_dict(),
-            "candidates": [candidate.to_dict() for candidate in candidates],
+            "plan_id": plan.plan_id,
+            "diagnostic_fingerprint": plan.diagnostic_fingerprint,
+            "selected_candidates": [item.to_dict() for item in resolved],
         },
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),
     ).encode("utf-8")
-    return PmxMotionRepairPlan(
-        f"motion-repair:{hashlib.sha256(plan_material).hexdigest()}",
-        diagnostic.schema_version,
-        fingerprint,
-        diagnostic.model_source,
-        diagnostic.motion_source,
-        candidates,
+    return PmxMotionRepairSelection(
+        f"motion-repair-selection:{hashlib.sha256(payload).hexdigest()}",
+        plan.plan_id,
+        plan.diagnostic_fingerprint,
+        source_guards,
+        tuple(resolved),
     )
 
 
@@ -740,9 +1315,14 @@ __all__ = [
     "PmxMotionRepairCandidate",
     "PmxMotionRepairConfig",
     "PmxMotionRepairEdit",
+    "PmxMotionRepairEditOverride",
     "PmxMotionRepairEvidence",
     "PmxMotionRepairPlan",
     "PmxMotionRepairPrecondition",
+    "PmxMotionRepairSelection",
+    "PmxMotionRepairSelectionRequest",
     "PmxMotionRepairSourceGuard",
+    "edit_pmx_motion_repair_candidate",
     "propose_pmx_motion_repairs",
+    "select_pmx_motion_repairs",
 ]
