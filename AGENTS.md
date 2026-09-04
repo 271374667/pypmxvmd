@@ -15,6 +15,12 @@
 
 ## 1. 项目速览
 
+> 当前战略（2026-09-04）：PyPMXVMD 是三项目主线，先建设 Python AI 操作层；第一阶段按损坏 IK、
+> 换装/权重迁移、PMXEditor 常用 API、空物理生成推进。当前执行清单见
+> `.agents/docs/todo/0006_PyPMXVMD第一阶段AI操作层路线.md`，战略说明见
+> `.agents/docs/knowledge/software/0004_三项目战略路线_以PyPMXVMD为主线.md`，动态状态见
+> `.agents/docs/checkpoint/0001_当前进度与接手指南.md`。
+
 | 项目 | 内容 |
 | --- | --- |
 | 名称 | `pypmxvmd` 2.7.1 |
