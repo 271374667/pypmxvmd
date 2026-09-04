@@ -19,10 +19,11 @@ PyPMXVMD 足够成熟之前冻结，Saba 当前只作为独立验证器，不再
 ### 1. 损坏 IK 自动恢复（最高优先级）
 
 - 建立 `diagnose -> propose candidates -> caller edits/selects -> apply` 的 Python API。
-- 以狮白牡丹损坏模型为主样本，以 TDA 和 Fubuki 为健康参考；候选修复版本仅作差异样本，
+- 以狮白牡丹损坏模型为主样本，以 TDA 和 Fubuki 都作为健康参考；候选修复版本仅作差异样本，
   不能当作黄金答案。
 - 使用 `PV809_ANU_P1_00_out.vmd` 检查完整 IK 及根位移；全角色根位移不动必须单独诊断，
-  不能只归因于脚部 IK。
+  不能只归因于脚部 IK。根位移按健康基线比较非零、方向和时序等相对轨迹，不要求跨模型
+  绝对 PMX 单位完全相同。
 - 覆盖骨骼 parent/append/IK target/link/limit、显示状态、中心/全ての親及 VMD 名称映射，
   并为无法安全推断的情况保留 `unrepairable` 候选与证据。
 
