@@ -1,3 +1,5 @@
+> 归档时间: 2026-09-04  |  归档原因: 共享内存预检节点已由 24acc5b 完成，交接由 0026 取代  |  原路径: .agents/docs/checkpoint/0025_换装候选协议实现-handoff.md
+
 # 0025_换装候选协议实现-handoff
 
 > 关联任务: `.agents/docs/todo/0006_PyPMXVMD第一阶段AI操作层路线.md`、

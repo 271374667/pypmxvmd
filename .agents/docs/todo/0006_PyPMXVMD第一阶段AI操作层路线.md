@@ -1,7 +1,7 @@
 # 0006_PyPMXVMD第一阶段 AI 操作层路线
 
 > 状态: 进行中 | 优先级: 最高 | 创建: 2026-09-04 | 完成: -
-> 关联 checkpoint: `.agents/docs/checkpoint/0025_换装候选协议实现-handoff.md`
+> 关联 checkpoint: `.agents/docs/checkpoint/0026_换装共享内存预检实现-handoff.md`
 > 战略依据: `.agents/docs/knowledge/software/0004_三项目战略路线_以PyPMXVMD为主线.md`
 
 ## 背景
@@ -105,5 +105,11 @@ PyPMXVMD 足够成熟之前冻结，Saba 当前只作为独立验证器，不再
 - 2026-09-04：`76ac541` 完成换装 proposal/edit/select 首个代码节点。`assemble_variants` 计划现生成六类
   独立候选、稳定 identity 和 choice group；Bone binding 支持同一 source Bone 的多个 target
   候选及受限显式编辑。选择会校验计划内容、source/target hash、precondition、基数、依赖与
-  冲突，且不调用 writer。现有 `apply_plan()` 暂不消费 selection；下一步见
-  `.agents/docs/checkpoint/0025_换装候选协议实现-handoff.md`。
+  冲突，且不调用 writer。现有 `apply_plan()` 暂不消费 selection。
+- 2026-09-04：`24acc5b` 完成 selection 驱动的共享内存 preflight。新公开
+  `preflight_pmx_operation()` 重验 plan/selection/source guard/hash/precondition，复用既有
+  analyze/extract/bind/bake/fit/assemble 和 strict round-trip，返回实际计数、Bone/资源动作、
+  阻断诊断、语义 hash 与稳定 dry-run fingerprint；每个 variant 从同一 target 快照独立开始，
+  不创建目录或写 PMX。`weighted_bone_rest_pose`、target 清理、外部纹理复制和旧 apply 接线
+  仍保持 blocked/未实现；下一步见
+  `.agents/docs/checkpoint/0026_换装共享内存预检实现-handoff.md`。
