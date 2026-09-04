@@ -1,7 +1,7 @@
 # 0006_PyPMXVMD第一阶段 AI 操作层路线
 
 > 状态: 进行中 | 优先级: 最高 | 创建: 2026-09-04 | 完成: -
-> 关联 checkpoint: `.agents/docs/checkpoint/0022_第一阶段候选选择与应用-handoff.md`
+> 关联 checkpoint: `.agents/docs/checkpoint/0023_第一阶段IK完成与换装路线-handoff.md`
 > 战略依据: `.agents/docs/knowledge/software/0004_三项目战略路线_以PyPMXVMD为主线.md`
 
 ## 背景
@@ -95,3 +95,6 @@ PyPMXVMD 足够成熟之前冻结，Saba 当前只作为独立验证器，不再
   更新掩盖了该问题。`51bc758` 已把新增根控制骨和既有全局父骨后代的变形层调整纳入显式
   候选 diff、stale guard、选择校验和 apply，真实修正输出静态顺序及 Saba 回归通过。
   定向组合 `149 passed`；修正输出仍待 PMXEditor/MMD 人工验收，不能据此批准脚 IK 候选。
+- 2026-09-04：用户确认变形顺序修正输出的 IK 已正常，路线第 1 项完成当前验收。物理异常
+  明确延后并独立登记为 `.agents/docs/todo/0007_Botan物理异常后续诊断.md`；主路线下一项
+  转入换头/换衣服与权重迁移。

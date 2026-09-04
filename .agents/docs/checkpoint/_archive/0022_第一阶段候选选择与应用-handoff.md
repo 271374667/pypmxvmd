@@ -1,6 +1,8 @@
+> 归档时间: 2026-09-04  |  归档原因: 任务已完成  |  原路径: .agents/docs/checkpoint/0022_第一阶段候选选择与应用-handoff.md
+
 # 0022_第一阶段候选选择与应用-handoff
 
-> 关联任务: `.agents/docs/todo/0006_PyPMXVMD第一阶段AI操作层路线.md`  |  更新: 2026-09-04  |  进度: 首个输出被 PMXEditor 否决，变形顺序修正输出待人工复验
+> 关联任务: `.agents/docs/todo/0006_PyPMXVMD第一阶段AI操作层路线.md`  |  更新: 2026-09-04  |  进度: 已完成，用户确认修正输出 IK 正常
 > 最近 commit: `51bc758`（PMXEditor 根链变形顺序修复）
 
 ## 已完成
@@ -57,15 +59,14 @@
   的 SHA-256 为 `8cbfe847d47bc3e5e5aced325962871b09a1db35175928164337450b13291845`。
   `センター/グルーブ` 为 layer 0，`腰` 为 layer 1，全部 parent 运行顺序检查通过；源哈希、
   非 Bone 字节和 Morph 语义保持。Saba 新旧输出五点根链/足 IK 轨迹相等，PMXEditor 尚待复验。
+- 2026-09-04 用户确认修正输出的 IK 已正常。仍存在的物理异常不属于本根链/脚 IK 节点，
+  已独立登记到 `.agents/docs/todo/0007_Botan物理异常后续诊断.md` 并按用户要求延后。
 
-## 进行中（下一步从这里继续）
+## 收尾结论
 
-1. 由用户使用 PMXEditor v0.2.2.2 和 MMD 对新的 `ordered` Botan 输出做人工加载与视觉验收；重点
-   检查根位移、膝朝向、足底接触及整段动作，不覆盖任何原件。
-2. 在人工验收前，只能把当前结果表述为独立加载和有限轨迹验证，不能批准 leg IK 候选为
-   黄金答案或把 Saba 指标升级为视觉批准。
-3. 代码节点提交后可进入路线第二项换头/换衣服与权重迁移；继续保持候选化、显式选择和
-   新输出路径边界，不修改 Rebuilder 或 Saba。
+1. 损坏 IK 的 diagnose/propose/select/apply 协议及 Botan 修正输出已完成当前验收。
+2. 现有 leg IK candidate 仍只是部分差异证据，不能升级为通用黄金答案。
+3. 主路线下一项是换头/换衣服与权重迁移；物理异常由 todo `0007` 延后独立处理。
 
 ## 待办
 
@@ -74,7 +75,7 @@
 - [x] 根链 + 左右脚 IK 可组合，根链与同一根轨迹名称映射互斥的测试矩阵。
 - [x] 后续 apply 的事务、strict reparse、源保护、rollback 和差异报告。
 - [x] Saba 相对轨迹验证（apply 之后）。
-- [ ] PMXEditor/MMD 人工验收。
+- [x] 用户人工确认修正输出 IK 正常。
 
 ## 关键决策与上下文（恢复任务必读）
 
@@ -114,4 +115,4 @@ git diff --check
 与 API 定向组合 `149 passed`（均 `pytest-xdist -n auto`）。Black、isort、局部 mypy、
 flake8（忽略 E203/E501/F401/W503）、compileall、文档引用检查和 `git diff --check` 通过。
 Botan 修正输出和 Saba 审计只位于忽略的 `temp/0003_第一阶段Botan模拟/`；首个输出已由
-PMXEditor 否决，修正输出尚未执行 PMXEditor/MMD 视觉验收。
+PMXEditor 否决，修正输出随后由用户确认 IK 正常。物理异常未在本节点处理。
