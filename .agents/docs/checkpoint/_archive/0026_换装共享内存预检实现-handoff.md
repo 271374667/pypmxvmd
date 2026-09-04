@@ -1,3 +1,5 @@
+> 归档时间: 2026-09-04  |  归档原因: 已由0027加权静止姿态迁移交接取代  |  原路径: .agents/docs/checkpoint/0026_换装共享内存预检实现-handoff.md
+
 # 0026_换装共享内存预检实现-handoff
 
 > 关联任务: `.agents/docs/todo/0006_PyPMXVMD第一阶段AI操作层路线.md`、

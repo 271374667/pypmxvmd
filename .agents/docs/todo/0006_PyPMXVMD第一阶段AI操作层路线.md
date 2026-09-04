@@ -1,7 +1,7 @@
 # 0006_PyPMXVMD第一阶段 AI 操作层路线
 
 > 状态: 进行中 | 优先级: 最高 | 创建: 2026-09-04 | 完成: -
-> 关联 checkpoint: `.agents/docs/checkpoint/0026_换装共享内存预检实现-handoff.md`
+> 关联 checkpoint: `.agents/docs/checkpoint/0027_换装加权静止姿态迁移-handoff.md`
 > 战略依据: `.agents/docs/knowledge/software/0004_三项目战略路线_以PyPMXVMD为主线.md`
 
 ## 背景
@@ -110,6 +110,10 @@ PyPMXVMD 足够成熟之前冻结，Saba 当前只作为独立验证器，不再
   `preflight_pmx_operation()` 重验 plan/selection/source guard/hash/precondition，复用既有
   analyze/extract/bind/bake/fit/assemble 和 strict round-trip，返回实际计数、Bone/资源动作、
   阻断诊断、语义 hash 与稳定 dry-run fingerprint；每个 variant 从同一 target 快照独立开始，
-  不创建目录或写 PMX。`weighted_bone_rest_pose`、target 清理、外部纹理复制和旧 apply 接线
-  仍保持 blocked/未实现；下一步见
-  `.agents/docs/checkpoint/0026_换装共享内存预检实现-handoff.md`。
+  不创建目录或写 PMX。该节点尚未实现的独立策略由后续节点继续补齐。
+- 2026-09-04：`269a224` 将 `weighted_bone_rest_pose()` 提升为公共 translation-only 策略，
+  通过 `weight_transfer:part` 显式选择进入同一 preflight。合成模型覆盖 BDEF1/2/4、SDEF、
+  QDEF、静止姿态差、未映射父链继承和非法布局/映射/数值/cycle；报告记录输入快照、Bone
+  delta、权重模式/和与影响计数。RigidBody/Joint 不由权重策略移动，物理选择保持独立。
+  target 清理、外部纹理复制和旧 apply 接线仍 blocked；下一步见
+  `.agents/docs/checkpoint/0027_换装加权静止姿态迁移-handoff.md`。
