@@ -1,0 +1,108 @@
+# PyPMXVMD · 架构总览
+
+> 类型: 活文档（原地更新，不编号、不归档）  |  最后更新: 2026-09-04
+> 基线 commit: `a67079a`  |  适用版本: `2.7.1`
+> 维护: AI 在四个关键节点更新（见 `.agents/rules/15_architecture_doc.md` §4）
+
+## 1. 这个项目是干什么的
+
+- **一句话**：为 Python 调用方读取、验证、编辑和写出 MikuMikuDance 的 PMX / VMD / VPD 文件，
+  并提供可审计的模型诊断、候选选择与事务式修改能力。
+- **背景与动因**：项目当前是三项目主线中的 Python AI 操作层，目标用户是需要以代码或 AI
+  编排 MMD 模型/动作操作的开发者；逐步把 PMXEditor 常用操作转成可验证、可组合、可拒绝的 API。
+- **明确不做**：不覆盖真实输入；不把推断候选当成格式事实；不把 canonical 重写宣称为源字节无损；
+  不由 Saba 承担编辑职责；不在核心解析路径引入必需运行时依赖；不维护 Linux 发布包。
+
+## 2. 外部形态
+
+- **交付物**：Python 库、sdist 与 Windows CPython 3.11 64bit wheel；没有 CLI、GUI、服务或数据库。
+- **调用入口**：`import pypmxvmd`；公开加载/保存、PMX 文档、编辑器、事务、换装和运动修复 API
+  从 `pypmxvmd/__init__.py` 导出。
+- **运行方式**：核心库零运行时依赖；`pip install "pypmxvmd[all]"` 才启用 numpy/scipy 数值能力；
+  Cython 扩展是可选加速，纯 Python fallback 必须可用。
+- **工程入口**：`uv sync`、`uv run pytest`、`uv run ruff format/check`、`uv run ty check`、
+  `scripts/build_cython.py`、`scripts/build_wheels.py`。
+
+## 3. 模块地图
+
+| 模块 / 目录 | 职责（一句话） | 入口 | 对外提供 | 依赖谁 | 被谁依赖 |
+| --- | --- | --- | --- | --- | --- |
+| `pypmxvmd/__init__.py` | 稳定公开门面与便捷函数 | `load*` / `save*` | 全部公共 API、版本 | parsers、models、common/pmx | 外部调用方、API 测试 |
+| `pypmxvmd/common/models/` | PMX/VMD/VPD 语义数据模型 | `PmxModel`、`VmdMotion`、`VpdPose` | 记录、枚举承载对象 | `base.py`、标准库 | parsers、PMX 能力层、调用方 |
+| `pypmxvmd/common/io/` | 二进制/文本读写原语和可选 Cython I/O | `BinaryIOHandler`、`TextIOHandler` | 基础读写能力 | 标准库、可选扩展 | parsers |
+| `pypmxvmd/common/parsers/` | PMX/VMD/VPD 标准、fast、Cython 解析选择 | `PmxParser`、`VmdParser`、`VpdParser` | 模型解析、VMD/VPD 写出 | models、io、PMX cursor/report | 顶层门面、document |
+| `pypmxvmd/common/pmx/{cursor,report,validator,writer,document}.py` | PMX 边界检查、完整性证据、校验、canonical/source-backed 写出 | `PmxCursor`、`PmxDocument`、`PmxValidator`、`PmxWriter` | 严格格式层契约 | models、标准库 | 编辑、事务、换装、修复、顶层 API |
+| `pypmxvmd/common/pmx/editing.py` | 单 section 集合编辑与引用重映射 | `Pmx*Editor` | copy-on-write 编辑结果 | document、models、validator | 顶层 API、事务 |
+| `pypmxvmd/common/pmx/transaction.py` | 跨 section 原子编辑、临时引用与物理组件验证 | `PmxEditTransaction` | 事务结果和索引映射 | editing、document、validator | 顶层 API、AI 操作层 |
+| `pypmxvmd/common/pmx/outfit.py` | 观察、依赖闭包、部件提取/绑定/组装、工作区和换装计划 | `inspect_pmx`、`PmxVariantBuilder`、`plan_pmx_operation` | 换装与资源候选能力 | parsers、document、models、validator；可选 numpy/scipy | 顶层 API、换装调用方 |
+| `pypmxvmd/common/pmx/motion_diagnostics.py` | PMX + VMD 的根链、IK、显示与名称映射只读诊断 | `diagnose_pmx_motion` | 结构化诊断报告 | models、parsers | motion_repair、顶层 API |
+| `pypmxvmd/common/pmx/motion_repair.py` | 诊断后的候选、编辑、选择和受保护 apply | `propose_*` / `select_*` / `apply_*` | 可审计修复协议 | diagnostics、transaction、writer、validator | 顶层 API |
+| `scripts/` | Cython、wheel 与分发验证 | 三个构建脚本 | 可复现构建流程 | uv/setuptools/cibuildwheel | 开发者、CI |
+| `tests/` | 合成契约、语料、parity、API、打包与性能验证 | `pytest` | 回归证据 | pypmxvmd、只读语料 | 开发流程 |
+
+## 4. 交互关系
+
+```text
+外部调用方
+    -> pypmxvmd/__init__.py（公开兼容面）
+       -> parsers -> models + io + PMX cursor/report
+       -> PMX document/validator/writer
+          -> editing/transaction
+          -> outfit 与 motion_diagnostics/motion_repair
+             -> 候选/选择/前置条件校验 -> 新输出路径
+```
+
+- **读取主流程**：顶层 `load*` 根据格式选择 parser；PMX strict 返回完整 `PmxModel`，partial 返回带
+  完整性证据的 `PmxParseResult`，document 返回保留源字节和字段 span 的 `PmxDocument`。
+- **写出主流程**：VMD/VPD 由对应 parser 写出；PMX 先集中校验，再按显式 `canonical` 或
+  `lossless_patch` 模式写临时文件并原子发布到新目标。
+- **AI 操作流**：只读诊断/观察 -> 生成不可变候选和证据 -> 调用方编辑/选择 -> 校验 source hash、
+  precondition、依赖与冲突 -> 事务应用 -> strict reparse/差异证据；选择前不得写 PMX。
+- `common/pmx/__init__.py` 对事务和诊断类使用惰性导出以避开模型导入环；不要改成反向依赖。
+
+## 5. 状态与外部边界
+
+- **持久化**：仅 PMX/VMD/VPD、文本导出、计划/报告 JSON 和构建产物；没有数据库或网络服务。
+- **文件边界**：真实语料位于本地 `data/`、`tests/data/` 或 `temp/NNNN_*/`，原件只读；测试写入
+  `tmp_path`，正式输出进入 `outputs/` 子目录。
+- **外部 IO**：核心库不联网、不隐式启动外部程序；构建脚本可调用 setuptools/cibuildwheel 子进程。
+- **配置**：包与工具链由 `pyproject.toml` / `uv.lock` 控制；Cython 构建和本地 corpus 可受显式
+  环境变量控制。外部验证器和 PMXEditor/MMD 不属于库运行时依赖。
+
+## 6. 关键不变量（最容易改错的地方）
+
+- 标准 Python、fast Python、Cython 三条解析路径必须同输入、同模型、同拒绝条件 —— **违反**：
+  安装形态会改变格式语义 —— **生效范围**：`common/parsers/`、`common/io/`。
+- Header 决定文本编码、额外 UV 数和各类索引宽度，不能统一按固定宽度读取 —— **违反**：
+  后续 section 偏移连锁错位并可能静默损坏 —— **生效范围**：PMX cursor/parser/writer。
+- 未读到规定 EOF 或遇到未知/非法记录时必须显式 incomplete/报错，不能伪装完整 —— **违反**：
+  不完整模型可能被继续编辑写回 —— **生效范围**：parser、report、validator、writer。
+- canonical 语义往返与 source-backed 定长 patch 是两种能力；只有后者在受支持字段上承诺未修改字节不变
+  —— **违反**：对用户作出不存在的源字节无损承诺 —— **生效范围**：document、writer、legacy_patch。
+- 公开导出名、签名、返回类型和异常类型属于兼容性契约 —— **违反**：下游和类型检查无迁移路径地破坏
+  —— **生效范围**：`pypmxvmd/__init__.py`、`common/pmx/__init__.py`。
+- 诊断与推断只产生带证据的候选；apply 必须绑定 source hash、前置条件和显式选择且只写新路径
+  —— **违反**：猜测会被静默写成事实或覆盖原件 —— **生效范围**：outfit、motion_diagnostics、motion_repair。
+- 核心解析保持零运行时依赖，numpy/scipy 必须惰性加载且能力缺失时明确失败 —— **违反**：
+  基础导入被重型可选依赖绑死 —— **生效范围**：`pypmxvmd/`，尤其 `outfit.py`。
+- 标准实现是优化路径的语义基准，性能证据与正确性证据分开 —— **违反**：优化掩盖字段丢失或拒绝条件漂移
+  —— **生效范围**：parsers、Cython 扩展、benchmark。
+
+## 7. 深潜入口
+
+| 想深入 | 读什么 |
+| --- | --- |
+| 模块边界与三解析路径 | `.agents/rules/03_architecture.md` |
+| 格式安全与能力表述 | `.agents/rules/12_format_safety.md` |
+| 测试层级与 parity | `.agents/rules/10_testing_spec.md` |
+| 测试语料治理 | `.agents/rules/11_test_data_governance.md` |
+| 打包与输出 | `.agents/rules/13_packaging_and_outputs.md` |
+| 三项目战略与边界 | `.agents/docs/knowledge/software/0004_三项目战略路线_以PyPMXVMD为主线.md` |
+| 当前阶段与下一步 | `.agents/docs/checkpoint/0001_当前进度与接手指南.md` |
+| 公开 API 实际收敛面 | `pypmxvmd/__init__.py`、`pypmxvmd/common/pmx/__init__.py` |
+
+## 8. 变更日志（倒序，每次更新在顶部加一行）
+
+| 日期 | commit | 改了什么 |
+| --- | --- | --- |
+| 2026-09-04 | `a67079a` | 按规范 v3.0 建立首版架构总览，并登记 ruff/ty 工具链、模块调用流和格式安全不变量 |

@@ -23,7 +23,8 @@
 - 公共函数、类属性和非显然局部值都应有准确标注；**不得用 `Any` 隐藏尚未理解的数据结构**。
 - 修改 `pypmxvmd/__init__.py` 导出的名称、函数签名、返回类型或异常类型 = **公开 API 变更**，
   必须有 API 测试和迁移说明。
-- `mypy` 已开启 `disallow_untyped_defs` / `disallow_incomplete_defs`，缺注解会在类型检查阶段失败。
+- `ty` 已显式开启 `unsound-return-statement`、`unsound-assignment`、
+  `dynamic-function-decorator-return` 与 `missing-type-argument`，类型告警视为未完成。
 
 ## 4. Docstring（Google 风格）
 
@@ -65,7 +66,7 @@ class PmxParser:
 
 ## 6. 代码风格
 
-- 遵循 `pyproject.toml` 中的 **Black + isort** 配置，行宽 88。
+- 遵循 `pyproject.toml` 中的 **ruff** 配置，格式化、import 排序与 lint 只用 ruff，行宽 88。
 - 命名表达领域含义；PMX / VMD 规范中的固定术语保留英文（如 `RigidBody`、`Joint`）。
 - 新增文本文件默认 UTF-8；源码和文档已使用中日文时继续保留，不要无意义转义。
 - 不引入没有实际用途的依赖（见 `09_dependencies_and_platform.md`）。

@@ -23,7 +23,7 @@ PyPMXVMD is a Python library for parsing and modifying MikuMikuDance (MMD) files
 - Validating, atomic PMX 2.0/2.1 output with semantic round-trip coverage
 - Conversion between binary and text formats
 - Object-oriented API design, easy to use
-- Complete type annotation support
+- Distributed type information via `py.typed`
 - Optional Cython acceleration for core parsing and binary I/O; PMX currently uses the canonical Cursor model for complete public results
 - PMX core parsing remains dependency-light; surface fitting is available with
   the optional `all` extra (`numpy` and `scipy`)
@@ -375,15 +375,12 @@ uv run --python 3.11.12 --no-sync pytest --cov=pypmxvmd --cov-report=html
 # Resolve and install the locked development environment
 uv sync --group dev --python 3.11.12
 
-# Code formatting
-uv run --python 3.11.12 --no-sync black --check pypmxvmd tests scripts
-uv run --python 3.11.12 --no-sync isort --check-only pypmxvmd tests scripts
+# Code formatting and linting (including import sorting)
+uv run --python 3.11.12 --no-sync ruff format --check pypmxvmd tests scripts
+uv run --python 3.11.12 --no-sync ruff check pypmxvmd tests scripts
 
 # Type checking
-uv run --python 3.11.12 --no-sync mypy pypmxvmd
-
-# Code linting
-uv run --python 3.11.12 --no-sync flake8 pypmxvmd tests scripts
+uv run --python 3.11.12 --no-sync ty check pypmxvmd
 
 # Build sdist and the platform wheel
 uv build

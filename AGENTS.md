@@ -2,7 +2,8 @@
 
 > **本文件是本项目 AI 协作的唯一入口。**
 > 任何 AI（Codex / Claude Code / WorkBuddy / Cursor / 其他 Agent）在阅读或修改本项目之前，
-> **必须先完整读完本文件**，再按第 2 节的「规则索引」**只加载本次任务真正需要的细则**。
+> **必须先完整读完本文件**，**再读 `.agents/ARCHITECTURE.md`（架构总览，无条件必读）**，
+> 然后按第 2 节的「规则索引」**只加载本次任务真正需要的细则**。
 > 未读本文件就动手改代码，视为违规操作。
 >
 > 本文件刻意保持精简：只放索引与不可协商的硬约束，细节全部下沉到 `.agents/rules/`，
@@ -33,7 +34,8 @@
 | 构建 | `python scripts/build_cython.py` → `python scripts/build_wheels.py` |
 | 目标平台 | Windows 10/11 64bit（`cibuildwheel` 仅 `cp311-win_amd64`） |
 | 远程 | `origin` → https://github.com/271374667/pypmxvmd.git |
-| 规范版本 | v2.1（2026-09-04，补入 oco 提交流程与 checkpoint 归档规则） |
+| 规范版本 | v3.0（2026-09-04，新增架构总览制度并收敛到 ruff + ty） |
+| **架构总览** | **`.agents/ARCHITECTURE.md`——每次会话无条件必读**（目标、模块职责、交互与关键不变量） |
 
 **目录地图**
 
@@ -47,7 +49,8 @@ pypmxvmd/
 ├── temp/                # 临时工作区，规则见 rules/08
 ├── outputs/             # 构建与运行输出统一根（dist/build 收敛于此，规则见 rules/13）
 └── .agents/
-    ├── rules/           # 13 份细则，按需加载
+    ├── ARCHITECTURE.md  # 架构总览：活文档，不编号不归档，每次会话必读（rules/15）
+    ├── rules/           # 14 份细则，按需加载
     ├── skills/          # 本项目专属技能（Codex 项目级 skills 同名约定）
     └── docs/
         ├── knowledge/   # 精华知识（software/ 子分类） + _archive/
@@ -76,6 +79,7 @@ pypmxvmd/
 | 11 | `.agents/rules/11_test_data_governance.md` | 使用或新增测试语料 |
 | 12 | `.agents/rules/12_format_safety.md` | **动解析器、写入器、任何 PMX/VMD/VPD 字节级逻辑** |
 | 13 | `.agents/rules/13_packaging_and_outputs.md` | 打包、发布、处理构建产物、bin/ 二进制依赖 |
+| 15 | `.agents/rules/15_architecture_doc.md` | 更新 `.agents/ARCHITECTURE.md`、判断某段是否应进入总览 |
 
 **加载纪律**：一次任务通常只需 1–3 份。例如"修一个 PMX 解析 bug" → 01 + 02 + 10 + 12；
 "加一个公开 API" → 01 + 02 + 03 + 10。**禁止**为了省事一次性读整个 rules 目录。
@@ -83,13 +87,15 @@ pypmxvmd/
 **动态状态**：`.agents/docs/checkpoint/0001_当前进度与接手指南.md` 是唯一动态交接页，
 每次会话都要读，任务结束都要更新。
 
+**架构状态**：`.agents/ARCHITECTURE.md` 是架构唯一真源，不放当前任务流水；每次会话无条件必读。
+
 ---
 
 ## 3. 不可协商的硬约束（违反即停工）
 
 ### 流程类
 
-1. **先读后做**：任何需求（改代码或只是查看）都先读本文件 + 对应规则，再动手。
+1. **先读后做**：任何需求（改代码或只是查看）都先读本文件 + `.agents/ARCHITECTURE.md` + 对应规则，再动手。
 2. **分支纪律**：所有开发在 `dev` 分支；当前不在 `dev` → 先切换；主分支只允许合并后的提交。
 3. **禁止推送**：未得到明确许可，**绝不** `git push`（含 force 与 tag）。远程同步权只在用户手里；
    但**提交本身应当在关键节点自行执行**（见第 6 条）。
@@ -126,18 +132,20 @@ pypmxvmd/
     `dist/`、`build/` 与一切正式输出收敛到根目录 `outputs/` 的子文件夹，
     **禁止**在 `outputs/` 根下直接放文件（见 `rules/13`）。
 19. **交接优先**：用户表示「上下文过长 / 要开始新的对话」或类似意思时，**立即停下手上的任务**，
-    先写交接 checkpoint 到 `.agents/docs/checkpoint/` 并同步动态交接页（0001），
+    先检查并更新架构总览，再写交接 checkpoint 到 `.agents/docs/checkpoint/` 并同步动态交接页（0001），
     再输出可复制的新对话启动提示词（流程与模板见 `rules/01` §6）；不许边继续干活边交接。
+20. **架构总览是活文档**：`.agents/ARCHITECTURE.md` 不编号、不归档、原地更新；会话交接、
+    阶段/里程碑完成、模块/依赖/接口变化、依赖/运行/交付形态变化时按 `rules/15` 更新。
 
 ---
 
 ## 4. 编码基线（速查，细节见 rules/02）
 
 - **范式**：面向对象优先，类封装状态与行为，组合优于继承，跨模块数据用 `dataclass` / `TypedDict`。
-- **类型注解**：所有公开函数、方法、类属性必须有完整注解；**不得用 `Any` 隐藏未理解的数据结构**
-  （mypy 已开 `disallow_untyped_defs`，缺注解会失败）。
+- **类型注解**：所有公开函数、方法、类属性必须有完整注解；**不得用 `Any` 隐藏未理解的数据结构**；
+  `ty` 开启严格规则，类型告警视为未完成。
 - **Docstring**：Google 风格，含 `Args` / `Returns` / `Raises` / `Attributes` / `Note`。
-- **风格**：Black + isort，行宽 88；PMX/VMD 固定术语保留英文；文件一律 UTF-8。
+- **风格**：格式化、import 排序和 lint 只用 `ruff`，行宽 88；PMX/VMD 固定术语保留英文；文件一律 UTF-8。
 - **错误处理**：禁止吞异常；错误要带 section / 偏移 / 字段上下文。
 
 ```python
@@ -172,6 +180,7 @@ class PmxParser:
 
 | 场景 | 写到哪 | 命名 |
 | --- | --- | --- |
+| 项目目标、模块职责与交互、数据流向、关键不变量 | `.agents/ARCHITECTURE.md` | 固定名，不编号不归档 |
 | 架构、领域知识、为什么这样设计、常改点怎么改、已跑通流程 | `.agents/docs/knowledge/software/` | `NNNN_*.md` |
 | 一个 bug 从现象到根因到修复的完整过程 | `.agents/docs/questions/` | `NNNN_*.md` |
 | 用户要求调研 / 验证某个方案是否可行 | `.agents/docs/explore/` | `NNNN_*.md` |
@@ -201,8 +210,9 @@ explore 被确认可行 → 归档 + 建 todo；知识过时 → 移入对应 `_
 uv sync                          # 同步锁定环境
 uv run pytest                    # 测试（默认 -n auto）
 uv run pytest -n 0 -m benchmark  # 性能测试必须单进程
-uv run black . && uv run isort . # 格式化
-uv run mypy pypmxvmd             # 类型检查
+uv run ruff format .             # 格式化
+uv run ruff check . --fix        # lint + import 排序 + 自动修复
+uv run ty check pypmxvmd         # 类型检查
 python scripts/build_cython.py   # 编译 Cython 扩展
 python scripts/build_wheels.py   # 打包 cp311-win_amd64 wheel
 ```
