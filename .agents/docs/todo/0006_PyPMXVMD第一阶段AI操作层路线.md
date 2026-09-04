@@ -65,3 +65,7 @@ PyPMXVMD 足够成熟之前冻结，Saba 当前只作为独立验证器，不再
   `.agents/docs/explore/0002_狮白牡丹IK与根位移只读诊断.md`。根位移根因定位为损坏模型
   缺失 VMD 实际驱动的 `センター`；脚部 IK 单独保留“大腿 link 去限位”候选，尚未实现
   诊断 API、生成修复候选或执行运行时验收。
+- 2026-09-04：完成公开只读 `diagnose_pmx_motion()`（`305e2fe`），报告分离根位移、精确
+  名称映射、IK target/link/limit/parent/append、PMX Display Frame 与 VMD display/IK 开关；
+  合成/API 定向 `35 passed`，IK/VMD/parser 扩展集合 `85 passed`。真实输入仅作本地只读
+  smoke 且哈希不变；尚未生成修复候选或执行 Saba/MMD 运行时验收。
