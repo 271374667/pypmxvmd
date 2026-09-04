@@ -3,7 +3,7 @@
 > 关联任务: `.agents/docs/todo/0005_0047_PyPMXVMD后续任务清单.md`、
 > `G:\CodingSpace\Project\PmxPhysicsRebuilder\.agents\docs\todo\0047_Rebuilder后续任务清单.md`
 >  | 更新: 2026-09-04 | 进度: 2/4
-> 最近 commit: PyPMXVMD `cff18c5`；Rebuilder `a31857e`（本节点实现按用户要求未提交）
+> 最近 commit: PyPMXVMD `22db888`；Rebuilder `a31857e`（本节点实现按用户要求未提交）
 
 ## 已完成
 
