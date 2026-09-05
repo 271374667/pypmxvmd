@@ -151,6 +151,33 @@ document = pypmxvmd.load_pmx("character.pmx", mode="document")
 
 ---
 
+#### `detect_material_vertex_limit_issues()` / `repair_material_vertex_limits()`
+
+`detect_material_vertex_limit_issues(model_or_path, vertex_limit=65535)` 按 PMX Material
+连续面范围统计独立顶点数，返回不可变 `MaterialVertexLimitReport`。这用于检测只支持
+16 位局部子网格索引的游戏渲染器中，单个材质引用超过 65,535 个独立顶点的问题。
+
+`repair_material_vertex_limits(source_path, output_path, vertex_limit=65535,
+batch_target=60000)` 按原三角形顺序贪心拆分超限材质。它保留顶点、面顺序、UV、权重、
+骨骼和纹理，复制原材质参数，并同步 Material Morph 与 Soft Body 的材质索引。源文件
+受 SHA-256 保护，输出必须是一个尚不存在的 `.pmx` 路径；canonical 写出后会 strict
+reparse 并再次确认所有材质低于限制。
+
+```python
+report = pypmxvmd.detect_material_vertex_limit_issues("character.pmx")
+for issue in report.issues:
+    print(issue.name_jp, issue.unique_vertex_count, issue.overflow_count)
+
+if report.has_issues:
+    result = pypmxvmd.repair_material_vertex_limits(
+        "character.pmx",
+        "character_game_compatible.pmx",
+    )
+    assert not result.after.has_issues
+```
+
+---
+
 #### `pypmxvmd.load_pmx_partial(file_path, more_info=False, implementation="auto", *, track_spans=False) -> PmxParseResult`
 
 显式调用 `python`、`fast` 或 `cython` 读取能力。返回对象包含 `model` 和

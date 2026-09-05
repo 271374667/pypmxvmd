@@ -1,7 +1,7 @@
 # PyPMXVMD · 架构总览
 
-> 类型: 活文档（原地更新，不编号、不归档）  |  最后更新: 2026-09-04
-> 基线 commit: `4be18de`  |  适用版本: `2.7.1`
+> 类型: 活文档（原地更新，不编号、不归档）  |  最后更新: 2026-09-05
+> 基线 commit: `5534339` + 当前工作树  |  适用版本: `2.7.1`
 > 维护: AI 在四个关键节点更新（见 `.agents/rules/15_architecture_doc.md` §4）
 
 ## 1. 这个项目是干什么的
@@ -37,6 +37,7 @@
 | `pypmxvmd/common/pmx/outfit.py` | 观察、依赖闭包、部件提取/绑定/权重迁移/目标清理/外部纹理预检/组装、工作区和换装计划 | `inspect_pmx`、`weighted_bone_rest_pose`、`PmxVariantBuilder`、`plan_pmx_operation`、`preflight_pmx_operation` | 换装资源规划、候选编辑/选择与共享内存预检；外部纹理路径审计与复制计划 | parsers、document、models、validator；可选 numpy/scipy | 顶层 API、换装调用方 |
 | `pypmxvmd/common/pmx/motion_diagnostics.py` | PMX + VMD 的根链、IK、显示与名称映射只读诊断 | `diagnose_pmx_motion` | 结构化诊断报告 | models、parsers | motion_repair、顶层 API |
 | `pypmxvmd/common/pmx/motion_repair.py` | 诊断后的候选、编辑、选择和受保护 apply | `propose_*` / `select_*` / `apply_*` | 可审计修复协议 | diagnostics、transaction、writer、validator | 顶层 API |
+| `pypmxvmd/common/pmx/material_compatibility.py` | 检测并拆分超过游戏渲染器局部索引上限的 Material 批次 | `detect_material_vertex_limit_issues`、`repair_material_vertex_limits` | 不可变诊断与受保护新路径修复结果 | models、parser、writer | 顶层 API、Rebuilder |
 | `scripts/` | Cython、wheel 与分发验证 | 三个构建脚本 | 可复现构建流程 | uv/setuptools/cibuildwheel | 开发者、CI |
 | `tests/` | 合成契约、语料、parity、API、打包与性能验证 | `pytest` | 回归证据 | pypmxvmd、只读语料 | 开发流程 |
 
@@ -56,6 +57,9 @@
   完整性证据的 `PmxParseResult`，document 返回保留源字节和字段 span 的 `PmxDocument`。
 - **写出主流程**：VMD/VPD 由对应 parser 写出；PMX 先集中校验，再按显式 `canonical` 或
   `lossless_patch` 模式写临时文件并原子发布到新目标。
+- **材质兼容修复**：按每个 Material 连续面范围统计独立顶点；超过 16 位局部索引上限时，
+  保持顶点和面顺序，拆分材质范围并同步 Material Morph/Soft Body 材质引用，写到受保护新路径后
+  strict reparse 和复检。
 - **AI 操作流**：只读诊断/观察 -> 生成不可变候选和证据 -> 调用方编辑/选择 -> 校验 source hash、
   precondition、依赖与冲突 -> 共享内存 preflight（可执行显式选择的加权静止姿态迁移、目标清理和
   外部纹理路径/内容冲突审计） -> 事务应用 -> strict reparse/差异证据；选择和 preflight 都不得
@@ -85,6 +89,9 @@
   —— **生效范围**：`pypmxvmd/__init__.py`、`common/pmx/__init__.py`。
 - 诊断与推断只产生带证据的候选；apply 必须绑定 source hash、前置条件和显式选择且只写新路径
   —— **违反**：猜测会被静默写成事实或覆盖原件 —— **生效范围**：outfit、motion_diagnostics、motion_repair。
+- Material 顶点上限修复只能改变材质范围及其直接引用，必须保持顶点、面顺序、UV、权重、骨骼和
+  纹理并在 strict reparse 后复检 —— **违反**：游戏兼容修复会改变模型几何或仍产生 16 位索引溢出
+  —— **生效范围**：`common/pmx/material_compatibility.py`。
 - 换装的 control mode、Bone binding、weight transfer、target cleanup、physics、resource assets
   与 geometry fit 必须保持独立选择；策略不得隐式修改其他组负责的 section。target cleanup
   只能通过自己的 choice group 删除显式目标 Material 及依赖闭合资源 —— **违反**：单一选择会携带
@@ -115,6 +122,7 @@
 
 | 日期 | commit | 改了什么 |
 | --- | --- | --- |
+| 2026-09-05 | 待提交 | 新增单材质独立顶点上限检测、确定性批次拆分、Material Morph/Soft Body 引用重映射和受保护 canonical 输出 |
 | 2026-09-04 | `4be18de` | 将外部纹理处理提升为独立 `resource_assets` 候选；共享 preflight 支持显式 source/target asset roots、路径/符号链接边界、缺失与来源冲突、目标文件/目录冲突策略、流式 SHA-256 报告和哈希后缀重命名；不创建目录、不复制纹理、不写 PMX |
 | 2026-09-04 | `e6f72bf` | 将 target Material/Face/Vertex/Morph 与依赖闭合的 Bone/Rigid Body/Joint 清理提升为独立 `target_cleanup` 候选，接入共享内存 preflight；修复 Material 删除后的 Soft Body 材质索引重映射 |
 | 2026-09-04 | `269a224` | 公开 translation-only `weighted_bone_rest_pose`，覆盖五种权重布局、SDEF 与失败边界，并由独立 weight-transfer choice group 接入共享内存 preflight；不改物理 section |

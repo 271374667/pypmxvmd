@@ -146,6 +146,15 @@ __all__ = [
     "edit_pmx_motion_repair_candidate",
     "propose_pmx_motion_repairs",
     "select_pmx_motion_repairs",
+    "MaterialVertexBatch",
+    "MaterialVertexLimitRepairResult",
+    "MaterialVertexLimitReport",
+    "MaterialVertexSplit",
+    "MaterialVertexUsage",
+    "DEFAULT_MATERIAL_BATCH_TARGET",
+    "UINT16_VERTEX_LIMIT",
+    "detect_material_vertex_limit_issues",
+    "repair_material_vertex_limits",
     "DEFAULT_LEGACY_FIELD_PATTERNS",
     "LegacyPatchAudit",
     "LegacyPatchEngineAudit",
@@ -279,6 +288,21 @@ __all__ = [
 
 def __getattr__(name: str) -> object:
     """Lazily expose transactions and observation APIs without a model cycle."""
+    material_compatibility_names = {
+        "MaterialVertexBatch",
+        "MaterialVertexLimitRepairResult",
+        "MaterialVertexLimitReport",
+        "MaterialVertexSplit",
+        "MaterialVertexUsage",
+        "DEFAULT_MATERIAL_BATCH_TARGET",
+        "UINT16_VERTEX_LIMIT",
+        "detect_material_vertex_limit_issues",
+        "repair_material_vertex_limits",
+    }
+    if name in material_compatibility_names:
+        from pypmxvmd.common.pmx import material_compatibility
+
+        return getattr(material_compatibility, name)
     motion_diagnostic_names = {
         "PmxBoneReference",
         "PmxIkChainDiagnostic",

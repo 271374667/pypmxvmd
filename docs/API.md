@@ -128,6 +128,36 @@ print(result.report.missing_sections)
 
 ---
 
+#### `detect_material_vertex_limit_issues()` / `repair_material_vertex_limits()`
+
+`detect_material_vertex_limit_issues(model_or_path, vertex_limit=65535)` counts
+unique vertices in every contiguous PMX Material face range and returns an
+immutable `MaterialVertexLimitReport`. It detects batches that overflow the
+16-bit local submesh indices used by some game renderers.
+
+`repair_material_vertex_limits(source_path, output_path, vertex_limit=65535,
+batch_target=60000)` greedily splits oversized Materials without reordering
+triangles. It preserves vertices, face order, UVs, weights, bones, and textures,
+copies the source Material properties, and remaps Material Morph and Soft Body
+Material references. The source is SHA-256 guarded and the output must be a new
+non-existing `.pmx` path. The canonical output is strict-reparsed and checked
+again before success is returned.
+
+```python
+report = pypmxvmd.detect_material_vertex_limit_issues("character.pmx")
+for issue in report.issues:
+    print(issue.name_jp, issue.unique_vertex_count, issue.overflow_count)
+
+if report.has_issues:
+    result = pypmxvmd.repair_material_vertex_limits(
+        "character.pmx",
+        "character_game_compatible.pmx",
+    )
+    assert not result.after.has_issues
+```
+
+---
+
 #### `pypmxvmd.load_pmx_partial(file_path, more_info=False, implementation="auto", *, track_spans=False) -> PmxParseResult`
 
 Explicitly load with `python`, `fast`, or `cython`. The result contains `model`
