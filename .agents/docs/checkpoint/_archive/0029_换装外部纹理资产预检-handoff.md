@@ -1,3 +1,5 @@
+> 归档时间: 2026-09-06  |  归档原因: 预检节点已完成，后续由 0031 承接  |  原路径: .agents/docs/checkpoint/0029_换装外部纹理资产预检-handoff.md
+
 # 0029_换装外部纹理资产预检-handoff
 
 > 关联任务: `.agents/docs/todo/0006_PyPMXVMD第一阶段AI操作层路线.md`、

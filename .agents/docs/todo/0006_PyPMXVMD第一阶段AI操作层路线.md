@@ -1,7 +1,7 @@
 # 0006_PyPMXVMD第一阶段 AI 操作层路线
 
 > 状态: 进行中 | 优先级: 最高 | 创建: 2026-09-04 | 完成: -
-> 关联 checkpoint: `.agents/docs/checkpoint/0029_换装外部纹理资产预检-handoff.md`
+> 关联 checkpoint: `.agents/docs/checkpoint/0031_换装selected apply与纹理原子发布-handoff.md`
 > 战略依据: `.agents/docs/knowledge/software/0004_三项目战略路线_以PyPMXVMD为主线.md`
 
 ## 背景
@@ -125,4 +125,8 @@ PyPMXVMD 足够成熟之前冻结，Saba 当前只作为独立验证器，不再
   冲突、目标文件/目录冲突、`error`/`keep`/`rename_and_report`、流式哈希缓存和输出保护；预检
   只生成复制计划，不创建目录、复制纹理或写 PMX。下一步让旧 apply 消费同一 validated
   preflight 并执行受保护复制；当前交接见
-  `.agents/docs/checkpoint/0029_换装外部纹理资产预检-handoff.md`。
+  `.agents/docs/checkpoint/0031_换装selected apply与纹理原子发布-handoff.md`。
+- 2026-09-06：插入的 PMX 解析与材质修复性能任务由 `adc58e2`、`8bef823`、`19217aa`
+  完成，Rebuilder 接入及正式测试隔离由 `7ae951f`、`f89595b` 完成。真实 Remielle White
+  的三入口语义、65,982 个 Body 独立顶点、60,000/7,071 分批、strict reparse、源哈希和
+  非 Material 语义均通过验收；主线现返回 selected apply 与纹理原子发布。
