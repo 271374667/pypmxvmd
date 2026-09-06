@@ -14,6 +14,28 @@ from pypmxvmd.common.pmx.limits import DEFAULT_PMX_LIMITS, PmxLimits
 
 BytesLike = Union[bytes, bytearray, memoryview]
 
+_SIGNED_INDEX_STRUCTS = {
+    2: struct.Struct("<h"),
+    4: struct.Struct("<i"),
+}
+_UNSIGNED_INDEX_STRUCTS = {
+    2: struct.Struct("<H"),
+    4: struct.Struct("<I"),
+}
+_UNSIGNED_INDEX_TRIPLET_STRUCTS = {
+    1: struct.Struct("<3B"),
+    2: struct.Struct("<3H"),
+    4: struct.Struct("<3I"),
+}
+_INDEX_FORMATS = {
+    (1, True): "<b",
+    (2, True): "<h",
+    (4, True): "<i",
+    (1, False): "<B",
+    (2, False): "<H",
+    (4, False): "<I",
+}
+
 
 @dataclass(frozen=True, slots=True)
 class PmxByteSpan:
@@ -165,7 +187,15 @@ class PmxCursor:
 
     def skip(self, size: int) -> None:
         """Advance by a validated byte count."""
-        self.read_exact(size)
+        if not isinstance(size, int) or isinstance(size, bool):
+            self._fail("PMX read size must be an integer")
+        if size < 0:
+            self._fail(f"PMX read size cannot be negative: {size}")
+        if size > self.remaining:
+            self._fail(
+                f"Truncated PMX data: need {size} bytes, only {self.remaining} remain"
+            )
+        self._position += size
 
     def unpack(self, format_string: str) -> tuple[Any, ...]:
         """Unpack one explicitly little-endian fixed record."""
@@ -173,11 +203,18 @@ class PmxCursor:
             record = _little_endian_struct(format_string)
         except (struct.error, ValueError) as exc:
             self._fail(f"Invalid PMX struct format {format_string!r}: {exc}")
-        payload = self.read_exact(record.size)
+        start = self._position
+        if record.size > self.remaining:
+            self._fail(
+                "Truncated PMX data: "
+                f"need {record.size} bytes, only {self.remaining} remain"
+            )
         try:
-            return record.unpack(payload)
-        except struct.error as exc:  # pragma: no cover - read_exact guarantees size
+            values = record.unpack_from(self._data, start)
+        except struct.error as exc:  # pragma: no cover - bounds are checked above
             self._fail(f"Could not unpack PMX record {format_string!r}: {exc}")
+        self._position = start + record.size
+        return values
 
     def unpack_field(
         self,
@@ -206,35 +243,107 @@ class PmxCursor:
         Non-vertex PMX indices are signed so ``-1`` can represent no target.
         Vertex indices are unsigned and should use ``signed=False``.
         """
-        formats = {
-            (1, True): "<b",
-            (2, True): "<h",
-            (4, True): "<i",
-            (1, False): "<B",
-            (2, False): "<H",
-            (4, False): "<I",
-        }
-        format_string = formats.get((size, signed))
-        if format_string is None:
+        if size not in (1, 2, 4) or signed not in (True, False):
             self._fail(f"Invalid PMX index size {size}; expected 1, 2, or 4")
-        return cast(int, self.unpack(format_string)[0])
+        start = self._position
+        if size > self.remaining:
+            self._fail(
+                f"Truncated PMX data: need {size} bytes, only {self.remaining} remain"
+            )
+
+        if size == 1:
+            value = int(self._data[start])
+            if signed and value >= 0x80:
+                value -= 0x100
+        else:
+            records = _SIGNED_INDEX_STRUCTS if signed else _UNSIGNED_INDEX_STRUCTS
+            value = cast(int, records[size].unpack_from(self._data, start)[0])
+        self._position = start + size
+        return value
+
+    def read_index_triplets(self, size: int, count: int) -> list[list[int]]:
+        """Read unsigned PMX vertex-index triplets with one bounds check.
+
+        Args:
+            size: Header-selected vertex index width in bytes.
+            count: Number of complete triangle records to read.
+
+        Returns:
+            One three-index list per triangle in source order.
+
+        Raises:
+            PmxFormatError: The width, count, or remaining source bytes are invalid.
+        """
+        record = _UNSIGNED_INDEX_TRIPLET_STRUCTS.get(size)
+        if record is None:
+            self._fail(f"Invalid PMX index size {size}; expected 1, 2, or 4")
+        if not isinstance(count, int) or isinstance(count, bool):
+            self._fail("PMX index triplet count must be an integer")
+        if count < 0:
+            self._fail(f"PMX index triplet count cannot be negative: {count}")
+
+        start = self._position
+        total_size = record.size * count
+        if total_size > self.remaining:
+            complete_indices = self.remaining // size
+            self._position = start + complete_indices * size
+            self._fail(
+                f"Truncated PMX data: need {size} bytes, only {self.remaining} remain"
+            )
+        end = start + total_size
+        values = [
+            [cast(int, item[0]), cast(int, item[1]), cast(int, item[2])]
+            for item in record.iter_unpack(self._data[start:end])
+        ]
+        self._position = end
+        return values
 
     def read_index_field(
         self, field_path: str, size: int, *, signed: bool = True
     ) -> int:
         """Read and optionally register a fixed-width PMX index field."""
-        formats = {
-            (1, True): "<b",
-            (2, True): "<h",
-            (4, True): "<i",
-            (1, False): "<B",
-            (2, False): "<H",
-            (4, False): "<I",
-        }
-        format_string = formats.get((size, signed))
+        format_string = _INDEX_FORMATS.get((size, signed))
         if format_string is None:
             self._fail(f"Invalid PMX index size {size}; expected 1, 2, or 4")
-        return cast(int, self.unpack_field(field_path, format_string, "index")[0])
+        start = self._position
+        value = self.read_index(size, signed=signed)
+        if self._track_fields:
+            self._field_spans.append(
+                BinarySpan(
+                    FieldPath(field_path),
+                    start,
+                    self._position,
+                    format_string,
+                    "index",
+                )
+            )
+        return value
+
+    def mark_fixed_records(
+        self,
+        name_prefix: str,
+        start_offset: int,
+        record_size: int,
+        count: int,
+    ) -> None:
+        """Register equal-width records after a successful batch read."""
+        if not self._track_fields:
+            return
+        if not name_prefix:
+            raise ValueError("PMX record span prefix cannot be empty")
+        if record_size <= 0 or count < 0:
+            raise ValueError("PMX fixed record size/count is invalid")
+        end_offset = start_offset + record_size * count
+        if start_offset < 0 or end_offset != self._position:
+            raise ValueError("PMX fixed record spans must cover the latest batch read")
+        self._record_spans.extend(
+            PmxByteSpan(
+                f"{name_prefix}[{index}]",
+                start_offset + index * record_size,
+                start_offset + (index + 1) * record_size,
+            )
+            for index in range(count)
+        )
 
     def read_count_field(self, field_path: str, label: str) -> int:
         """Read a non-structural non-negative int32 parameter as a field."""

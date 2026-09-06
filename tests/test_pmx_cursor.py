@@ -18,6 +18,40 @@ def test_read_index_preserves_signedness_and_little_endian(size):
     assert cursor.remaining == 0
 
 
+@pytest.mark.parametrize("size", [1, 2, 4])
+def test_read_index_triplets_batches_unsigned_indices(size):
+    values = ((0, 1, 2), (2 ** (size * 8) - 1, 3, 4))
+    payload = b"".join(
+        value.to_bytes(size, "little", signed=False)
+        for triangle in values
+        for value in triangle
+    )
+    cursor = PmxCursor(payload, section="faces", track_fields=True)
+
+    assert cursor.read_index_triplets(size, len(values)) == [
+        list(item) for item in values
+    ]
+    cursor.mark_fixed_records("faces", 0, size * 3, len(values))
+
+    assert [
+        (span.name, span.start_offset, span.end_offset) for span in cursor.record_spans
+    ] == [
+        ("faces[0]", 0, size * 3),
+        ("faces[1]", size * 3, size * 6),
+    ]
+    assert cursor.remaining == 0
+
+
+def test_read_index_triplets_truncation_matches_scalar_failure_offset():
+    cursor = PmxCursor(b"\x00\x00\x00\x00\x00", section="faces")
+
+    with pytest.raises(PmxFormatError, match="only 1 remain") as caught:
+        cursor.read_index_triplets(2, 1)
+
+    assert cursor.position == 4
+    assert caught.value.offset == 4
+
+
 def test_unpack_is_little_endian_and_rejects_other_prefixes():
     cursor = PmxCursor(b"\x34\x12", section="layout")
 

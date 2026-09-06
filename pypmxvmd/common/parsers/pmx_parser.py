@@ -856,19 +856,14 @@ class PmxParser:
         if more_info:
             print(f"解析 {face_count} 个面...")
 
-        faces = []
-
-        for i in range(face_count):
-            if i % 1000 == 0:
-                self._report_progress(i, face_count)
-            record_start = cursor.position
-
-            indices = [
-                cursor.read_index(self._vertex_index_size, signed=False)
-                for _ in range(3)
-            ]
-            faces.append(indices)
-            cursor.mark_record(f"faces[{i}]", record_start)
+        record_start = cursor.position
+        faces = cursor.read_index_triplets(self._vertex_index_size, face_count)
+        cursor.mark_fixed_records(
+            "faces",
+            record_start,
+            self._vertex_index_size * 3,
+            face_count,
+        )
 
         self._report_progress(face_count, face_count)
         return faces
