@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from copy import copy
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 
@@ -18,7 +19,12 @@ from pypmxvmd.common.models.pmx import (
     PmxSoftBody,
     PmxVertex,
 )
+from pypmxvmd.common.parsers.pmx_parser import PmxParser
+from pypmxvmd.common.pmx.material_compatibility import (
+    _protected_semantic_fingerprint,
+)
 from pypmxvmd.common.pmx.types import MorphType
+from pypmxvmd.common.pmx.writer import PmxWriter
 
 
 def _boundary_model(unique_vertex_count: int) -> PmxModel:
@@ -198,6 +204,84 @@ def test_repair_checks_expected_issues_during_its_source_parse(tmp_path: Path) -
 
     assert accepted.strict_reparse is True
     assert not rejected_output.exists()
+
+
+def test_protected_semantic_fingerprint_covers_vertex_payload_and_faces() -> None:
+    model = _repair_model()
+    material_only_change = copy(model)
+    material_only_change.materials = list(model.materials)
+    material_only_change.materials[0] = copy(model.materials[0])
+    material_only_change.materials[0].name_jp = "Changed"
+    vertex_change = copy(model)
+    vertex_change.vertices = list(model.vertices)
+    vertex_change.vertices[0] = copy(model.vertices[0])
+    vertex_change.vertices[0].uv = [0.25, 0.75]
+    face_change = copy(model)
+    face_change.faces = [*model.faces[:-1], list(reversed(model.faces[-1]))]
+
+    original = _protected_semantic_fingerprint(model)
+
+    assert _protected_semantic_fingerprint(material_only_change) == original
+    assert _protected_semantic_fingerprint(vertex_change) != original
+    assert _protected_semantic_fingerprint(face_change) != original
+
+
+def test_repair_copy_on_write_only_clones_changed_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "source.pmx"
+    output = tmp_path / "repaired.pmx"
+    pypmxvmd.save_pmx(_repair_model(), source)
+    source_model = pypmxvmd.load_pmx(source)
+    parsed_source = False
+    written_models: list[PmxModel] = []
+    original_parse_file = PmxParser.parse_file
+    original_write_file = PmxWriter.write_file
+
+    def parse_file(
+        parser: PmxParser,
+        file_path: str | Path,
+        *args: object,
+        **kwargs: object,
+    ) -> PmxModel:
+        nonlocal parsed_source
+        if Path(file_path).resolve() == source.resolve() and not parsed_source:
+            parsed_source = True
+            return source_model
+        return original_parse_file(parser, file_path, *args, **kwargs)
+
+    def write_file(writer: PmxWriter, model: PmxModel, file_path: str | Path) -> None:
+        written_models.append(model)
+        original_write_file(writer, model, file_path)
+
+    monkeypatch.setattr(PmxParser, "parse_file", parse_file)
+    monkeypatch.setattr(PmxWriter, "write_file", write_file)
+
+    pypmxvmd.repair_material_vertex_limits(
+        source,
+        output,
+        vertex_limit=5,
+        batch_target=5,
+    )
+
+    repaired = written_models[0]
+    assert repaired is not source_model
+    assert repaired.vertices is source_model.vertices
+    assert repaired.faces is source_model.faces
+    assert repaired.bones is source_model.bones
+    assert repaired.materials[2] is source_model.materials[1]
+    assert repaired.materials[0] is not source_model.materials[0]
+    assert repaired.morphs[0] is not source_model.morphs[0]
+    assert repaired.morphs[0].items[2] is source_model.morphs[0].items[1]
+    assert repaired.softbodies[0] is not source_model.softbodies[0]
+    assert [item.face_count for item in source_model.materials] == [6, 3, 6]
+    assert [item.material_index for item in source_model.morphs[0].items] == [
+        0,
+        -1,
+        1,
+        2,
+    ]
+    assert [item.material_index for item in source_model.softbodies] == [1, 2]
 
 
 @pytest.mark.parametrize(

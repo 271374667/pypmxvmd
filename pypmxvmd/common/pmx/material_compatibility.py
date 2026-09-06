@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Sequence
-from copy import deepcopy
+from copy import copy
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -279,8 +279,30 @@ def _unique_split_name(base: str, part: int, used: set[str]) -> str:
     return candidate
 
 
-def _record_lists(records: list[Any]) -> list[list[Any]]:
-    return [record.to_list() for record in records]
+def _update_fingerprint(
+    digest: Any, section_name: bytes, section_payload: bytes
+) -> None:
+    digest.update(len(section_name).to_bytes(2, "little"))
+    digest.update(section_name)
+    digest.update(len(section_payload).to_bytes(8, "little"))
+    digest.update(section_payload)
+
+
+def _protected_semantic_fingerprint(model: PmxModel) -> str:
+    """Hash canonical encodings of sections a Material split cannot change."""
+    writer = PmxWriter()
+    layout = writer.layout_for(model)
+    digest = hashlib.sha256()
+    _update_fingerprint(digest, b"vertices", writer._encode_vertices(model, layout))
+    _update_fingerprint(digest, b"faces", writer._encode_faces(model, layout))
+    _update_fingerprint(digest, b"textures", writer._encode_textures(model))
+    _update_fingerprint(digest, b"bones", writer._encode_bones(model, layout))
+    _update_fingerprint(digest, b"frames", writer._encode_display_frames(model, layout))
+    _update_fingerprint(
+        digest, b"rigidbodies", writer._encode_rigid_bodies(model, layout)
+    )
+    _update_fingerprint(digest, b"joints", writer._encode_joints(model, layout))
+    return digest.hexdigest()
 
 
 def _verify_published_output(
@@ -288,16 +310,17 @@ def _verify_published_output(
     source: Path,
     source_model: PmxModel,
     source_hash: str,
+    source_semantic_fingerprint: str,
     vertex_limit: int,
 ) -> tuple[MaterialVertexLimitReport, str]:
     output_model = PmxParser().parse_file(target, strict_eof=True)
     after = detect_material_vertex_limit_issues(output_model, vertex_limit=vertex_limit)
     if after.has_issues:
         raise RuntimeError("repaired PMX still exceeds the material vertex limit")
-    if output_model.faces != source_model.faces:
-        raise RuntimeError("strictly reparsed output changed PMX faces")
-    if _record_lists(output_model.vertices) != _record_lists(source_model.vertices):
-        raise RuntimeError("strictly reparsed output changed PMX vertices")
+    if _protected_semantic_fingerprint(output_model) != source_semantic_fingerprint:
+        raise RuntimeError(
+            "strictly reparsed output changed protected PMX section semantics"
+        )
     if hashlib.sha256(source.read_bytes()).hexdigest() != source_hash:
         raise RuntimeError("source PMX changed while publishing material repair")
     return after, hashlib.sha256(target.read_bytes()).hexdigest()
@@ -355,7 +378,8 @@ def repair_material_vertex_limits(
     if not before.has_issues:
         raise ValueError("source PMX has no material vertex limit issues")
 
-    repaired = deepcopy(source_model)
+    source_semantic_fingerprint = _protected_semantic_fingerprint(source_model)
+    repaired = copy(source_model)
     face_ranges = _material_face_ranges(source_model)
     used_names_jp = {material.name_jp for material in source_model.materials}
     used_names_en = {material.name_en for material in source_model.materials}
@@ -369,7 +393,7 @@ def repair_material_vertex_limits(
         material = source_model.materials[usage.material_index]
         if not usage.exceeds_limit:
             output_index = len(new_materials)
-            new_materials.append(deepcopy(material))
+            new_materials.append(material)
             material_index_map[usage.material_index] = (output_index,)
             continue
 
@@ -381,7 +405,7 @@ def repair_material_vertex_limits(
         for part, (batch_faces, unique_vertex_count) in enumerate(
             face_batches, start=1
         ):
-            cloned = deepcopy(material)
+            cloned = copy(material)
             if part > 1:
                 cloned.name_jp = _unique_split_name(
                     material.name_jp, part, used_names_jp
@@ -417,38 +441,47 @@ def repair_material_vertex_limits(
 
     duplicated_morph_items = 0
     remapped_morph_items = 0
-    for morph in repaired.morphs:
+    repaired_morphs = []
+    for morph in source_model.morphs:
         remapped_items: list[Any] = []
+        morph_changed = False
         for item in morph.items:
             if not isinstance(item, PmxMorphItemMaterial) or item.material_index == -1:
                 remapped_items.append(item)
                 continue
             mapped_indices = material_index_map[item.material_index]
+            if mapped_indices == (item.material_index,):
+                remapped_items.append(item)
+                continue
+            morph_changed = True
             for output_index in mapped_indices:
-                cloned = deepcopy(item)
+                cloned = copy(item)
                 cloned.material_index = output_index
                 remapped_items.append(cloned)
             duplicated_morph_items += len(mapped_indices) - 1
             remapped_morph_items += int(mapped_indices[0] != item.material_index)
-        morph.items = remapped_items
+        if morph_changed:
+            cloned_morph = copy(morph)
+            cloned_morph.items = remapped_items
+            repaired_morphs.append(cloned_morph)
+        else:
+            repaired_morphs.append(morph)
+    repaired.morphs = repaired_morphs
 
     remapped_soft_bodies = 0
-    for soft_body in repaired.softbodies:
+    repaired_soft_bodies = []
+    for soft_body in source_model.softbodies:
         output_index = material_index_map[soft_body.material_index][0]
-        remapped_soft_bodies += int(output_index != soft_body.material_index)
-        soft_body.material_index = output_index
+        if output_index != soft_body.material_index:
+            cloned_soft_body = copy(soft_body)
+            cloned_soft_body.material_index = output_index
+            repaired_soft_bodies.append(cloned_soft_body)
+            remapped_soft_bodies += 1
+        else:
+            repaired_soft_bodies.append(soft_body)
+    repaired.softbodies = repaired_soft_bodies
 
-    if repaired.faces != source_model.faces:
-        raise RuntimeError("material repair unexpectedly changed PMX faces")
-    unchanged_sections = (
-        _record_lists(repaired.vertices) == _record_lists(source_model.vertices),
-        repaired.textures == source_model.textures,
-        _record_lists(repaired.bones) == _record_lists(source_model.bones),
-        _record_lists(repaired.frames) == _record_lists(source_model.frames),
-        _record_lists(repaired.rigidbodies) == _record_lists(source_model.rigidbodies),
-        _record_lists(repaired.joints) == _record_lists(source_model.joints),
-    )
-    if not all(unchanged_sections):
+    if _protected_semantic_fingerprint(repaired) != source_semantic_fingerprint:
         raise RuntimeError(
             "material repair unexpectedly changed unrelated PMX sections"
         )
@@ -463,6 +496,7 @@ def repair_material_vertex_limits(
             source,
             source_model,
             source_hash,
+            source_semantic_fingerprint,
             selected_limit,
         )
     except BaseException:
