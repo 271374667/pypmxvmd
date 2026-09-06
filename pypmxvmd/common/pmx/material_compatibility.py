@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,6 +15,10 @@ from pypmxvmd.common.pmx.writer import PmxWriter
 
 UINT16_VERTEX_LIMIT = 65_535
 DEFAULT_MATERIAL_BATCH_TARGET = 60_000
+
+
+class MaterialVertexPreconditionError(ValueError):
+    """The current PMX material usage no longer matches an approved repair."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -241,22 +246,25 @@ def detect_material_vertex_limit_issues(
 
 def _split_faces(
     faces: list[list[int]], batch_target: int
-) -> tuple[tuple[list[list[int]], frozenset[int]], ...]:
-    batches: list[tuple[list[list[int]], frozenset[int]]] = []
+) -> tuple[tuple[list[list[int]], int], ...]:
+    batches: list[tuple[list[list[int]], int]] = []
     batch_faces: list[list[int]] = []
     batch_vertices: set[int] = set()
     for face in faces:
         face_vertices = set(face)
         if len(face_vertices) > batch_target:
             raise ValueError("One PMX face exceeds the material batch target")
-        if batch_faces and len(batch_vertices | face_vertices) > batch_target:
-            batches.append((batch_faces, frozenset(batch_vertices)))
+        new_vertex_count = sum(
+            vertex_index not in batch_vertices for vertex_index in face_vertices
+        )
+        if batch_faces and len(batch_vertices) + new_vertex_count > batch_target:
+            batches.append((batch_faces, len(batch_vertices)))
             batch_faces = []
             batch_vertices = set()
         batch_faces.append(face)
         batch_vertices.update(face_vertices)
     if batch_faces:
-        batches.append((batch_faces, frozenset(batch_vertices)))
+        batches.append((batch_faces, len(batch_vertices)))
     return tuple(batches)
 
 
@@ -301,8 +309,14 @@ def repair_material_vertex_limits(
     *,
     vertex_limit: int = UINT16_VERTEX_LIMIT,
     batch_target: int = DEFAULT_MATERIAL_BATCH_TARGET,
+    expected_issues: Sequence[MaterialVertexUsage] | None = None,
 ) -> MaterialVertexLimitRepairResult:
-    """Split oversized Material face ranges and write a verified new PMX file."""
+    """Split oversized Material face ranges and write a verified new PMX file.
+
+    ``expected_issues`` binds an approved repair plan to the source model without
+    retaining or trusting a mutable ``PmxModel`` across calls. The precondition is
+    checked against the same strict parse used for the repair.
+    """
     if not isinstance(source_path, (str, Path)):
         raise TypeError("source_path must be a path")
     if not isinstance(output_path, (str, Path)):
@@ -329,6 +343,15 @@ def repair_material_vertex_limits(
     before = detect_material_vertex_limit_issues(
         source_model, vertex_limit=selected_limit
     )
+    if expected_issues is not None:
+        approved_issues = tuple(expected_issues)
+        if not all(isinstance(item, MaterialVertexUsage) for item in approved_issues):
+            raise TypeError("expected_issues must contain MaterialVertexUsage values")
+        if before.issues != approved_issues:
+            raise MaterialVertexPreconditionError(
+                "source PMX material vertex issues do not match the expected repair "
+                "precondition"
+            )
     if not before.has_issues:
         raise ValueError("source PMX has no material vertex limit issues")
 
@@ -355,7 +378,9 @@ def repair_material_vertex_limits(
         )
         output_indices: list[int] = []
         output_batches: list[MaterialVertexBatch] = []
-        for part, (batch_faces, unique_vertices) in enumerate(face_batches, start=1):
+        for part, (batch_faces, unique_vertex_count) in enumerate(
+            face_batches, start=1
+        ):
             cloned = deepcopy(material)
             if part > 1:
                 cloned.name_jp = _unique_split_name(
@@ -375,7 +400,7 @@ def repair_material_vertex_limits(
                     name_en=cloned.name_en,
                     face_vertex_count=cloned.face_count,
                     triangle_count=len(batch_faces),
-                    unique_vertex_count=len(unique_vertices),
+                    unique_vertex_count=unique_vertex_count,
                 )
             )
         material_index_map[usage.material_index] = tuple(output_indices)
@@ -466,6 +491,7 @@ __all__ = [
     "MaterialVertexBatch",
     "MaterialVertexLimitRepairResult",
     "MaterialVertexLimitReport",
+    "MaterialVertexPreconditionError",
     "MaterialVertexSplit",
     "MaterialVertexUsage",
     "detect_material_vertex_limit_issues",

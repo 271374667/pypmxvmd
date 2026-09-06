@@ -160,6 +160,46 @@ def test_repair_preserves_shared_vertices_and_face_order(tmp_path: Path) -> None
     assert [material.face_count for material in repaired.materials] == [6, 3]
 
 
+def test_repair_checks_expected_issues_during_its_source_parse(tmp_path: Path) -> None:
+    source = tmp_path / "source.pmx"
+    accepted_output = tmp_path / "accepted.pmx"
+    rejected_output = tmp_path / "rejected.pmx"
+    pypmxvmd.save_pmx(_repair_model(), source)
+    report = pypmxvmd.detect_material_vertex_limit_issues(source, vertex_limit=5)
+
+    accepted = pypmxvmd.repair_material_vertex_limits(
+        source,
+        accepted_output,
+        vertex_limit=5,
+        batch_target=5,
+        expected_issues=report.issues,
+    )
+
+    stale_issue = pypmxvmd.MaterialVertexUsage(
+        material_index=report.issues[0].material_index,
+        name_jp=report.issues[0].name_jp,
+        name_en=report.issues[0].name_en,
+        face_vertex_count=report.issues[0].face_vertex_count,
+        triangle_count=report.issues[0].triangle_count,
+        unique_vertex_count=report.issues[0].unique_vertex_count + 1,
+        vertex_limit=report.issues[0].vertex_limit,
+    )
+    with pytest.raises(
+        pypmxvmd.MaterialVertexPreconditionError,
+        match="expected repair precondition",
+    ):
+        pypmxvmd.repair_material_vertex_limits(
+            source,
+            rejected_output,
+            vertex_limit=5,
+            batch_target=5,
+            expected_issues=(stale_issue, *report.issues[1:]),
+        )
+
+    assert accepted.strict_reparse is True
+    assert not rejected_output.exists()
+
+
 @pytest.mark.parametrize(
     ("vertex_limit", "batch_target", "error"),
     [
