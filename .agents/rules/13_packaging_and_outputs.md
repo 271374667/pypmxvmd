@@ -34,31 +34,35 @@
 ```text
 outputs/
 ├── 01_dist/           # 打包产物（替代根目录 dist/）
-├── 02_build/          # 构建中间产物（替代根目录 build/）
-└── 03_运行输出/        # 软件运行产生的输出（子文件夹名说明内容）
+├── 02_build/          # 构建中间产物（替代根目录 build/），增量构建可能回读
+└── 03_运行输出/        # 正式运行结果，包括需要留档但用户不主动取的结果
 ```
 
+- `outputs/` 的判据是**产物 vs 消耗品**，不是是否交付。正式构建物和正式运行结果都进 `outputs/`；
+  试验与排查用的一次性文件才进 `temp/NNNN_用途/`。
+- 工具自管缓存（`__pycache__/`、`.pytest_cache/`、`.ruff_cache/`、`.venv/`）留在原位，既不移入
+  `outputs/` 也不移入 `temp/`。
 - **禁止直接在 `outputs/` 根下放任何文件**，一律进子文件夹，子文件夹名说明里面是什么
   （是软件输出就建"软件输出"子文件夹，以此类推）。
-- `dist/`、`build/` **不再出现在项目根目录**；打包脚本里的输出路径写
-  `outputs/01_dist/` 等子目录。
+- `dist/`、`build/` **不再作为正式输出写到项目根目录**；分发物放 `outputs/01_dist/`，
+  构建中间物放 `outputs/02_build/`。本地 wheel 脚本和 CI 已使用 `outputs/01_dist/`。
 - `outputs/` 整体加入 `.gitignore`。
-- 与 `temp/` 的区别：`temp/` 是**可删的工作区**（实验、研究，用完即删）；
-  `outputs/` 是**要交付/保留的产物**（安装包、正式输出）。
+- 与 `temp/` 的区别：删除 `outputs/` 里的产物需要重新构建或运行；`temp/` 里的消耗品可随时删除。
 
 ## 4. 二进制依赖 `bin/`
 
 - 项目依赖的 exe / dll / pyd 之外的原生二进制等，放根目录 **`bin/`**，
   并在说明文档或 knowledge 里记录**来源与版本**。
 - **没有二进制依赖就不要创建 `bin/`** —— 根目录保持简洁。
-- `bin/` 下大文件（>100MB）按 `rules/08` §4 链接处理；是否进 Git 由许可证与体积决定，默认问用户。
+- `bin/` 下大文件（>100MB）按 `rules/08` §6 处理；是否进 Git 由许可证与体积决定，默认问用户。
 
-## 5. pypmxvmd 现状对照（基线 commit `08f6300` 后的工作树，版本 2.7.1）
+## 5. pypmxvmd 现状对照（版本 2.7.1；规范升级前基线 `487225c`）
 
 | 规则 | 现状 | 结论 |
 | --- | --- | --- |
 | 版本常量 | `__version__ = "2.7.1"` 在 `pypmxvmd/__init__.py`；pyproject 同为 2.7.1（**两处手写**） | 可用但无独立常量模块，漂移靠人工同步 |
 | 版本可见性 | 库形态：`__version__` 已导出（`__all__` 含它），`common/pmx/outfit.py` 内部使用 | ✓ 满足 |
-| 打包脚本 | `scripts/build_wheels.py`（cibuildwheel，`--output-dir dist`）、`build_cython.py`、`verify_wheel.py` | ✓ 已脚本化，用户可自行运行 |
-| 输出目录 | `dist/`、`build/` 在**根目录** | 与规则有差距：迁移目标是 `outputs/01_dist/`、`outputs/02_build/`，需改 `build_wheels.py` 的 `--output-dir` 与 `.gitignore`，属代码改动，等用户拍板后执行 |
+| 打包脚本 | `scripts/build_wheels.py`（cibuildwheel）、`build_cython.py`、`verify_wheel.py` | ✓ 已脚本化，用户可自行运行 |
+| 分发输出 | 本地 wheel 脚本和 CI 使用 `outputs/01_dist/`；验证脚本接收输出目录参数 | ✓ 分发物统一进入 outputs |
+| 构建缓存 | setuptools/Cython 可生成工具中间文件；工具自管缓存按工具生命周期处理 | 保持被忽略，不纳入源码提交 |
 | `bin/` | 无独立二进制依赖（Cython 编译的 `.pyd` 在包内随 wheel 发布） | ✓ 不创建 |

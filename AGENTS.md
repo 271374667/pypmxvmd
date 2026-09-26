@@ -2,8 +2,8 @@
 
 > **本文件是本项目 AI 协作的唯一入口。**
 > 任何 AI（Codex / Claude Code / WorkBuddy / Cursor / 其他 Agent）在阅读或修改本项目之前，
-> **必须先完整读完本文件**，**再读 `.agents/ARCHITECTURE.md`（架构总览，无条件必读）**，
-> 然后按第 2 节的「规则索引」**只加载本次任务真正需要的细则**。
+> **必须先完整读完本文件**，再读 `.agents/ARCHITECTURE.md` 的必读区（第 1、2、3、6 节），
+> 并读取本次任务需要的细则，以及 todo 索引和动态交接页。
 > 未读本文件就动手改代码，视为违规操作。
 >
 > 本文件刻意保持精简：只放索引与不可协商的硬约束，细节全部下沉到 `.agents/rules/`，
@@ -16,7 +16,7 @@
 
 ## 1. 项目速览
 
-> 当前战略（2026-09-04）：PyPMXVMD 是三项目主线，先建设 Python AI 操作层；第一阶段按损坏 IK、
+> 当前战略（2026-09-26）：PyPMXVMD 是三项目主线，先建设 Python AI 操作层；第一阶段按损坏 IK、
 > 换装/权重迁移、PMXEditor 常用 API、空物理生成推进。当前执行清单见
 > `.agents/docs/todo/0006_PyPMXVMD第一阶段AI操作层路线.md`，战略说明见
 > `.agents/docs/knowledge/software/0004_三项目战略路线_以PyPMXVMD为主线.md`，动态状态见
@@ -34,7 +34,7 @@
 | 构建 | `python scripts/build_cython.py` → `python scripts/build_wheels.py` |
 | 目标平台 | Windows 10/11 64bit（`cibuildwheel` 仅 `cp311-win_amd64`） |
 | 远程 | `origin` → https://github.com/271374667/pypmxvmd.git |
-| 规范版本 | v3.0（2026-09-04，新增架构总览制度并收敛到 ruff + ty） |
+| 规范版本 | v4.0（2026-09-26，采用最新 project-ai-normalize 任务、文档与 Git 工作流） |
 | **架构总览** | **`.agents/ARCHITECTURE.md`——每次会话无条件必读**（目标、模块职责、交互与关键不变量） |
 
 **目录地图**
@@ -46,17 +46,21 @@ pypmxvmd/
 ├── tests/               # 测试；tests/data/ 是只读语料
 ├── scripts/             # 构建与维护脚本
 ├── docs/                # 公开文档（API.md / API_CN.md / index.md）
+├── config/              # 本机配置；*.local.* 与本地 .env 忽略，示例模板可跟踪
+├── data/                # 本地真实模型/动作语料，默认忽略且原件只读
 ├── temp/                # 临时工作区，规则见 rules/08
 ├── outputs/             # 构建与运行输出统一根（dist/build 收敛于此，规则见 rules/13）
+├── .githooks/           # 仅检查提交信息的仓库钩子（规则见 rules/05）
 └── .agents/
     ├── ARCHITECTURE.md  # 架构总览：活文档，不编号不归档，每次会话必读（rules/15）
     ├── rules/           # 14 份细则，按需加载
+    ├── tools/           # 本地文档编号与 todo 调度工具
     ├── skills/          # 本项目专属技能（Codex 项目级 skills 同名约定）
     └── docs/
         ├── knowledge/   # 精华知识（software/ 子分类） + _archive/
         ├── questions/   # 已修复问题的全程复盘 + _archive/
         ├── checkpoint/  # 0001 当前进度与接手指南（动态状态唯一来源）
-        ├── todo/        # 排队与进行中的任务 + _archive/
+        ├── todo/        # README.md 调度索引、排队与进行中的任务 + _archive/
         └── explore/     # 调研与可行性报告 + _archive/
 ```
 
@@ -85,7 +89,8 @@ pypmxvmd/
 "加一个公开 API" → 01 + 02 + 03 + 10。**禁止**为了省事一次性读整个 rules 目录。
 
 **动态状态**：`.agents/docs/checkpoint/0001_当前进度与接手指南.md` 是唯一动态交接页，
-每次会话都要读，任务结束都要更新。
+每次会话都要读，全文不超过 80 行，任务结束都要更新。每次会话还须先读
+`.agents/docs/todo/README.md` 确认唯一激活任务和队列。
 
 **架构状态**：`.agents/ARCHITECTURE.md` 是架构唯一真源，不放当前任务流水；每次会话无条件必读。
 
@@ -103,8 +108,8 @@ pypmxvmd/
 5. **中文提交**：Conventional Commits + 中文描述，一次提交一件事。
 6. **节点自行提交**：长任务 / 多功能点 / 大型重构，每完成一个可独立验证的节点就
    `git commit`（中文 Conventional Commits，一次一事，用 `git add <明确路径>` 而非 `-A`）。
-   本地提交优先用 `oco -y` 生成提交信息并完成提交；仅当 `oco -y` 不可用或失败时，
-   才按规范手写提交信息（见 `rules/05` §4）。
+   提交信息由 AI 手写，使用带 scope 的中文 Conventional Commit，并附 `AI-Used-For`
+   trailer；不得生成 AI 签名（见 `rules/05` §3–4）。
    需征询用户的只有三类：`git push`、release / tag / 强推 / 历史改写、`docs/` 非公开文档入库
    （详见 `rules/05` §2）。工作树里来源不明的改动默认属于用户，不顺手提交。
 
@@ -133,7 +138,7 @@ pypmxvmd/
     **禁止**在 `outputs/` 根下直接放文件（见 `rules/13`）。
 19. **交接优先**：用户表示「上下文过长 / 要开始新的对话」或类似意思时，**立即停下手上的任务**，
     先检查并更新架构总览，再写交接 checkpoint 到 `.agents/docs/checkpoint/` 并同步动态交接页（0001），
-    再输出可复制的新对话启动提示词（流程与模板见 `rules/01` §6）；不许边继续干活边交接。
+    再输出可复制的新对话启动提示词（流程与模板见 `rules/01` §7）；不许边继续干活边交接。
 20. **架构总览是活文档**：`.agents/ARCHITECTURE.md` 不编号、不归档、原地更新；会话交接、
     阶段/里程碑完成、模块/依赖/接口变化、依赖/运行/交付形态变化时按 `rules/15` 更新。
 
@@ -147,32 +152,6 @@ pypmxvmd/
 - **Docstring**：Google 风格，含 `Args` / `Returns` / `Raises` / `Attributes` / `Note`。
 - **风格**：格式化、import 排序和 lint 只用 `ruff`，行宽 88；PMX/VMD 固定术语保留英文；文件一律 UTF-8。
 - **错误处理**：禁止吞异常；错误要带 section / 偏移 / 字段上下文。
-
-```python
-class PmxParser:
-    """PMX 2.0/2.1 标准解析器。
-
-    Attributes:
-        strict: 为 True 时在遇到未知 section 时报错而非跳过。
-    """
-
-    def parse(self, data: bytes, path: Path | None = None) -> PmxModel:
-        """解析 PMX 二进制数据。
-
-        Args:
-            data: 完整的 PMX 文件字节内容。
-            path: 原始路径，仅用于错误消息上下文。
-
-        Returns:
-            解析后的模型对象。
-
-        Raises:
-            PmxFormatError: 魔数、版本或 section 结构不合法。
-
-        Note:
-            索引宽度由 header 决定，不得统一按 4 字节读取。
-        """
-```
 
 ---
 
@@ -193,7 +172,8 @@ questions 只放真正的 bug 复盘；**常规功能改动两者都不进**。
 **归档**：todo 完成 → 补全结论与完成日期 → 移入 `todo/_archive/`；
 explore 被确认可行 → 归档 + 建 todo；知识过时 → 移入对应 `_archive/` 并删除引用。
 
-编号用 `python <skill>/scripts/newdoc.py new <category> <标题> [--sub 子分类]` 自动分配。
+编号与引用校验用 `python .agents/tools/newdoc.py new <category> <标题> [--sub 子分类]`；
+todo 的新增、激活、优先级、完成和废弃一律用 `.agents/tools/taskmgr.py`，并检查索引同步。
 
 ---
 
@@ -214,7 +194,9 @@ uv run ruff format .             # 格式化
 uv run ruff check . --fix        # lint + import 排序 + 自动修复
 uv run ty check pypmxvmd         # 类型检查
 python scripts/build_cython.py   # 编译 Cython 扩展
-python scripts/build_wheels.py   # 打包 cp311-win_amd64 wheel
+python scripts/build_wheels.py   # 打包 cp311-win_amd64 wheel 到 outputs/01_dist/
+python .agents/tools/taskmgr.py list         # 查看激活任务与队列
+python .agents/tools/newdoc.py --root . check # 校验文档编号、链接与任务索引
 ```
 
 ---
@@ -225,7 +207,8 @@ python scripts/build_wheels.py   # 打包 cp311-win_amd64 wheel
 - 修改引用后运行校验：
 
 ```bash
-python ~/.workbuddy/skills/project-ai-normalize/scripts/newdoc.py --root . check
+python .agents/tools/newdoc.py --root . check
+python .agents/tools/taskmgr.py check
 ```
 
 - 旧版规范（`.agents/01-07` 平铺结构）已迁移；原文保存在

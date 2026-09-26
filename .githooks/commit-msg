@@ -1,0 +1,176 @@
+#!/bin/sh
+# commit-msg —— 只校验提交信息第一行的格式；第一行全角字符自动替换为半角
+#
+# 安装：由 project-ai-normalize 脚手架复制到项目的 .githooks/commit-msg，
+#       并执行 git config core.hooksPath .githooks（见 .agents/rules/05 §11）。
+# 跳过：PAI_SKIP_HOOKS=1（应急用；用了必须在交付说明里写明）
+#
+# 只检查一件事：第一个非注释、非空行必须符合 aaa(bbb): ccc 格式
+# （type 为小写字母，scope 可省略，描述可用中文）。其他行完全不管。
+# 不扫密钥、不拦大文件、不查 AI 签名——那些是提交者自己的责任（rules/05 §7）。
+#
+# 设计原则：失败安全——环境异常时警告放行，不因工具缺失把所有提交堵死。
+# 全部逻辑只用 Git 自带的 sh/sed/grep，不依赖 perl/python/locale 多字节支持：
+# 全角→半角映射是逐字符的字面替换，sed 按字节匹配多字节字面量，结果确定。
+set -u
+
+MSG_FILE="${1:-}"
+[ -n "$MSG_FILE" ] && [ -f "$MSG_FILE" ] || exit 0
+[ "${PAI_SKIP_HOOKS:-0}" = "1" ] && exit 0
+
+FAIL=0
+err() { printf '%s\n' "$*" >&2; }
+
+# --------------------------------------------------- 1. 定位标题行
+# 第一个非注释、非空行的行号（CRLF 先归一，行号不变）
+LN="$(sed -e 's/\r$//' "$MSG_FILE" \
+  | grep -n -v '^#' \
+  | grep -v '^[0-9][0-9]*:[[:space:]]*$' \
+  | sed -n '1s/^\([0-9][0-9]*\):.*/\1/p')"
+
+# --------------------------------------------------- 2. 全角自动替换（只动标题行）
+# U+FF01-U+FF5E（全角 ASCII 变体：（）：！？ＡＢａｂ１２ 等）逐一映射到对应
+# 半角字符（码点差 0xFEE0），全角空格 U+3000 映射到普通空格。
+# 汉字（CJK 表意文字）与《》、。等 CJK 标点不在映射范围，原样保留。
+# 之后若冒号紧贴非空白字符（全角冒号替换后常没带空格），自动补一个空格。
+if [ -n "$LN" ]; then
+  sed -i \
+    -e "${LN}"'s/　/ /g' \
+    -e "${LN}"'s/！/!/g' \
+    -e "${LN}"'s/＂/"/g' \
+    -e "${LN}"'s/＃/#/g' \
+    -e "${LN}"'s/＄/$/g' \
+    -e "${LN}"'s/％/%/g' \
+    -e "${LN}"'s/＆/\&/g' \
+    -e "${LN}"'s/＇/'\''/g' \
+    -e "${LN}"'s/（/(/g' \
+    -e "${LN}"'s/）/)/g' \
+    -e "${LN}"'s/＊/*/g' \
+    -e "${LN}"'s/＋/+/g' \
+    -e "${LN}"'s/，/,/g' \
+    -e "${LN}"'s/－/-/g' \
+    -e "${LN}"'s/．/./g' \
+    -e "${LN}"'s/／/\//g' \
+    -e "${LN}"'s/０/0/g' \
+    -e "${LN}"'s/１/1/g' \
+    -e "${LN}"'s/２/2/g' \
+    -e "${LN}"'s/３/3/g' \
+    -e "${LN}"'s/４/4/g' \
+    -e "${LN}"'s/５/5/g' \
+    -e "${LN}"'s/６/6/g' \
+    -e "${LN}"'s/７/7/g' \
+    -e "${LN}"'s/８/8/g' \
+    -e "${LN}"'s/９/9/g' \
+    -e "${LN}"'s/：/:/g' \
+    -e "${LN}"'s/；/;/g' \
+    -e "${LN}"'s/＜/</g' \
+    -e "${LN}"'s/＝/=/g' \
+    -e "${LN}"'s/＞/>/g' \
+    -e "${LN}"'s/？/?/g' \
+    -e "${LN}"'s/＠/@/g' \
+    -e "${LN}"'s/Ａ/A/g' \
+    -e "${LN}"'s/Ｂ/B/g' \
+    -e "${LN}"'s/Ｃ/C/g' \
+    -e "${LN}"'s/Ｄ/D/g' \
+    -e "${LN}"'s/Ｅ/E/g' \
+    -e "${LN}"'s/Ｆ/F/g' \
+    -e "${LN}"'s/Ｇ/G/g' \
+    -e "${LN}"'s/Ｈ/H/g' \
+    -e "${LN}"'s/Ｉ/I/g' \
+    -e "${LN}"'s/Ｊ/J/g' \
+    -e "${LN}"'s/Ｋ/K/g' \
+    -e "${LN}"'s/Ｌ/L/g' \
+    -e "${LN}"'s/Ｍ/M/g' \
+    -e "${LN}"'s/Ｎ/N/g' \
+    -e "${LN}"'s/Ｏ/O/g' \
+    -e "${LN}"'s/Ｐ/P/g' \
+    -e "${LN}"'s/Ｑ/Q/g' \
+    -e "${LN}"'s/Ｒ/R/g' \
+    -e "${LN}"'s/Ｓ/S/g' \
+    -e "${LN}"'s/Ｔ/T/g' \
+    -e "${LN}"'s/Ｕ/U/g' \
+    -e "${LN}"'s/Ｖ/V/g' \
+    -e "${LN}"'s/Ｗ/W/g' \
+    -e "${LN}"'s/Ｘ/X/g' \
+    -e "${LN}"'s/Ｙ/Y/g' \
+    -e "${LN}"'s/Ｚ/Z/g' \
+    -e "${LN}"'s/［/[/g' \
+    -e "${LN}"'s/＼/\\/g' \
+    -e "${LN}"'s/］/]/g' \
+    -e "${LN}"'s/＾/^/g' \
+    -e "${LN}"'s/＿/_/g' \
+    -e "${LN}"'s/｀/`/g' \
+    -e "${LN}"'s/ａ/a/g' \
+    -e "${LN}"'s/ｂ/b/g' \
+    -e "${LN}"'s/ｃ/c/g' \
+    -e "${LN}"'s/ｄ/d/g' \
+    -e "${LN}"'s/ｅ/e/g' \
+    -e "${LN}"'s/ｆ/f/g' \
+    -e "${LN}"'s/ｇ/g/g' \
+    -e "${LN}"'s/ｈ/h/g' \
+    -e "${LN}"'s/ｉ/i/g' \
+    -e "${LN}"'s/ｊ/j/g' \
+    -e "${LN}"'s/ｋ/k/g' \
+    -e "${LN}"'s/ｌ/l/g' \
+    -e "${LN}"'s/ｍ/m/g' \
+    -e "${LN}"'s/ｎ/n/g' \
+    -e "${LN}"'s/ｏ/o/g' \
+    -e "${LN}"'s/ｐ/p/g' \
+    -e "${LN}"'s/ｑ/q/g' \
+    -e "${LN}"'s/ｒ/r/g' \
+    -e "${LN}"'s/ｓ/s/g' \
+    -e "${LN}"'s/ｔ/t/g' \
+    -e "${LN}"'s/ｕ/u/g' \
+    -e "${LN}"'s/ｖ/v/g' \
+    -e "${LN}"'s/ｗ/w/g' \
+    -e "${LN}"'s/ｘ/x/g' \
+    -e "${LN}"'s/ｙ/y/g' \
+    -e "${LN}"'s/ｚ/z/g' \
+    -e "${LN}"'s/｛/{/g' \
+    -e "${LN}"'s/｜/|/g' \
+    -e "${LN}"'s/｝/}/g' \
+    -e "${LN}"'s/～/~/g' \
+    "$MSG_FILE" 2>/dev/null \
+    || err "[commit-msg] 全角替换失败，按原文继续校验。"
+
+  sed -i -E "${LN}s/^(.*\(.*\)[[:space:]]*):([^[:space:]])/\1: \2/" \
+    "$MSG_FILE" 2>/dev/null \
+    || err "[commit-msg] 冒号补空格失败，按原文继续校验。"
+fi
+
+# --------------------------------------------------- 3. 校验标题格式
+# 取第一个非注释、非空行作为标题；正文其余行不做任何检查
+SUBJECT="$(sed -e 's/\r$//' "$MSG_FILE" | grep -v '^#' | sed -e '/^[[:space:]]*$/d' | head -n 1)"
+
+case "$SUBJECT" in
+  "")
+    err "[commit-msg] 提交信息为空。第一行请按 aaa(bbb): ccc 撰写。"
+    FAIL=1
+    ;;
+  Merge*|Revert*|fixup!*|squash!*)
+    : ;;   # 合并、回滚、rebase 自动生成的提交：放行
+  *)
+    # aaa(bbb): ccc —— 目标正则 ^.*?\(.*?\)\s*:.+?$（POSIX ERE 无惰性量词，
+    # 首尾锚定下贪婪版判定等价）：冒号前必须有一对括号（scope 必填），
+    # 括号与 type/scope 内容不限字符集（可用中文），冒号前空格可有可无，
+    # 冒号后描述至少一个字符（可用中文）。
+    if ! printf '%s' "$SUBJECT" | grep -Eq \
+      '^.*\(.*\)[[:space:]]*:.+$'; then
+      err "[commit-msg] 第一行不符合 aaa(bbb): ccc 格式："
+      err "            $SUBJECT"
+      err "            期望 <type>(<scope>): <描述>"
+      err "            scope 括号必填，内容与描述可用中文"
+      err "            （例：feat(登录): 支持手机号验证码）。"
+      FAIL=1
+    fi
+    ;;
+esac
+
+if [ "$FAIL" -ne 0 ]; then
+  err ""
+  err "提交被 .githooks/commit-msg 拒绝（规则见 .agents/rules/05 §11）。"
+  err "修好之后重新 git commit 即可；应急用法见 .githooks/README.md。"
+  exit 1
+fi
+
+exit 0

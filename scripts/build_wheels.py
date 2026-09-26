@@ -2,12 +2,16 @@
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 
 def main() -> int:
-    cache_dir = os.path.join(os.getcwd(), ".cache", "pip")
-    os.makedirs(cache_dir, exist_ok=True)
-    os.environ.setdefault("CIBW_PIP_CACHE_DIR", cache_dir)
+    project_root = Path.cwd()
+    output_dir = project_root / "outputs" / "01_dist"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    cache_dir = project_root / ".cache" / "pip"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    os.environ.setdefault("CIBW_PIP_CACHE_DIR", str(cache_dir))
     pip_cache_env = f'PIP_CACHE_DIR="{cache_dir}"'
     existing_cibw_env = os.environ.get("CIBW_ENVIRONMENT", "").strip()
     if pip_cache_env not in existing_cibw_env:
@@ -16,7 +20,15 @@ def main() -> int:
     os.environ["CIBW_PLATFORM"] = "windows"
     os.environ["CIBW_BUILD"] = "cp311-win_amd64"
 
-    cmd = [sys.executable, "-m", "cibuildwheel", "--platform", "windows", "--output-dir", "dist"]
+    cmd = [
+        sys.executable,
+        "-m",
+        "cibuildwheel",
+        "--platform",
+        "windows",
+        "--output-dir",
+        str(output_dir),
+    ]
     return subprocess.call(cmd)
 
 

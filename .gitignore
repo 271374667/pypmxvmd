@@ -68,3 +68,12 @@ temp
 
 # Build & run outputs are consolidated under outputs/ (see .agents/rules/13)
 outputs/
+
+# Local runtime data and private working corpus
+/data/
+
+# Machine-specific configuration (templates remain tracked)
+/config/*.local.*
+/config/.env
+/config/.env.*
+!/config/.env.example

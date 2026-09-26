@@ -87,8 +87,8 @@ uv run ruff format --check .
 ```bash
 python scripts/build_cython.py
 python scripts/build_wheels.py
-python scripts/verify_wheel.py <dist-dir>
-uv build
+python scripts/verify_wheel.py outputs/01_dist
+uv build --out-dir outputs/01_dist
 ```
 
 - `.pyx` 变更必须重新编译并回归 Python fallback；Cython 是可选加速，不能成为核心必需依赖。

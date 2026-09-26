@@ -1,7 +1,7 @@
 # 0006_PyPMXVMD第一阶段 AI 操作层路线
 
-> 状态: 进行中 | 优先级: 最高 | 创建: 2026-09-04 | 完成: -
-> 关联 checkpoint: `.agents/docs/checkpoint/0031_换装selected apply与纹理原子发布-handoff.md`
+> 状态: 排队  |  优先级: 高  |  创建: 2026-09-04  |  完成: -
+> 关联 checkpoint: checkpoint/0031_换装selected apply与纹理原子发布-handoff.md
 > 战略依据: `.agents/docs/knowledge/software/0004_三项目战略路线_以PyPMXVMD为主线.md`
 
 ## 背景

@@ -6,28 +6,36 @@
 
 | 分类 | 放什么 | **不**放什么 |
 | --- | --- | --- |
-| `knowledge/` | 行业/领域知识、软件知识、**为什么这样设计**、常改点怎么改、参数怎么调、已跑通的完整流程、软件架构、如何测试、开发流程 | 常规功能改动的流水账；项目全貌总览（属于 `.agents/ARCHITECTURE.md`） |
+| `knowledge/` | 行业/领域知识、软件知识、**为什么这样设计**、常改点怎么改、参数怎么调、已跑通的完整流程、软件架构、如何测试、开发流程 | 常规功能改动的流水账；**项目全貌总览**（那是 `.agents/ARCHITECTURE.md` 的活，见 rules/15） |
 | `questions/` | 一个错误/缺陷的**完整复盘**：现象、复现、根因、修复过程、如何避免再犯 | 正常的功能修改 |
 | `explore/` | 外部调研、方案对比、可行性验证报告 | 已拍板并落地的实现细节（那属于 knowledge） |
-| `todo/` | 排队中的任务：背景、目标、状态、关联 checkpoint | 已完成的任务（移入 `_archive/`） |
+| `todo/` | 排队中的任务：背景、目标、状态、关联 checkpoint；**`todo/README.md` 是任务索引与调度表** | 已完成的任务（移入 `_archive/` **并从索引删行**，见 rules/07 §2） |
 | `checkpoint/` | 长任务进度快照，用于中断后恢复 | 小任务的临时笔记 |
 
 ### 判定口诀
 
 - **knowledge 的门槛**："换一个人（或换一个 AI 会话）来接手，会不会因为不知道这件事而做错或重复踩坑？"
   会 → 写；不会 → **不写**。只放精华，宁缺毋滥。
+- **knowledge 的长度纪律（第 34 条，check 会预警）**：单份 ≤ **150 行**——knowledge 是
+  按需加载的，超长就等于"大文件全读"。超了不是删，而是**外移**：细节拆成新文档或挪去
+  代码注释，原文只留结论 + 指针。
 - **questions 的门槛**："这是一个 bug/错误吗？" 是 → 写；只是需求变更 → 不写。
 - **explore 的门槛**："这是我让你去调研/查证的东西吗？" 是 → 写。
 
 ## 2. 编号规则
 
-> **唯一例外**：`.agents/ARCHITECTURE.md` 不编号、不归档、原地更新；它不属于
-> `.agents/docs/**` 编号体系，维护纪律见 `15_architecture_doc.md`。
+> **两个例外**（不编号、不归档、原地更新，不属于本节编号体系）：
+>
+> 1. `.agents/ARCHITECTURE.md` —— 架构总览，维护纪律见 `15_architecture_doc.md`；
+> 2. `.agents/docs/todo/README.md` —— **任务索引与调度表**，维护纪律见 `07_task_tracking.md` §2
+>    （增删/激活/排序一律用 `.agents/tools/taskmgr.py`，不要手改表格）。
+>
+> 除此之外，`docs/` 下一切 `.md` 都要 `NNNN_*.md` 编号。
 
 - 文件名格式：`NNNN_标题.md`，4 位数字补零，例如 `0001_数据加载流程.md`。
 - **编号在每个分类目录内独立递增**（`knowledge/` 和 `todo/` 各有一套 0001）。
 - 编号取当前分类（含子目录）最大值 + 1，**不复用**已归档文档的编号。
-- 用 `scripts/newdoc.py new <category> <标题> [--sub 子分类]` 自动分配编号，不要手编号。
+- 用 `python .agents/tools/newdoc.py new <category> <标题> [--sub 子分类]` 自动分配编号，不要手编号。
 
 ## 3. 子分类
 
@@ -42,7 +50,9 @@
 
 - 每个**父分类**下都有一个 `_archive/` 目录（如 `knowledge/_archive/`、`todo/_archive/`）。
 - 归档对象：
-  - **todo** 完成 → 补全结论 + 标注完成日期 → 移入 `todo/_archive/`
+  - **todo** 完成/废弃 → 用 `.agents/tools/taskmgr.py done|drop <编号>`：
+    补全完成记录 → 状态改 `已完成`/`已废弃` → 移入 `todo/_archive/` →
+    **同步从 `todo/README.md` 索引里删掉该行**（只归档不出表 = 违规）
   - **explore** 被确认可行 → 归档 + 同时创建对应 todo；被否决 → 归档并注明否决原因
   - **knowledge** 过时（架构已变、方案已弃）→ 移入 `knowledge/_archive/`
   - **questions** 已修复且长期未复发 → 可移入 `questions/_archive/`
@@ -144,7 +154,7 @@
 
 - 引用一律使用**相对项目根**的路径，例如 `.agents/docs/knowledge/software/0001_xxx.md`。
 - 在 AGENTS.md 或 rules 中引用文档时，确保文档存在；移动/归档后**必须同步更新引用**。
-- 校验命令：`python <skill>/scripts/newdoc.py --root <项目根> check`
+- 校验命令：`python .agents/tools/newdoc.py --root <项目根> check`
   （检查编号重复、引用断链、空 `_archive`）。
 
 ## 7. 已有文件的整理（规范化存量文档）
