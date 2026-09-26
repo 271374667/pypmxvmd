@@ -1,7 +1,7 @@
 # PyPMXVMD · 架构总览
 
-> 类型: 活文档（原地更新，不编号、不归档）  |  最后更新: 2026-09-06
-> 基线 commit: `19217aa`  |  适用版本: `2.7.1`
+> 类型: 活文档（原地更新，不编号、不归档）  |  最后更新: 2026-09-26
+> 基线 commit: `ba36d8b`  |  适用版本: `2.7.1`
 > 维护: AI 在四个关键节点更新（见 `.agents/rules/15_architecture_doc.md` §4）
 
 ## 1. 这个项目是干什么的
@@ -21,7 +21,8 @@
 - **运行方式**：核心库零运行时依赖；`pip install "pypmxvmd[all]"` 才启用 numpy/scipy 数值能力；
   Cython 扩展是可选加速，纯 Python fallback 必须可用。
 - **工程入口**：`uv sync`、`uv run pytest`、`uv run ruff format/check`、`uv run ty check`、
-  `scripts/build_cython.py`、`scripts/build_wheels.py`。
+  `scripts/build_cython.py`、`scripts/build_wheels.py`、`uv build --out-dir outputs/01_dist`；
+  文档与 todo 使用 `.agents/tools/`，提交信息钩子位于 `.githooks/`。
 
 ## 3. 模块地图
 
@@ -39,6 +40,9 @@
 | `pypmxvmd/common/pmx/motion_repair.py` | 诊断后的候选、编辑、选择和受保护 apply | `propose_*` / `select_*` / `apply_*` | 可审计修复协议 | diagnostics、transaction、writer、validator | 顶层 API |
 | `pypmxvmd/common/pmx/material_compatibility.py` | 检测并拆分超过游戏渲染器局部索引上限的 Material 批次 | `detect_material_vertex_limit_issues`、`repair_material_vertex_limits` | 不可变诊断与受保护新路径修复结果 | models、parser、writer | 顶层 API、Rebuilder |
 | `scripts/` | Cython、wheel 与分发验证 | 三个构建脚本 | 可复现构建流程 | uv/setuptools/cibuildwheel | 开发者、CI |
+| `.agents/tools/` | 编号/引用校验与 todo 任务调度 | `newdoc.py`、`taskmgr.py` | 文档检查、单一激活任务索引 | Python 标准库 | 项目协作流程 |
+| `.githooks/` | Git 提交信息检查 | `commit-msg` | 提交标题格式校验 | Git for Windows shell 工具 | 本地 Git 配置 |
+| `outputs/` | 分发物、构建中间物与正式运行输出 | `01_dist/`、`02_build/`、`03_运行输出/` | 被忽略的工程产物 | 构建/运行工具 | 开发者、CI |
 | `tests/` | 合成契约、语料、parity、API、打包与性能验证 | `pytest` | 回归证据 | pypmxvmd、只读语料 | 开发流程 |
 
 ## 4. 交互关系
@@ -69,12 +73,13 @@
 
 ## 5. 状态与外部边界
 
-- **持久化**：仅 PMX/VMD/VPD、文本导出、计划/报告 JSON 和构建产物；没有数据库或网络服务。
+- **持久化**：PMX/VMD/VPD、文本导出、计划/报告 JSON 与构建产物；本地真实语料存放在忽略的 `data/`，没有数据库或网络服务。
 - **文件边界**：真实语料位于本地 `data/`、`tests/data/` 或 `temp/NNNN_*/`，原件只读；测试写入
-  `tmp_path`，正式输出进入 `outputs/` 子目录。
+  `tmp_path`，正式分发物进入 `outputs/01_dist/`，正式运行输出进入 `outputs/` 子目录。
 - **外部 IO**：核心库不联网、不隐式启动外部程序；构建脚本可调用 setuptools/cibuildwheel 子进程。
-- **配置**：包与工具链由 `pyproject.toml` / `uv.lock` 控制；Cython 构建和本地 corpus 可受显式
-  环境变量控制。外部验证器和 PMXEditor/MMD 不属于库运行时依赖。
+- **配置**：包与工具链由 `pyproject.toml` / `uv.lock` 控制；人维护的配置模板放在 `config/`，
+  本机 `.env` 与路径配置保持忽略；Cython 构建和本地 corpus 可受显式环境变量控制。外部验证器和
+  PMXEditor/MMD 不属于库运行时依赖。
 
 ## 6. 关键不变量（最容易改错的地方）
 
@@ -115,6 +120,8 @@
 | 测试层级与 parity | `.agents/rules/10_testing_spec.md` |
 | 测试语料治理 | `.agents/rules/11_test_data_governance.md` |
 | 打包与输出 | `.agents/rules/13_packaging_and_outputs.md` |
+| 文档编号与 todo 调度 | `.agents/tools/newdoc.py`、`.agents/tools/taskmgr.py`、`.agents/docs/todo/README.md` |
+| wheel 输出目录与 CI | `scripts/build_wheels.py`、`.github/workflows/ci.yml`、`outputs/01_dist/` |
 | 三项目战略与边界 | `.agents/docs/knowledge/software/0004_三项目战略路线_以PyPMXVMD为主线.md` |
 | 当前阶段与下一步 | `.agents/docs/checkpoint/0001_当前进度与接手指南.md` |
 | 公开 API 实际收敛面 | `pypmxvmd/__init__.py`、`pypmxvmd/common/pmx/__init__.py` |
@@ -123,6 +130,7 @@
 
 | 日期 | commit | 改了什么 |
 | --- | --- | --- |
+| 2026-09-26 | `ba36d8b` | 按最新版规范加入本地文档/todo 工具与提交信息钩子；归档过时计划、压缩动态 checkpoint，并将本地 wheel 与 CI 分发物统一到 `outputs/01_dist/` |
 | 2026-09-06 | `adc58e2` / `8bef823` / `19217aa` | 优化 Cursor/索引与 Face 批量解析；材质修复用不可变诊断前置条件消除重复源解析，并以局部 copy-on-write 和 canonical section 指纹替代全模型 deepcopy/逐对象比较；保留输出 strict reparse 与最终复检 |
 | 2026-09-05 | `7a762a6` | 新增单材质独立顶点上限检测、确定性批次拆分、Material Morph/Soft Body 引用重映射和受保护 canonical 输出 |
 | 2026-09-04 | `4be18de` | 将外部纹理处理提升为独立 `resource_assets` 候选；共享 preflight 支持显式 source/target asset roots、路径/符号链接边界、缺失与来源冲突、目标文件/目录冲突策略、流式 SHA-256 报告和哈希后缀重命名；不创建目录、不复制纹理、不写 PMX |
