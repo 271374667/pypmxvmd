@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 import tempfile
 import uuid
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -594,6 +595,8 @@ class PmxEditTransaction:
         self._closed = False
         self._rolled_back = False
         self._result: PmxTransactionResult | None = None
+        self._batch_depth = 0
+        self._batch_baseline_model: PmxModel | None = None
 
     @property
     def result(self) -> PmxTransactionResult | None:
@@ -631,6 +634,36 @@ class PmxEditTransaction:
     def _ensure_open(self) -> None:
         if self._closed:
             raise PmxTransactionError("PMX transaction is closed")
+
+    @contextmanager
+    def atomic_batch(self) -> Iterable[PmxEditTransaction]:
+        """Apply several edits with one model validation and rollback point."""
+        self._ensure_open()
+        outermost = self._batch_depth == 0
+        if outermost:
+            self._batch_baseline_model = deepcopy(self.model)
+        self._batch_depth += 1
+        try:
+            yield self
+        except BaseException:
+            self._batch_depth -= 1
+            if outermost:
+                baseline = self._batch_baseline_model
+                self._batch_baseline_model = None
+                if baseline is not None:
+                    self.model = baseline
+            raise
+        else:
+            self._batch_depth -= 1
+            if outermost:
+                baseline = self._batch_baseline_model
+                self._batch_baseline_model = None
+                try:
+                    self._validate_current_model()
+                except BaseException:
+                    if baseline is not None:
+                        self.model = baseline
+                    raise
 
     def rollback(self) -> None:
         """Close the transaction without writing any output."""
@@ -1139,7 +1172,7 @@ class PmxEditTransaction:
             field="rigid_body",
             allow_sentinel=False,
         )
-        baseline = deepcopy(self.model)
+        baseline = None if self._batch_depth else deepcopy(self.model)
         try:
             body = self.model.rigidbodies[index]
             if "bone" in updates:
@@ -1192,9 +1225,11 @@ class PmxEditTransaction:
                         ),
                     )
             _require_rigid_body_size(body.size, body.shape)
-            self._validate_current_model()
+            if not self._batch_depth:
+                self._validate_current_model()
         except BaseException:
-            self.model = baseline
+            if baseline is not None:
+                self.model = baseline
             raise
         return self
 
@@ -1226,7 +1261,7 @@ class PmxEditTransaction:
             field="joint",
             allow_sentinel=False,
         )
-        baseline = deepcopy(self.model)
+        baseline = None if self._batch_depth else deepcopy(self.model)
         try:
             joint = self.model.joints[index]
             if "rigid_body_a" in updates:
@@ -1265,9 +1300,11 @@ class PmxEditTransaction:
             _require_limit_order(
                 joint.rotation_min, joint.rotation_max, "joint.rotation_limits"
             )
-            self._validate_current_model()
+            if not self._batch_depth:
+                self._validate_current_model()
         except BaseException:
-            self.model = baseline
+            if baseline is not None:
+                self.model = baseline
             raise
         return self
 
@@ -1292,6 +1329,7 @@ class PmxEditTransaction:
         """
         self._ensure_open()
         allowed = {
+            "position",
             "parent_index",
             "flags",
             "inherit_parent_index",
@@ -1313,9 +1351,11 @@ class PmxEditTransaction:
             field="bone",
             allow_sentinel=False,
         )
-        baseline = deepcopy(self.model)
+        baseline = None if self._batch_depth else deepcopy(self.model)
         try:
             bone = self.model.bones[index]
+            if "position" in updates:
+                bone.position = _require_vec3(updates["position"], "bone.position")
             if "parent_index" in updates:
                 bone.parent_index = self._resolve_reference(
                     updates["parent_index"],
@@ -1384,9 +1424,44 @@ class PmxEditTransaction:
                     )
                     links.append(copied)
                 bone.ik_links = links
-            self._validate_current_model()
+            if not self._batch_depth:
+                self._validate_current_model()
         except BaseException:
-            self.model = baseline
+            if baseline is not None:
+                self.model = baseline
+            raise
+        return self
+
+    def clear_self_inherit_batch(
+        self, bone_indices: Iterable[int]
+    ) -> "PmxEditTransaction":
+        """Clear self-referencing rotation/translation inheritance atomically.
+
+        Some legacy PMX files contain an invalid bone whose append parent points
+        to itself.  This repair is explicit and limited to the requested bones;
+        all changes are validated once after the complete batch is applied so a
+        partially repaired model cannot be observed by another transaction step.
+        """
+        self._ensure_open()
+        ordered = sorted(set(
+            _require_index(index, len(self.model.bones), "bone_index")
+            for index in bone_indices
+        ))
+        baseline = None if self._batch_depth else deepcopy(self.model)
+        try:
+            for index in ordered:
+                bone = self.model.bones[index]
+                flags = deepcopy(bone.bone_flags)
+                flags.inherit_rot = False
+                flags.inherit_trans = False
+                bone.bone_flags = flags
+                bone.inherit_parent_index = None
+                bone.inherit_ratio = None
+            if not self._batch_depth:
+                self._validate_current_model()
+        except BaseException:
+            if baseline is not None:
+                self.model = baseline
             raise
         return self
 

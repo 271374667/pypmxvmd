@@ -561,8 +561,14 @@ and numeric audit only; it does not claim Bullet or target-player runtime behavi
 
 `add_bone()`/`append_bone()` append a validated Bone and return its index.
 `bone(index)` returns the transaction-local Bone so existing fields can be
-modified inside the same `with` block; the final commit validates all conditional
-fields and references together.
+modified inside the same `with` block. `update_bone(index, position=...)`
+updates Bone coordinates with finite vec3 validation and rollback. The final
+commit validates all conditional fields and references together.
+`clear_self_inherit_batch(indices)` is an explicit atomic repair for legacy
+bones whose rotation/translation append parent points to themselves; it clears
+the append flags and parent fields for only the requested indices.
+`atomic_batch()` groups several existing-record edits under one validation and
+rollback boundary, which is useful for large PMX updates.
 `set_weight()` accepts explicit BDEF1/BDEF2/BDEF4/SDEF/QDEF layouts; QDEF is
 restricted to PMX 2.1. `paint_weights()`/`set_vertex_weights()` paint a target
 bone over a vertex collection, preserving the strongest previous influence as

@@ -520,7 +520,10 @@ strict reparse。
 运行时物理已经通过。
 
 `add_bone()`/`append_bone()` 追加骨骼并返回新索引；`bone(index)` 返回事务副本中的
-既有骨骼，可在同一个 `with` 块内修改其字段，最终提交会统一验证条件字段与引用。
+既有骨骼，可在同一个 `with` 块内修改其字段，或用 `update_bone(index, position=...)`
+安全更新坐标；`clear_self_inherit_batch(indices)` 只对显式列出的骨骼原子清除自引用
+旋转/位移追加标志和父索引；`atomic_batch()` 可将多项既有记录修改合并到一次统一
+校验与回滚边界内；最终提交会统一验证条件字段与引用。
 `set_weight()` 支持显式的
 BDEF1/BDEF2/BDEF4/SDEF/QDEF 布局，QDEF 仅可用于 PMX 2.1；`paint_weights()` 和
 `set_vertex_weights()` 面向顶点集合刷写骨骼权重，默认把原最强影响保留为 BDEF2 的

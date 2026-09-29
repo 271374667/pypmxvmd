@@ -2,6 +2,7 @@ import pytest
 
 import pypmxvmd
 from pypmxvmd.common.models.pmx import (
+    BoneFlags,
     PmxBone,
     PmxFrame,
     PmxHeader,
@@ -134,6 +135,55 @@ def test_transaction_exposes_existing_bone_for_validated_modification():
     assert transaction.result is not None
     assert transaction.result.model.bones[0].name_jp == "センター改"
     assert transaction.result.model.bones[0].position == pytest.approx([1.0, 2.0, 3.0])
+
+
+def test_transaction_updates_bone_position_atomically():
+    with pypmxvmd.edit_pmx(_model("bone-position")) as transaction:
+        transaction.update_bone(0, position=(3.0, 4.0, 5.0))
+        assert transaction.model.bones[0].position == pytest.approx([3.0, 4.0, 5.0])
+        with pytest.raises(pypmxvmd.PmxTransactionError, match="bone.position"):
+            transaction.update_bone(0, position=(float("nan"), 0.0, 0.0))
+        assert transaction.model.bones[0].position == pytest.approx([3.0, 4.0, 5.0])
+    assert transaction.result.model.bones[0].position == pytest.approx([3.0, 4.0, 5.0])
+
+
+def test_transaction_atomic_batch_validates_once_and_rolls_back_batch():
+    model = _model("batch")
+    model.header.version = 2.0
+    model.bones.append(PmxBone(name_jp="腿", parent_index=0))
+    with pypmxvmd.edit_pmx(model) as transaction:
+        with transaction.atomic_batch():
+            transaction.update_bone(1, position=(1.0, 2.0, 3.0))
+            transaction.update_bone(0, position=(4.0, 5.0, 6.0))
+        assert transaction.model.bones[1].position == pytest.approx([1.0, 2.0, 3.0])
+        with pytest.raises(pypmxvmd.PmxTransactionError, match="bone.position"):
+            with transaction.atomic_batch():
+                transaction.update_bone(1, position=(7.0, 8.0, 9.0))
+                transaction.update_bone(0, position=(float("nan"), 0.0, 0.0))
+        assert transaction.model.bones[1].position == pytest.approx([1.0, 2.0, 3.0])
+
+
+def test_transaction_clears_self_inherit_batch_before_validation():
+    model = _model("self-inherit")
+    model.bones.append(
+        PmxBone(
+            name_jp="自引用追加",
+            name_en="self inherit",
+            parent_index=0,
+            bone_flags=BoneFlags(inherit_rot=True),
+            inherit_parent_index=1,
+            inherit_ratio=1.0,
+        )
+    )
+
+    with pypmxvmd.edit_pmx(model) as transaction:
+        transaction.clear_self_inherit_batch([1])
+
+    repaired = transaction.result.model
+    assert repaired.bones[1].bone_flags.inherit_rot is False
+    assert repaired.bones[1].bone_flags.inherit_trans is False
+    assert repaired.bones[1].inherit_parent_index is None
+    assert repaired.bones[1].inherit_ratio is None
 
 
 def test_transaction_texture_updates_keep_material_paths_in_sync():
