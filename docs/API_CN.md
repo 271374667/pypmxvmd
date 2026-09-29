@@ -527,6 +527,11 @@ BDEF1/BDEF2/BDEF4/SDEF/QDEF 布局，QDEF 仅可用于 PMX 2.1；`paint_weights(
 互补权重。`add_morph()` 接受类型化 `PmxMorph`，`add_vertex_morph()` 用顶点偏移便捷
 创建表情，并可将 Morph item 加入 Display Frame，使其在 PMXEditor T 面板可见。
 
+`set_weight_batch([PmxWeightEdit(...)])` 原子替换一批完整顶点权重，按顶点索引排序，
+拒绝重复索引、非法骨骼、非有限值及未归一化权重。SDEF 须显式提供 C/R0/R1；
+任何一条失败都会恢复本批次涉及的顶点，不影响同一事务中此前的有效修改。
+最终文件仍由事务统一严格回读并原子写出。
+
 `merge_part()` 在打开的事务内也是原子的；即使调用方捕获异常，被拒绝的部件也不会
 污染事务副本。它会维护 Vertex、Texture、Material、Bone、Morph、Rigid Body、Joint、
 Soft Body、Morph item 和 Display Frame 的索引映射；骨骼按日文/英文名匹配，其余记录追加，

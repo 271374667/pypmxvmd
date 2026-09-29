@@ -196,6 +196,7 @@ __all__ = [
     "PmxIndexLayout",
     "PmxWriter",
     "PmxEditTransaction",
+    "PmxWeightEdit",
     "PmxTransactionResult",
     "TemporaryRef",
     "PmxTemporaryRef",
@@ -352,6 +353,7 @@ def __getattr__(name: str) -> object:
         return getattr(motion_repair, name)
     transaction_names = {
         "PmxEditTransaction",
+        "PmxWeightEdit",
         "PmxTransactionResult",
         "TemporaryRef",
         "PmxTemporaryRef",
@@ -383,6 +385,7 @@ def __getattr__(name: str) -> object:
             PhysicsJointSpec,
             PhysicsWeightOperation,
             PmxEditTransaction,
+            PmxWeightEdit,
             PmxExistingIndex,
             PmxIndexMap,
             PmxTemporaryRef,
@@ -403,6 +406,7 @@ def __getattr__(name: str) -> object:
             "PhysicsJointSpec": PhysicsJointSpec,
             "PhysicsWeightOperation": PhysicsWeightOperation,
             "PmxEditTransaction": PmxEditTransaction,
+            "PmxWeightEdit": PmxWeightEdit,
             "PmxIndexMap": PmxIndexMap,
             "ExistingIndex": ExistingIndex,
             "PmxExistingIndex": PmxExistingIndex,

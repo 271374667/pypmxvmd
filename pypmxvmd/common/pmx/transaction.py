@@ -89,6 +89,22 @@ PmxExistingIndex = ExistingIndex
 PmxTemporaryRef = TemporaryRef
 
 
+@dataclass(frozen=True, slots=True)
+class PmxWeightEdit:
+    """One complete vertex weight replacement in a batch transaction.
+
+    The caller supplies every influence, including zero-weight PMX slots. SDEF
+    geometry is explicit so a batch cannot silently discard its deformation data.
+    """
+
+    vertex_index: int
+    weight_mode: WeightMode | int
+    weights: Sequence[Sequence[int | float]]
+    sdef_c: Sequence[float] | None = None
+    sdef_r0: Sequence[float] | None = None
+    sdef_r1: Sequence[float] | None = None
+
+
 @dataclass
 class AddedRigidBodyRef:
     """Reference returned by :meth:`PmxEditTransaction.add_rigid_body`."""
@@ -1947,26 +1963,72 @@ class PmxEditTransaction:
         if mode in (WeightMode.BDEF2, WeightMode.SDEF):
             if not math.isclose(normalized[0][1] + normalized[1][1], 1.0, abs_tol=1e-6):
                 raise PmxTransactionError("BDEF2/SDEF weights must sum to 1.0")
-        vertex = self.model.vertices[vertex_index]
-        vertex.weight_mode = mode
-        vertex.weight = normalized
+        if mode in (WeightMode.BDEF4, WeightMode.QDEF):
+            if not math.isclose(sum(pair[1] for pair in normalized), 1.0, abs_tol=1e-6):
+                raise PmxTransactionError("BDEF4/QDEF weights must sum to 1.0")
+        checked_vectors: list[list[float]] = []
         if mode is WeightMode.SDEF:
             if sdef_c is None or sdef_r0 is None or sdef_r1 is None:
                 raise PmxTransactionError("SDEF requires C, R0, and R1 vectors")
             vectors = (sdef_c, sdef_r0, sdef_r1)
-            for name, value in zip(("sdef_c", "sdef_r0", "sdef_r1"), vectors):
-                if len(value) != 3 or any(
+            for name, value in zip(("sdef_c", "sdef_r0", "sdef_r1"), vectors, strict=True):
+                if not isinstance(value, Sequence) or len(value) != 3 or any(
                     isinstance(component, bool)
                     or not isinstance(component, (int, float))
                     or not math.isfinite(float(component))
                     for component in value
                 ):
                     raise PmxTransactionError(f"{name} must be a finite vec3")
-                setattr(vertex, name, [float(component) for component in value])
+                checked_vectors.append([float(component) for component in value])
         else:
             if any(value is not None for value in (sdef_c, sdef_r0, sdef_r1)):
                 raise PmxTransactionError("SDEF vectors are only valid in SDEF mode")
+        vertex = self.model.vertices[vertex_index]
+        vertex.weight_mode = mode
+        vertex.weight = normalized
+        if mode is WeightMode.SDEF:
+            vertex.sdef_c, vertex.sdef_r0, vertex.sdef_r1 = checked_vectors
+        else:
             vertex.sdef_c = vertex.sdef_r0 = vertex.sdef_r1 = None
+        return self
+
+    def set_weight_batch(self, edits: Iterable[PmxWeightEdit]) -> "PmxEditTransaction":
+        """Replace complete weight records atomically within this transaction.
+
+        Input order has no effect on output. Any invalid record restores all
+        vertices touched by this call, while leaving earlier transaction edits.
+        The enclosing transaction still commits through strict reparse and an
+        atomic file write.
+        """
+        self._ensure_open()
+        ordered = list(edits)
+        if any(not isinstance(edit, PmxWeightEdit) for edit in ordered):
+            raise PmxTransactionError("edits must contain PmxWeightEdit records")
+        for edit in ordered:
+            _require_index(edit.vertex_index, len(self.model.vertices), "vertex_index")
+        ordered.sort(key=lambda edit: edit.vertex_index)
+        seen: set[int] = set()
+        before: dict[int, PmxVertex] = {}
+        try:
+            for edit in ordered:
+                index = _require_index(
+                    edit.vertex_index, len(self.model.vertices), "vertex_index"
+                )
+                if index in seen:
+                    raise PmxTransactionError(
+                        f"duplicate vertex_index {index} in weight batch"
+                    )
+                seen.add(index)
+                before[index] = deepcopy(self.model.vertices[index])
+                self.set_weight(
+                    index, edit.weight_mode, edit.weights,
+                    sdef_c=edit.sdef_c, sdef_r0=edit.sdef_r0,
+                    sdef_r1=edit.sdef_r1,
+                )
+        except BaseException:
+            for index, original in before.items():
+                self.model.vertices[index] = original
+            raise
         return self
 
     def set_vertex_weights(

@@ -570,6 +570,13 @@ the complementary BDEF2 weight by default. `add_morph()` accepts a typed
 `PmxMorph`; `add_vertex_morph()` is a vertex-offset convenience API and can add
 the new morph to a Display Frame so PMXEditor can show it in the T panel.
 
+`set_weight_batch([PmxWeightEdit(...)])` atomically replaces complete vertex
+weights in vertex-index order. It rejects duplicate indices, invalid references,
+non-finite or non-normalized weights. SDEF requires explicit C/R0/R1 vectors.
+Any failure restores vertices touched by that batch while preserving earlier
+valid edits in the same transaction. Commit still strictly reparses and writes
+the output atomically.
+
 `merge_part()` is atomic within the open transaction: a rejected part restores the
 transaction-local model, even when the caller catches the exception. It remaps
 Vertex, Texture, Material, Bone, Morph, Rigid Body, Joint,
