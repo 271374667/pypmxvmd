@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Literal, Mapping, Sequence, cast
+from typing import Any, Iterable, Literal, Mapping, Self, Sequence, cast
 
 from pypmxvmd.common.models.pmx import (
     BoneFlags,
@@ -2163,6 +2163,52 @@ class PmxEditTransaction:
 
     paint_weights = set_vertex_weights
     set_weights = set_vertex_weights
+
+    def append_bone_morph_items(
+        self,
+        morph_index: int,
+        items: Sequence[PmxMorphItemBone],
+    ) -> Self:
+        """Append explicit Bone Morph items without replacing existing controls.
+
+        Args:
+            morph_index: Existing Bone Morph index; names and controller indices stay.
+            items: Complete ordered items, copied into this isolated transaction.
+
+        Returns:
+            This open transaction.
+
+        Raises:
+            PmxTransactionError: An index, type or item sequence is invalid.
+            PmxValidationError: Complete model validation rejects an item payload.
+
+        Note:
+            Duplicate influences and raw xyzw quaternions retain their order.
+            This operation never infers bone mappings or evaluates a Morph pose.
+            An enclosing atomic batch supplies the shared rollback boundary.
+        """
+        self._ensure_open()
+        index = _require_index(morph_index, len(self.model.morphs), "morph_index")
+        morph = self.model.morphs[index]
+        if morph.morph_type != MorphType.BONE:
+            raise PmxTransactionError("morph_index must select a Bone Morph")
+        if (
+            isinstance(items, (str, bytes))
+            or not isinstance(items, Sequence)
+            or not items
+        ):
+            raise PmxTransactionError("items must be a nonempty Bone Morph sequence")
+        copied: list[PmxMorphItemBone] = []
+        for offset, item in enumerate(items):
+            if not isinstance(item, PmxMorphItemBone):
+                raise PmxTransactionError(f"items[{offset}] must be a PmxMorphItemBone")
+            _require_index(
+                item.bone_index, len(self.model.bones), f"items[{offset}].bone_index"
+            )
+            copied.append(deepcopy(item))
+        with self.atomic_batch():
+            self.model.morphs[index].items.extend(copied)
+        return self
 
     def add_morph(
         self,

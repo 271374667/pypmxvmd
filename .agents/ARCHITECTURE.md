@@ -1,7 +1,7 @@
 # PyPMXVMD · 架构总览
 
-> 类型: 活文档（原地更新，不编号、不归档）  |  最后更新: 2026-09-26
-> 基线 commit: `ba36d8b`  |  适用版本: `2.7.1`
+> 类型: 活文档（原地更新，不编号、不归档）  |  最后更新: 2026-10-04
+> 基线 commit: c5fe668（本次事务节点父提交）；前一基线: `ba36d8b`  |  适用版本: `2.7.1`
 > 维护: AI 在四个关键节点更新（见 `.agents/rules/15_architecture_doc.md` §4）
 
 ## 1. 这个项目是干什么的
@@ -28,13 +28,14 @@
 
 | 模块 / 目录 | 职责（一句话） | 入口 | 对外提供 | 依赖谁 | 被谁依赖 |
 | --- | --- | --- | --- | --- | --- |
+| 2026-10-04 | c5fe668 后本节点 | 原 Bone Morph 项原子追加；合成 PMX 2.0/2.1 canonical 全结果、源隔离及完整恢复，不认证源字节无损、全格式或运行效果 |
 | `pypmxvmd/__init__.py` | 稳定公开门面与便捷函数 | `load*` / `save*` | 全部公共 API、版本 | parsers、models、common/pmx | 外部调用方、API 测试 |
 | `pypmxvmd/common/models/` | PMX/VMD/VPD 语义数据模型 | `PmxModel`、`VmdMotion`、`VpdPose` | 记录、枚举承载对象 | `base.py`、标准库 | parsers、PMX 能力层、调用方 |
 | `pypmxvmd/common/io/` | 二进制/文本读写原语和可选 Cython I/O | `BinaryIOHandler`、`TextIOHandler` | 基础读写能力 | 标准库、可选扩展 | parsers |
 | `pypmxvmd/common/parsers/` | PMX/VMD/VPD 标准、fast、Cython 解析选择 | `PmxParser`、`VmdParser`、`VpdParser` | 模型解析、VMD/VPD 写出 | models、io、PMX cursor/report | 顶层门面、document |
 | `pypmxvmd/common/pmx/{cursor,report,validator,writer,document}.py` | PMX 边界检查、完整性证据、校验、canonical/source-backed 写出 | `PmxCursor`、`PmxDocument`、`PmxValidator`、`PmxWriter` | 严格格式层契约 | models、标准库 | 编辑、事务、换装、修复、顶层 API |
 | `pypmxvmd/common/pmx/editing.py` | 单 section 集合编辑与引用重映射 | `Pmx*Editor` | copy-on-write 编辑结果 | document、models、validator | 顶层 API、事务 |
-| `pypmxvmd/common/pmx/transaction.py` | 跨 section 原子编辑、临时引用与物理组件验证 | `PmxEditTransaction` | 事务结果和索引映射 | editing、document、validator | 顶层 API、AI 操作层 |
+| `pypmxvmd/common/pmx/transaction.py` | 跨 section 原子编辑、临时引用、物理组件验证与原 Bone Morph 项追加 | `PmxEditTransaction` / `append_bone_morph_items` | 事务结果和索引映射 | editing、document、validator | 顶层 API、AI 操作层 |
 | `pypmxvmd/common/pmx/outfit.py` | 观察、依赖闭包、部件提取/绑定/权重迁移/目标清理/外部纹理预检/组装、工作区和换装计划 | `inspect_pmx`、`weighted_bone_rest_pose`、`PmxVariantBuilder`、`plan_pmx_operation`、`preflight_pmx_operation` | 换装资源规划、候选编辑/选择与共享内存预检；外部纹理路径审计与复制计划 | parsers、document、models、validator；可选 numpy/scipy | 顶层 API、换装调用方 |
 | `pypmxvmd/common/pmx/motion_diagnostics.py` | PMX + VMD 的根链、IK、显示与名称映射只读诊断 | `diagnose_pmx_motion` | 结构化诊断报告 | models、parsers | motion_repair、顶层 API |
 | `pypmxvmd/common/pmx/motion_repair.py` | 诊断后的候选、编辑、选择和受保护 apply | `propose_*` / `select_*` / `apply_*` | 可审计修复协议 | diagnostics、transaction、writer、validator | 顶层 API |
@@ -82,6 +83,8 @@
   PMXEditor/MMD 不属于库运行时依赖。
 
 ## 6. 关键不变量（最容易改错的地方）
+
+- `append_bone_morph_items` 仅向既有 Bone Morph 追加深拷贝的有序原始局部 vec3/xyzw 项；旧控制器、旧项、Group/Flip/显示枠引用保持，逐项校验后同一 atomic_batch 提交或恢复；不做坐标迁移和动作等价认证。
 
 - 标准 Python、fast Python、Cython 三条解析路径必须同输入、同模型、同拒绝条件 —— **违反**：
   安装形态会改变格式语义 —— **生效范围**：`common/parsers/`、`common/io/`。
