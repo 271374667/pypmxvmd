@@ -1233,10 +1233,33 @@ class PmxEditTransaction:
             raise
         return self
 
-    def update_joint(self, ref: object, **updates: object) -> "PmxEditTransaction":
-        """Update one Spring 6DOF Joint using shared reference/limit checks."""
+    def update_joint(
+        self, ref: object, *, allow_free_axes: bool = False, **updates: object
+    ) -> "PmxEditTransaction":
+        """Update one Spring 6DOF Joint using shared reference/limit checks.
+
+        Args:
+            ref: Existing or transaction-created Joint reference.
+            allow_free_axes: Explicitly accept finite lower > upper bounds as
+                Bullet free axes. Defaults to the existing ordered-limit guard.
+            **updates: Explicit supported Joint fields.
+
+        Returns:
+            This transaction, with normal atomic rollback and strict reparse.
+
+        Raises:
+            PmxTransactionError: Invalid option, reference or field value.
+
+        Note:
+            The option preserves the supplied bounds; it does not swap, clamp
+            or lock them. It does not change IK or Joint creation validation.
+        """
         self._ensure_open()
         self._require_physics_extension_contract()
+        if type(allow_free_axes) is not bool:
+            raise PmxTransactionError(
+                "joint.allow_free_axes must be bool", field_path="joint.allow_free_axes"
+            )
         allowed = {
             "rigid_body_a",
             "rigid_body_b",
@@ -1294,12 +1317,21 @@ class PmxEditTransaction:
                         field_name,
                         _require_vec3(updates[field_name], f"joint.{field_name}"),
                     )
-            _require_limit_order(
-                joint.position_min, joint.position_max, "joint.position_limits"
-            )
-            _require_limit_order(
-                joint.rotation_min, joint.rotation_max, "joint.rotation_limits"
-            )
+            if allow_free_axes:
+                for field_name in (
+                    "position_min",
+                    "position_max",
+                    "rotation_min",
+                    "rotation_max",
+                ):
+                    _require_vec3(getattr(joint, field_name), f"joint.{field_name}")
+            else:
+                _require_limit_order(
+                    joint.position_min, joint.position_max, "joint.position_limits"
+                )
+                _require_limit_order(
+                    joint.rotation_min, joint.rotation_max, "joint.rotation_limits"
+                )
             if not self._batch_depth:
                 self._validate_current_model()
         except BaseException:

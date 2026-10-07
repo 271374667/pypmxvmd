@@ -1,7 +1,7 @@
 # PyPMXVMD · 架构总览
 
-> 类型: 活文档（原地更新，不编号、不归档）  |  最后更新: 2026-10-04
-> 基线 commit: c5fe668（本次事务节点父提交）；前一基线: `ba36d8b`  |  适用版本: `2.7.1`
+> 类型: 活文档（原地更新，不编号、不归档）  |  最后更新: 2026-10-07
+> 基线 commit: 7123af8（显式自由轴事务节点父提交）；前一基线: `c5fe668` / `ba36d8b`  |  适用版本: `2.7.1`
 > 维护: AI 在四个关键节点更新（见 `.agents/rules/15_architecture_doc.md` §4）
 
 ## 1. 这个项目是干什么的
@@ -84,6 +84,8 @@
 
 ## 6. 关键不变量（最容易改错的地方）
 
+- update_joint只在显式allow_free_axes=True时保留有限lower>upper的Bullet自由轴；默认/IK/新增Joint仍校验有序限位，不交换或清零 —— 违反：误锁定源物理或放宽无关API —— 生效范围：common/pmx/transaction.py。
+
 - `append_bone_morph_items` 仅向既有 Bone Morph 追加深拷贝的有序原始局部 vec3/xyzw 项；旧控制器、旧项、Group/Flip/显示枠引用保持，逐项校验后同一 atomic_batch 提交或恢复；不做坐标迁移和动作等价认证。
 
 - 标准 Python、fast Python、Cython 三条解析路径必须同输入、同模型、同拒绝条件 —— **违反**：
@@ -133,6 +135,7 @@
 
 | 日期 | commit | 改了什么 |
 | --- | --- | --- |
+| 2026-10-07 | `7123af8`父节点 | update_joint新增显式自由轴保留，不改变默认限位校验/原子恢复；恢复0033 |
 | 2026-09-26 | `ba36d8b` | 按最新版规范加入本地文档/todo 工具与提交信息钩子；归档过时计划、压缩动态 checkpoint，并将本地 wheel 与 CI 分发物统一到 `outputs/01_dist/` |
 | 2026-09-06 | `adc58e2` / `8bef823` / `19217aa` | 优化 Cursor/索引与 Face 批量解析；材质修复用不可变诊断前置条件消除重复源解析，并以局部 copy-on-write 和 canonical section 指纹替代全模型 deepcopy/逐对象比较；保留输出 strict reparse 与最终复检 |
 | 2026-09-05 | `7a762a6` | 新增单材质独立顶点上限检测、确定性批次拆分、Material Morph/Soft Body 引用重映射和受保护 canonical 输出 |

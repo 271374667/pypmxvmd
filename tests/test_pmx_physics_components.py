@@ -154,6 +154,67 @@ def test_unified_update_entrypoints_validate_and_roundtrip():
     assert transaction.result.model.rigidbodies[0].collision_group == 4
 
 
+def test_explicit_joint_free_axes_roundtrip_and_default_rollback(tmp_path):
+    original = _model()
+    with pypmxvmd.edit_pmx(original) as transaction:
+        body = transaction.add_rigid_body(size=(1.0, 1.0, 1.0))
+        transaction.add_spring6dof_joint(rigid_body_a=body, rigid_body_b=body)
+    assert transaction.result is not None
+    original = transaction.result.model
+    output = tmp_path / "free-axes.pmx"
+    with pypmxvmd.edit_pmx(original, output_path=output) as transaction:
+        with pytest.raises(pypmxvmd.PmxTransactionError, match="minimum"):
+            transaction.update_joint(
+                0, position_min=(0.0, 0.0, 1.0), position_max=(0.0, 0.0, 0.0)
+            )
+        assert transaction.model.joints[0].position_min == [0.0, 0.0, 0.0]
+        transaction.update_joint(
+            0,
+            allow_free_axes=True,
+            position_min=(-0.25, 0.0, 1.0),
+            position_max=(0.25, 0.0, 0.0),
+            rotation_min=(1.0, 0.0, -0.5),
+            rotation_max=(0.0, 0.0, 0.5),
+        )
+    parsed = pypmxvmd.load_pmx(output)
+    assert parsed.joints[0].position_min == [-0.25, 0.0, 1.0]
+    assert parsed.joints[0].position_max == [0.25, 0.0, 0.0]
+    assert parsed.joints[0].rotation_min == [1.0, 0.0, -0.5]
+    assert parsed.joints[0].rotation_max == [0.0, 0.0, 0.5]
+    assert original.joints[0].position_min == [0.0, 0.0, 0.0]
+
+
+@pytest.mark.parametrize("option", [1, "true", None])
+def test_joint_free_axis_option_rejects_non_bool(option):
+    with (
+        pypmxvmd.edit_pmx(_model()) as transaction,
+        pytest.raises(pypmxvmd.PmxTransactionError, match="must be bool"),
+    ):
+        transaction.update_joint(0, allow_free_axes=option)
+
+
+def test_joint_free_axes_still_reject_nonfinite_and_restore_atomic_batch():
+    with pypmxvmd.edit_pmx(_model()) as transaction:
+        body = transaction.add_rigid_body(size=(1.0, 1.0, 1.0))
+        joint = transaction.add_spring6dof_joint(rigid_body_a=body, rigid_body_b=body)
+
+        def fail_batch():
+            with transaction.atomic_batch():
+                transaction.update_joint(
+                    joint,
+                    allow_free_axes=True,
+                    position_min=(0.0, 0.0, 1.0),
+                    position_max=(0.0, 0.0, 0.0),
+                )
+                transaction.update_joint(
+                    joint, allow_free_axes=True, rotation_min=(float("nan"), 0.0, 0.0)
+                )
+
+        with pytest.raises(pypmxvmd.PmxTransactionError, match="finite"):
+            fail_batch()
+        assert transaction.model.joints[0].position_min == [0.0, 0.0, 0.0]
+
+
 @pytest.mark.parametrize(
     ("shape", "size"),
     [
