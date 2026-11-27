@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from hashlib import file_digest
 from os import fstat, fsync
 from pathlib import Path
@@ -76,6 +76,7 @@ class VmdEditPlan:
     summary: VmdEditSummary
     _model_name: bytes | None = field(repr=False)
     _sections: tuple[tuple[VmdSection, bytes], ...] = field(repr=False)
+    _dependencies: tuple[tuple[Path, str], ...] = field(default=(), repr=False)
 
     @property
     def source_sha256(self) -> str:
@@ -172,15 +173,25 @@ class VmdEditPlan:
         )
 
     def _verify_source(self) -> None:
-        path = self.source.source_path
-        if path is None:
-            return
+        if self.source.source_path is not None:
+            self._verify_path(
+                self.source.source_path,
+                self.source_sha256,
+                len(self.source.source_bytes),
+            )
+        for path, digest in self._dependencies:
+            self._verify_path(path, digest)
+
+    def _with_dependency(self, path: Path, digest: str) -> VmdEditPlan:
+        return replace(self, _dependencies=(*self._dependencies, (path, digest)))
+
+    @staticmethod
+    def _verify_path(path: Path, digest: str, count: int | None = None) -> None:
         try:
             with path.open("rb") as stream:
                 if (
-                    fstat(stream.fileno()).st_size == len(self.source.source_bytes)
-                    and file_digest(stream, "sha256").hexdigest() == self.source_sha256
-                ):
+                    count is None or fstat(stream.fileno()).st_size == count
+                ) and file_digest(stream, "sha256").hexdigest() == digest:
                     return
         except FileNotFoundError as exc:
             raise VmdSourceChangedError(f"VMD 来源已消失：{path}") from exc

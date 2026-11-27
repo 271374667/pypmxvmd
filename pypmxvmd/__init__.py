@@ -56,6 +56,25 @@ from .common.models.pmx import PmxModel
 # Import models for type hints
 from .common.models.vmd import VmdMotion
 from .common.models.vpd import VpdPose
+from .common.morph.expression_controller import ExpressionController
+from .common.morph.eye_controller import EyeController
+from .common.morph.morph_control_plan import (
+    MorphControlBinding,
+    MorphControlCapabilities,
+    MorphControlDiagnostic,
+    MorphControlPlan,
+    MorphControlPolicy,
+)
+from .common.morph.morph_controller import MorphController, MorphControlPose
+from .common.morph.morph_rig_profile import (
+    BlinkTiming,
+    EyeBoneBinding,
+    EyeSide,
+    GazeReferencePose,
+    GazeSpace,
+    MorphRigProfile,
+)
+from .common.morph.mouth_controller import MouthController
 from .common.parsers.pmx_parser import PmxParser
 
 # Import parsers
@@ -946,6 +965,22 @@ __all__ = [
     "remap_vmd_tracks",
     "merge_vmd_tracks",
     "retime_vmd",
+    "BlinkTiming",
+    "ExpressionController",
+    "EyeBoneBinding",
+    "EyeController",
+    "EyeSide",
+    "GazeReferencePose",
+    "GazeSpace",
+    "MorphControlBinding",
+    "MorphControlCapabilities",
+    "MorphControlDiagnostic",
+    "MorphController",
+    "MorphControlPlan",
+    "MorphControlPolicy",
+    "MorphControlPose",
+    "MorphRigProfile",
+    "MouthController",
     "load_pmx",
     "load_pmx_partial",
     "load_pmx_document",

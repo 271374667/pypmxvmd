@@ -37,6 +37,7 @@
 | `pypmxvmd/common/vmd/` | VMD 0002 来源快照、分段编辑、新路径发布 | `VmdDocument`、`VmdEditTransaction` | 段边界、原始骨骼与相机等记录、`VmdEditPlan`、`apply_vmd_edit` | models、io/vmd_codec、标准库 | 顶层 API、VMD 调用方 |
 | `pypmxvmd/common/vmd/{vmd_track_operations,vmd_sampler}.py` | 轨道选择与时间轴变换、显式采样 | `VmdTrackOperations`、`VmdSampler` | 纯内存动作变换、分段曲线和离散采样 | VMD 语义模型、原始记录与文档 | 顶层 API、VMD 调用方 |
 | `pypmxvmd/common/expressions/` | PMX 表情目录、Tda 内置目录、配置与表情绑定 | `ExpressionProfile`、`ExpressionResolution` | Unicode 预设、离散姿态组合、跨模型映射报告 | models、PMX 文档、VMD 名称编解码 | 顶层 API、表情调用方 |
+| `pypmxvmd/common/morph/` | 将校准的眼球、眼皮、表情与口型合成一份动作编辑 | `MorphController` | 分部位控制、能力诊断、目标绑定及共享计划 | expressions、PMX 来源、VMD 编辑事务 | 顶层 API、应用层 |
 | `pypmxvmd/common/pmx/{cursor,report,validator,writer,document}.py` | PMX 边界检查、完整性证据、校验、canonical/source-backed 写出 | `PmxCursor`、`PmxDocument`、`PmxValidator`、`PmxWriter` | 严格格式层契约 | models、标准库 | 编辑、事务、换装、修复、顶层 API |
 | `pypmxvmd/common/pmx/editing.py` | 单 section 集合编辑与引用重映射 | `Pmx*Editor` | copy-on-write 编辑结果 | document、models、validator | 顶层 API、事务 |
 | `pypmxvmd/common/pmx/transaction.py` | 跨 section 原子编辑、临时引用、物理组件验证与原 Bone Morph 项追加 | `PmxEditTransaction` / `append_bone_morph_items` | 事务结果和索引映射 | editing、document、validator | 顶层 API、AI 操作层 |
@@ -76,6 +77,8 @@
   Camera、Light、Shadow、IK 整段可以按类型重建或从供体文档原样复制。
 - 表情目录从严格 PMX 提取或按内置模型版本加载。写出使用唯一可编码的模型原名，显式映射绑定目录
   指纹，近似和可选省略由调用方决定。
+- 面部门面按实际轨道、帧号和字段仲裁冲突并保护用户选定的旧轨道。校准视线时使用显式空间及继承
+  信息。路径来源的 PMX 哈希作为发布前置条件写入计划。
 - **材质兼容修复**：按每个 Material 连续面范围统计独立顶点；超过 16 位局部索引上限时，
   保持顶点和面顺序，拆分材质范围并同步 Material Morph/Soft Body 材质引用；调用方可传递
   不可变诊断作为前置条件，由修复所需的同一次 strict 源解析校验，写到受保护新路径后仍执行
@@ -151,6 +154,7 @@
 
 | 日期 | commit | 改了什么 |
 | --- | --- | --- |
+| 2026-11-28 | `414a774` 后 | 新增 Morph 门面、三个分部位控制器及校准视线和共享写出 |
 | 2026-11-28 | `1756fb3` 后 | 新增轨道索引、选择、时间变换、重映射、合成和分段采样 |
 | 2026-11-28 | `ae1e5fa` 后 | 新增 Bone 局部变换及相机、灯光、阴影、IK 的原始记录读取与编辑 |
 | 2026-11-28 | `69e9461` 后 | 新增完整 Tda 表情目录、PMX 目录提取、姿态组合与显式跨模型绑定 |
