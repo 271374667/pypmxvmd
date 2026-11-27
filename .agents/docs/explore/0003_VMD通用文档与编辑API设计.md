@@ -81,6 +81,16 @@ VmdEditTransaction.replace_morph_frames(frames: Iterable[VmdMorphFrame]) -> Self
 VmdEditTransaction.replace_morph_tracks(
     tracks: Mapping[str, Iterable[VmdMorphFrame]],
 ) -> Self
+VmdEditTransaction.set_morph_keys(
+    frames: Iterable[VmdMorphFrame],
+    *,
+    mode: Literal["insert", "update", "upsert"],
+) -> Self
+VmdEditTransaction.delete_morph_keys(
+    selection: MorphKeySelection,
+    *,
+    missing: Literal["error", "ignore"] = "error",
+) -> Self
 VmdEditTransaction.plan() -> VmdEditPlan
 
 VmdEditPlan.to_bytes() -> bytes
@@ -99,6 +109,8 @@ replace_vmd_morphs(
 | `rename_model(name)` | 只修改当前版本的模型名称字段。保留 30 字节签名和所有段。显式空字符串清空名称。便捷函数中 `None` 表示沿用原字段。 |
 | `replace_morph_frames(frames)` | 整体替换 morph 计数与记录。空序列清空该段，写入零计数。只读取输入迭代器一次，对新帧做校验并快照化。保留调用方指定的记录顺序。 |
 | `replace_morph_tracks(tracks)` | 只替换映射中明确列出的名称。每个键对应的帧须使用相同的名称。空映射无修改，单个名称的空序列删除该轨，名称尚不存在且有帧时新增。未选中记录连同原始名称字段、浮点字节及原相对顺序保留。替换记录按输入映射与帧迭代顺序集中追加。 |
+| `set_morph_keys(frames, mode=...)` | 以精确的 `(name, frame_number)` 新增、更新或 upsert 单个或批量关键帧。重复和源选择歧义按第 9 节处理，只重编码新增或改动的记录。 |
+| `delete_morph_keys(selection)` | 按显式键集合或指定轨道的半开帧窗删除。未选中的同名和异名记录原样保留。整轨移除复用 `replace_morph_tracks({name: ()})`。 |
 | `plan()` | 验证操作组合、输入和预期版本，生成绑定源 SHA-256 与快照的不可变计划。报告待修改的字段、段、轨道、增删帧数、长度及警告，可在写出前查看。重叠写入，例如整段替换后又指定其中一个轨道，默认拒绝。互不重叠的轨道变更归并为一次 morph 段写入。 |
 | `to_bytes()` | 在内存中完成渲染和验证，可重复调用。任何编辑失败都以异常返回。除明确允许的区间外，验证原始片段与输出相同，随后重新扫描候选结构。空计划直接得到与原始文件相同的字节。 |
 | `apply_vmd_edit(plan, output)` | 从同一计划发布到独立新路径。校验计划的来源和输出条件，生成结果对象，包含输出路径、源与输出哈希、改动摘要与诊断。所有失败都应保持源文件不变并避免留下看似有效的半成品。 |
@@ -115,7 +127,7 @@ replace_vmd_morphs(
 - 路径形式载入的计划绑定原字节和源哈希。执行时检查源路径内容是否变化。字节形式载入时，以传入的不可变快照为准。并发期间也只从该快照生成候选。若需要对调用方提供更强的源文件同步保证，再设计显式版本控制或锁接口。
 - 拒绝目标与源是同一路径或同一文件的情形，包含能识别的软链接与硬链接。默认仅发布到尚不存在的目标路径。先完整生成、验证临时输出，再使用不会取代已有目标的发布动作处理竞争；同目录临时文件与最终目标位于同一文件系统。I/O 出错后清除库自己的临时文件并保留异常上下文。
 - 报错应区分 VMD 解析、输入编码、编辑冲突、来源过期和目标冲突。公开异常类型遵循现有库风格，I/O 错误保留原始原因。正常库调用无终端输出要求，诊断作为报告返回。
-- 首先支持可清楚验收的头部改名、整段 morph 替换、按名称替换。未来可以沿用计划机制加入 `replace_camera_frames`、`replace_light_frames`、`replace_shadow_frames`、`replace_ik_frames`、`replace_bone_frames`，每项以对应编解码及字段测试为前提。
+- 首先支持可清楚验收的头部改名、整段与按名替换、关键帧级增删改。未来可以沿用计划机制加入 `replace_camera_frames`、`replace_light_frames`、`replace_shadow_frames`、`replace_ik_frames`、`replace_bone_frames`，每项以对应编解码及字段测试为前提。
 
 拟议调用示例。口型之外也可保留原来的眉、眼和表情轨道。
 
@@ -176,8 +188,9 @@ result = apply_vmd_edit(plan, "dance-edited.vmd")
 | --- | --- |
 | 0 · 固定基线 | 在 `tests/` 补独立合成夹具和现状证据，覆盖合法 IK、自阴影、cp932 和骨骼插值差异。列出目前公开的函数、参数、异常和模型形状。把规范性失败与已知有损重存分开记录。 |
 | 1 · VMD 文档与格式编解码 | 落地 0002 结构扫描、来源快照、段/尾部范围、诊断和名称编码。验证读取与纯 morph 新建均可用。先保持单一规范扫描实现。 |
-| 2 · 局部编辑与安全发布 | 加模型头改名、整段及指定 morph 轨替换、计划预览和安全写出。逐段通过保真、零值、空段、确定性输出和失败回滚测试。用独立用例完成第一轮跨库接入验证。 |
+| 2 · 局部编辑与安全发布 | 加模型头改名、整段和指定 morph 轨替换、关键帧级增删改、计划预览和安全写出。逐段通过保真、零值、空段、确定性输出和失败回滚测试。在同一机制上验证表情轨道的局部编辑。 |
 | 3 · 语义读写及真实语料 | 补自阴影和名字的语义路径一致性及真实动作、发行包验证。这一批可以与阶段 1–2 独立推进。通用骨骼编辑时再接入完整旋转与插值表示。最小下游替换可以在保真路径和纯 morph 写入已验收时接入。 |
+| 3b · 内置表情目录与组合 | 按第 9 节完整内置 Tda V4X Ver1.00 的 69 个控制项，提供目录查询、校验和按权重组合。验证无模型安装环境可直接取用。用已核对模型跑完整覆盖测试。 |
 | 4 · 更多段与轨道操作 | 按真实调用需求逐段开放 Camera、Light、Shadow、IK、Bone 编辑，逐项验收。通用轨道变换从索引、选帧、平移和重映射开始，之后再做混合、重采样和插值。 |
 
 新会话接到实施请求时，先读 `AGENTS.md`、`.agents/ARCHITECTURE.md` 的必读区、任务索引以及 `.agents/rules/12_format_safety.md`。填实阶段 0 后，优先评审三个决策。其一是允许哪些历史尾段布局，其二是编码错误和超长名称的默认策略，其三是发布的目标路径契约。明确实施范围后再建立或激活任务。公开签名在落地的提交中同步到 `docs/API.md`、`docs/API_CN.md`，架构地图描述当时已验证的模块和能力。
@@ -189,3 +202,93 @@ result = apply_vmd_edit(plan, "dance-edited.vmd")
 - `pypmxvmd/common/models/vmd.py` 的 `VmdMotion`、`VmdBoneFrame`、`VmdMorphFrame` 与 `ShadowMode`。
 - `pypmxvmd/common/pmx/document.py`、`pypmxvmd/common/pmx/transaction.py`，用于对照既有文档与事务风格。
 - `tests/test_vmd_comprehensive.py`、`tests/test_vmd_header.py`、`tests/test_vmd_parser.py` 和 `tests/test_cython_parsers.py`。
+
+## 9. 自由编辑表情与内置 Tda 表情
+
+补充基线为 `dev@8a88d05`。表情编辑涉及设置动作中的 morph 权重、定义可复用的多轨姿态，以及改变模型本身的 PMX morph。PyPMXVMD 对这三层分别提供明确操作。呼吸、情绪、手势或高音触发条件由上游应用决定，库负责应用调用者给定的关键帧、组合和冲突策略。
+
+### 9.1 VMD 中的表情关键帧
+
+| 操作 | 建议契约 |
+| --- | --- |
+| 新增、更新和 upsert | `set_morph_keys(frames, mode=...)` 使用严格匹配的 `(morph_name, frame_number)`。`insert` 拒绝已有键，`update` 要求每个键已有一条匹配记录，`upsert` 在匹配唯一时更新、缺少时新增。新输入键重复、源中同一目标键有多条记录均明确报冲突。允许创建此前不存在于 VMD 的轨道。 |
+| 删除指定键、区间或整轨 | `MorphKeySelection` 通过明确键集合，或明确的轨道名集合与半开区间 `[start_frame, end_frame)` 构造。默认对未命中的选择报告错误，可显式忽略。区间选择逐记录删除命中的重复项，精确键遇到多条源记录则报告歧义。空选择无修改。整轨清空复用 `replace_morph_tracks({name: ()})`。 |
+| 改时序、复制或重命名 | 复用第 6 节的纯轨道操作计算目标键。移动一段时在同一编辑计划中删除旧键、写入新键。先解析相互依赖或重叠的变换，形成唯一的最终写入集合。轨道改名先校验目标名称可以进入 VMD 名称字段，以及与现有轨道的同帧冲突。 |
+| 组合 | 不同名称可以在同一帧并存。同名同帧由调用方明确选择报错、覆盖、取最大值或叠加。区间叠加还要显式决定作用范围与过渡，早期提供组合姿态和离散关键帧，连续曲线合成按第 6 节单独验证。 |
+| 保真 | 编辑计划只重编码新增与修改记录，保留其余 morph 记录的字节和相对顺序。没有冲突的操作可以在一次事务组合。输出验证骨骼、相机、灯光、自阴影、IK 和未编辑头部的字节一致。 |
+
+VMD 在两个 morph 键之间插值，末键权重会继续保持。删除一个键可能改变前后过渡，删除区间也可能让两端重新连起来。清零要写入权重为 `0` 的关键帧，设计时由调用方明确放置起止锚点。新增自定义名称可以生成文件。希望目标模型实际出现该形变时，须检查目标 PMX 上有匹配的 morph。
+
+### 9.2 Tda V4X 的内置覆盖范围
+
+以两个仓库现有的 **Tda式初音ミクV4X Ver1.00** 为第一个完整配置，建议配置 ID 为 `tda_miku_v4x@1.00`。用本地 PyPMXVMD 的 Python 严格解析读过 PMX，三个本地副本的 SHA-256 一致，为 `a3876a152b456d4d4e99b2b8fbb7d87c5308c0ad0c624b3163a7dc84dcbaca77`。该版本的「表情」显示枠引用了全部 **69** 项，含 **63 个顶点 morph、6 个材质 morph**。69 个原名均可按 cp932 无损编码和解码，最长 14 字节。这里的完整覆盖以具体模型版本为准，其他 Tda 版本可以按同一结构增加独立配置。 [Tda V4X Ver1.00 模型发布页](https://bowlroll.net/file/146088)
+
+| PMX 面板 | 数量 | 原始日文名称（保留大小写、全角和半角） |
+| --- | --- | --- |
+| 眉 | 9 | `真面目`、`困る`、`にこり`、`怒り`、`上`、`下`、`前`、`眉頭左`、`眉頭右` |
+| 眼 | 22 | `まばたき`、`笑い`、`ウィンク`、`ウィンク右`、`ウィンク２`、`ｳｨﾝｸ２右`、`なごみ`、`はぅ`、`びっくり`、`じと目`、`ｷﾘｯ`、`はちゅ目`、`はちゅ目縦潰れ`、`はちゅ目横潰れ`、`星目`、`はぁと`、`瞳小`、`瞳縦潰れ`、`光下`、`恐ろしい子！`、`ハイライト消`、`映り込み消` |
+| 口 | 25 | `あ`、`い`、`う`、`え`、`お`、`あ２`、`ん`、`▲`、`∧`、`□`、`ワ`、`ω`、`ω□`、`にやり`、`にやり２`、`にっこり`、`ぺろっ`、`てへぺろ`、`てへぺろ２`、`口角上げ`、`口角下げ`、`口横広げ`、`歯無し上`、`歯無し下`、`ハンサム` |
+| 其他 | 13 | `涙`、`輪郭`、`照れ`、`がーん`、`メガネ`、`LightUp`、`LightOff`、`LightBlink`、`LightBS`、`青ざめる`、`髪影消`、`照れ消`、`AL未使用` |
+
+材质项为 `ハイライト消`、`映り込み消`、`青ざめる`、`髪影消`、`照れ消`、`AL未使用`。保留完整目录，并让调用者按 PMX 面板、morph 类型和标签查询。眼部几何、表情外观和多轨组合的效果需要模型实测。中文、英文说明是检索元数据，VMD 中写模型原名。对于 `笑い`、`にこり`、`にっこり` 等容易混淆的名称，给出各自实际原名和面板。名称匹配不自动做 Unicode 兼容归一化，也不把 `ウィンク２` 和 `ｳｨﾝｸ２右` 当作同一项。
+
+内置的是可查询的名称、类别、类型、显示枠顺序与来源元数据。作为包内只读数据随 wheel 交付，导入和取用时无需本地 PMX 或联网。复用配置时可在用户已经打开的目标 PMX 上验证名称与类别，只有形变定义本身由 PMX 模型提供。
+
+### 9.3 目录、姿态和组合接口
+
+建议用同一套数据类型支持库内置和用户自定义配置。`ExpressionProfile` 带版本 ID、来源和完整 `MorphCatalogEntry` 列表。每条记录包括精确日文原名、已有英文原名、面板、类型、显示枠及顺序。`MorphPose` 是某一时点的 `名称 → 权重`，与时间独立。`ExpressionPreset` 给一个姿态起名字，既支持单 morph 姿态，也支持多个 morph 的可编辑配方。
+
+```python
+list_expression_profiles() -> tuple[str, ...]
+get_expression_profile(profile_id: str) -> ExpressionProfile
+validate_expression_profile(profile: ExpressionProfile, model: PmxModel) -> ExpressionProfileReport
+
+ExpressionProfile.list_morphs(*, panel: MorphPanel | None = None) -> tuple[MorphCatalogEntry, ...]
+ExpressionProfile.pose(name: str, *, strength: float = 1.0) -> MorphPose
+ExpressionProfile.with_preset(
+    preset: ExpressionPreset,
+    *,
+    if_exists: Literal["error", "replace"] = "error",
+) -> ExpressionProfile
+ExpressionProfile.without_preset(name: str) -> ExpressionProfile
+
+compose_morph_poses(
+    layers: Iterable[MorphPose],
+    *,
+    on_conflict: Literal["error", "replace", "max", "add"] = "error",
+    overflow: Literal["error", "clamp"] = "error",
+) -> MorphPose
+morph_pose_keys(pose: MorphPose, frame_number: int, *, strength: float = 1.0) -> tuple[VmdMorphFrame, ...]
+```
+
+- `pose(name)` 可取用目录中任一原始 morph 或明确注册的配方。配方名与模型原名冲突时报告错误。`with_preset()` 可新增配方，或显式覆盖已有配方。`without_preset()` 按名删除配方。两者都返回独立配置，调用者可在自己的项目保存。包内配置由库提供稳定版本。持久化需求明确后再补版本化配置的加载和保存接口。
+- `compose_morph_poses()` 按明确顺序消费输入。`replace` 由后项覆盖同名项，`max` 取最大值，`add` 求和。默认在组合超出当前契约的权重范围时报告错误，显式选择 `clamp` 才限制输出权重。不同名称的轨道同时存在。无指定的轨道保持缺席，显式零权重也保留。
+- 语义预设可让用户按眨眼、笑、怒、困、惊、害羞等常用名称检索单项或多轨配方，例如眼、眉、嘴同时参与的一种笑容。内置目录的 69 项覆盖不依赖配方验收。随包发布的多轨情绪配方需标注各成分来源和实测模型，未经验证的组合可由用户自定义。
+- 校验报告给出模型中缺失、重复、类型不匹配或写入编码后冲突的名称。VMD 字段使用精确名称，库不凭同义词或相似度自动替换。不同 Tda 版和其他模型可由调用者显式绑定配置或映射。MMDAutoMorph 的互斥组、姿态优先级与视线驱动分别保留在应用层。
+
+拟议用法是在第 60 帧添加一组姿态，第 70 帧显式归零。
+
+```python
+profile = get_expression_profile("tda_miku_v4x@1.00")
+pose = compose_morph_poses((
+    profile.pose("笑い", strength=0.9),
+    profile.pose("にこり", strength=0.4),
+    profile.pose("にっこり", strength=0.6),
+))
+keys = (*morph_pose_keys(pose, 60), *morph_pose_keys(pose, 70, strength=0.0))
+plan = load_vmd_document("dance.vmd").edit().set_morph_keys(keys, mode="upsert").plan()
+apply_vmd_edit(plan, "dance-expressions.vmd")
+```
+
+### 9.4 在 PMX 上增删改形变定义
+
+已有的 `load_pmx_document(...).edit_morphs()` 可复用 `PmxMorphEditor.append_morph()`、`set_names()`、`set_panel()`、`replace_items()` 和 `delete_morph()`。调用者可提供顶点差量、骨骼、材质等对应类型的条目来新增形变。把现有形变做成一个可单独打键的控制项时，可构造由显式 morph 索引和权重组成的 `PmxMorphItemGroup`，再通过现有编辑机制追加。与在 VMD 中同时打多条轨道相比，这会产出新的 PMX 控制项。可见性由模型显示枠决定，需要时组合已有显示枠编辑能力。
+
+为常用操作补若干可组合的高层函数前，先为现有编辑器覆盖以下行为。创建 Group 时验证目标引用和循环。删除前读取 Group、Flip 和显示枠的受影响项，给调用者查看，确认后再执行现有 `delete_morph()` 的移除与重映射。改名时提示已存在的独立 VMD 需要显式迁移，使用 `remap_vmd_tracks()` 完成。PMX 写出采用已有编辑器的校验与 canonical 契约，VMD 的段保真保证用于独立的动作文件编辑。入口见 `pypmxvmd/common/pmx/editing.py` 的 `PmxMorphEditor`。
+
+### 9.5 完成标准
+
+1. 在干净安装环境取得完整配置，69 个原名逐项与严格读取的参考 PMX 一致。校验 9/22/25/13 面板分布、63/6 类型分布、显示枠顺序、全角半角和 15 字节编码边界。每个内置项可独立生成 VMD 键并读回。
+2. 对同一个源文件新增一个全新轨道、改一个已有键、删除同一轨道中的一个键或范围、清空一条轨道、写入显式零键。验证目标变化和其他轨道、非 morph 段的原字节。重复键、空选择、超出帧范围和错误名称都有可断言的结果。
+3. 合成多轨表情并覆盖同轨道的报错、覆盖、取最大、叠加和超范围策略。用目标 PMX 验证缺失项诊断。选取至少一个眼眉口组合及一个材质项做实际动作验收。
+4. 在合成 PMX 上验证新增 Group、替换形变条目和显式删除后的依赖重映射，另存后用严格读回比对。展示一个新形变控制项可以从 VMD 按原名驱动它。
