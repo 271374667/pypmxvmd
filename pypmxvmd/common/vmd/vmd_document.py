@@ -1,15 +1,20 @@
 """扫描并保留 VMD 0002 源文件的结构与原始字节。"""
 
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 from enum import StrEnum
 from hashlib import sha256
 from os import fstat
 from pathlib import Path
 from stat import S_ISREG
-from typing import Literal, Self
+from typing import TYPE_CHECKING, Literal, Self
 
 from ..io.vmd_codec import VmdCodec, VmdFormatError
 from ..models.vmd import VmdMorphFrame
+
+if TYPE_CHECKING:
+    from .vmd_edit_transaction import VmdEditTransaction
 
 
 class VmdSection(StrEnum):
@@ -276,6 +281,12 @@ class VmdDocument:
             name = VmdCodec.decode_name(name_field, context=f"morph.name @ {offset}")
             frames.append(VmdMorphFrame(name, frame_number, weight))
         return tuple(frames)
+
+    def edit(self) -> VmdEditTransaction:
+        """从当前来源快照开启编辑事务。"""
+        from .vmd_edit_transaction import VmdEditTransaction
+
+        return VmdEditTransaction(self)
 
     def _morph_offsets(self) -> range:
         span = self.section(VmdSection.MORPH).span

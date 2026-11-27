@@ -26,7 +26,7 @@ Usage:
 from pathlib import Path
 from typing import Literal, Optional, Union, overload
 
-from .common.io.vmd_codec import VmdFormatError
+from .common.io.vmd_codec import VmdEncodingError, VmdFormatError
 from .common.models.pmx import PmxModel
 
 # Import models for type hints
@@ -245,6 +245,18 @@ from .common.vmd.vmd_document import (
     VmdSection,
     VmdSectionInfo,
 )
+from .common.vmd.vmd_edit_plan import (
+    VmdEditPlan,
+    VmdEditResult,
+    VmdEditSummary,
+    VmdOutputConflictError,
+    VmdSourceChangedError,
+)
+from .common.vmd.vmd_edit_transaction import (
+    MorphKeySelection,
+    VmdEditConflictError,
+    VmdEditTransaction,
+)
 
 __version__ = "2.7.1"
 __author__ = "PythonImporter"
@@ -257,6 +269,8 @@ _vpd_parser = VpdParser()
 
 load_vmd_document = VmdDocument.from_file
 parse_vmd_document = VmdDocument.from_bytes
+apply_vmd_edit = VmdEditPlan.apply
+replace_vmd_morphs = VmdEditTransaction.replace_vmd_morphs
 
 
 def load_vmd(file_path: Union[str, Path], more_info: bool = False) -> VmdMotion:
@@ -815,12 +829,23 @@ __all__ = [
     "save_vmd",
     "load_vmd_document",
     "parse_vmd_document",
+    "apply_vmd_edit",
+    "replace_vmd_morphs",
+    "MorphKeySelection",
     "VmdDiagnostic",
     "VmdDocument",
+    "VmdEditConflictError",
+    "VmdEditPlan",
+    "VmdEditResult",
+    "VmdEditSummary",
+    "VmdEditTransaction",
+    "VmdEncodingError",
     "VmdFormatError",
+    "VmdOutputConflictError",
     "VmdReadOptions",
     "VmdSection",
     "VmdSectionInfo",
+    "VmdSourceChangedError",
     "load_pmx",
     "load_pmx_partial",
     "load_pmx_document",

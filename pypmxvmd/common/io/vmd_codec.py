@@ -83,3 +83,19 @@ class VmdCodec:
     def read_count(cls, data: bytes, offset: int) -> int:
         """按已验证的偏移读取无符号计数。"""
         return cast(int, cls.uint32.unpack_from(data, offset)[0])
+
+    @classmethod
+    def validate_frame(cls, frame: int, *, context: str) -> None:
+        """拒绝超出 uint32 的帧号。"""
+        if type(frame) is not int or not 0 <= frame <= cls.max_frame:
+            raise VmdEncodingError(f"{context}：帧号 {frame!r} 超出 uint32 范围")
+
+    @classmethod
+    def encode_morph(cls, name: str, frame: int, weight: float) -> bytes:
+        """校验并编码一个新建的 Morph 记录。"""
+        context = f"morph {name!r} @ frame {frame!r}"
+        name_bytes = cls.encode_name(name, cls.track_name_width, context=context)
+        cls.validate_frame(frame, context=context)
+        if type(weight) not in (int, float) or not 0.0 <= weight <= 1.0:
+            raise VmdEncodingError(f"{context}：权重 {weight!r} 必须在 0..1 范围内")
+        return cls.morph.pack(name_bytes, frame, weight)
