@@ -291,6 +291,13 @@ from .common.vmd.vmd_frame_codec import (
     VmdShadowKey,
 )
 
+from .common.vmd.vmd_sampler import VmdSample, VmdSampler
+from .common.vmd.vmd_track_operations import (
+    VmdSelection,
+    VmdTrackInfo,
+    VmdTrackOperations,
+)
+
 __version__ = "2.7.1"
 __author__ = "PythonImporter"
 __description__ = "Python MikuMikuDance File Parser"
@@ -314,6 +321,13 @@ load_expression_profile = ExpressionProfileIO.load
 save_expression_profile = ExpressionProfileIO.save
 resolve_expression_pose = ExpressionResolution.resolve
 remap_expression_tracks = ExpressionResolution.remap_tracks
+index_vmd_tracks = VmdTrackOperations.index
+select_vmd_frames = VmdTrackOperations.select
+shift_vmd_frames = VmdTrackOperations.shift
+clip_vmd = VmdTrackOperations.clip
+remap_vmd_tracks = VmdTrackOperations.remap
+merge_vmd_tracks = VmdTrackOperations.merge
+retime_vmd = VmdTrackOperations.retime
 
 
 def load_vmd(file_path: Union[str, Path], more_info: bool = False) -> VmdMotion:
@@ -921,6 +935,17 @@ __all__ = [
     "save_expression_profile",
     "resolve_expression_pose",
     "remap_expression_tracks",
+    "VmdSelection",
+    "VmdSample",
+    "VmdSampler",
+    "VmdTrackInfo",
+    "index_vmd_tracks",
+    "select_vmd_frames",
+    "shift_vmd_frames",
+    "clip_vmd",
+    "remap_vmd_tracks",
+    "merge_vmd_tracks",
+    "retime_vmd",
     "load_pmx",
     "load_pmx_partial",
     "load_pmx_document",

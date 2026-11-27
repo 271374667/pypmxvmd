@@ -35,6 +35,7 @@
 | `pypmxvmd/common/io/vmd_layout.py` | 复用 VMD 文件结构和资源上限校验 | `VmdLayout` | 文档区间与语义路径前置验证 | vmd_codec、标准库 | VMD 文档、标准/fast/Cython 解析 |
 | `pypmxvmd/common/parsers/` | PMX/VMD/VPD 标准、fast、Cython 解析选择 | `PmxParser`、`VmdParser`、`VpdParser` | 模型解析、VMD/VPD 写出 | models、io、PMX cursor/report | 顶层门面、document |
 | `pypmxvmd/common/vmd/` | VMD 0002 来源快照、分段编辑、新路径发布 | `VmdDocument`、`VmdEditTransaction` | 段边界、原始骨骼与相机等记录、`VmdEditPlan`、`apply_vmd_edit` | models、io/vmd_codec、标准库 | 顶层 API、VMD 调用方 |
+| `pypmxvmd/common/vmd/{vmd_track_operations,vmd_sampler}.py` | 轨道选择与时间轴变换、显式采样 | `VmdTrackOperations`、`VmdSampler` | 纯内存动作变换、分段曲线和离散采样 | VMD 语义模型、原始记录与文档 | 顶层 API、VMD 调用方 |
 | `pypmxvmd/common/expressions/` | PMX 表情目录、Tda 内置目录、配置与表情绑定 | `ExpressionProfile`、`ExpressionResolution` | Unicode 预设、离散姿态组合、跨模型映射报告 | models、PMX 文档、VMD 名称编解码 | 顶层 API、表情调用方 |
 | `pypmxvmd/common/pmx/{cursor,report,validator,writer,document}.py` | PMX 边界检查、完整性证据、校验、canonical/source-backed 写出 | `PmxCursor`、`PmxDocument`、`PmxValidator`、`PmxWriter` | 严格格式层契约 | models、标准库 | 编辑、事务、换装、修复、顶层 API |
 | `pypmxvmd/common/pmx/editing.py` | 单 section 集合编辑与引用重映射 | `Pmx*Editor` | copy-on-write 编辑结果 | document、models、validator | 顶层 API、事务 |
@@ -150,6 +151,7 @@
 
 | 日期 | commit | 改了什么 |
 | --- | --- | --- |
+| 2026-11-28 | `1756fb3` 后 | 新增轨道索引、选择、时间变换、重映射、合成和分段采样 |
 | 2026-11-28 | `ae1e5fa` 后 | 新增 Bone 局部变换及相机、灯光、阴影、IK 的原始记录读取与编辑 |
 | 2026-11-28 | `69e9461` 后 | 新增完整 Tda 表情目录、PMX 目录提取、姿态组合与显式跨模型绑定 |
 | 2026-11-28 | `47545f0` 后 | 统一 VMD 三条语义路径的结构边界、cp932 和阴影枚举 |
