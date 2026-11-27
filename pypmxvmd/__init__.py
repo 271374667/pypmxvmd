@@ -26,6 +26,30 @@ Usage:
 from pathlib import Path
 from typing import Literal, Optional, Union, overload
 
+from .common.expressions.expression_profile import (
+    ExpressionDiagnostic,
+    ExpressionError,
+    ExpressionPreset,
+    ExpressionProfile,
+    MorphCatalogEntry,
+    MorphDisplayLocation,
+    MorphPose,
+    MorphReference,
+)
+from .common.expressions.expression_profile_io import ExpressionProfileIO
+from .common.expressions.expression_resolution import (
+    ExpressionFallbackPolicy,
+    ExpressionMapping,
+    ExpressionMappingEntry,
+    ExpressionResolution,
+    ExpressionResolutionEntry,
+    ExpressionTarget,
+)
+from .common.expressions.pmx_expression_profile import (
+    ExpressionProfileReport,
+    PmxExpressionProfile,
+)
+from .common.expressions.tda_expression_profile import TdaExpressionProfile
 from .common.io.vmd_codec import VmdEncodingError, VmdFormatError
 from .common.models.pmx import PmxModel
 
@@ -271,6 +295,16 @@ load_vmd_document = VmdDocument.from_file
 parse_vmd_document = VmdDocument.from_bytes
 apply_vmd_edit = VmdEditPlan.apply
 replace_vmd_morphs = VmdEditTransaction.replace_vmd_morphs
+list_expression_profiles = TdaExpressionProfile.list_expression_profiles
+get_expression_profile = TdaExpressionProfile.get_expression_profile
+expression_profile_from_pmx = PmxExpressionProfile.from_pmx
+validate_expression_profile = PmxExpressionProfile.validate
+compose_morph_poses = ExpressionProfile.compose_morph_poses
+morph_pose_keys = ExpressionProfile.morph_pose_keys
+load_expression_profile = ExpressionProfileIO.load
+save_expression_profile = ExpressionProfileIO.save
+resolve_expression_pose = ExpressionResolution.resolve
+remap_expression_tracks = ExpressionResolution.remap_tracks
 
 
 def load_vmd(file_path: Union[str, Path], more_info: bool = False) -> VmdMotion:
@@ -846,6 +880,31 @@ __all__ = [
     "VmdSection",
     "VmdSectionInfo",
     "VmdSourceChangedError",
+    "ExpressionDiagnostic",
+    "ExpressionError",
+    "ExpressionFallbackPolicy",
+    "ExpressionMapping",
+    "ExpressionMappingEntry",
+    "ExpressionPreset",
+    "ExpressionProfile",
+    "ExpressionProfileReport",
+    "ExpressionResolution",
+    "ExpressionResolutionEntry",
+    "ExpressionTarget",
+    "MorphCatalogEntry",
+    "MorphDisplayLocation",
+    "MorphPose",
+    "MorphReference",
+    "list_expression_profiles",
+    "get_expression_profile",
+    "expression_profile_from_pmx",
+    "validate_expression_profile",
+    "compose_morph_poses",
+    "morph_pose_keys",
+    "load_expression_profile",
+    "save_expression_profile",
+    "resolve_expression_pose",
+    "remap_expression_tracks",
     "load_pmx",
     "load_pmx_partial",
     "load_pmx_document",
