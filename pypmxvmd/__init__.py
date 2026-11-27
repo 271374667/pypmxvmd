@@ -270,6 +270,7 @@ from .common.vmd.vmd_document import (
     VmdSectionInfo,
 )
 from .common.vmd.vmd_edit_plan import (
+    VmdEditConflictError,
     VmdEditPlan,
     VmdEditResult,
     VmdEditSummary,
@@ -278,8 +279,16 @@ from .common.vmd.vmd_edit_plan import (
 )
 from .common.vmd.vmd_edit_transaction import (
     MorphKeySelection,
-    VmdEditConflictError,
     VmdEditTransaction,
+)
+from .common.vmd.vmd_frame_codec import (
+    VmdBoneKey,
+    VmdBoneTransform,
+    VmdCameraKey,
+    VmdIkKey,
+    VmdIkToggle,
+    VmdLightKey,
+    VmdShadowKey,
 )
 
 __version__ = "2.7.1"
@@ -866,6 +875,13 @@ __all__ = [
     "apply_vmd_edit",
     "replace_vmd_morphs",
     "MorphKeySelection",
+    "VmdBoneKey",
+    "VmdBoneTransform",
+    "VmdCameraKey",
+    "VmdIkKey",
+    "VmdIkToggle",
+    "VmdLightKey",
+    "VmdShadowKey",
     "VmdDiagnostic",
     "VmdDocument",
     "VmdEditConflictError",

@@ -20,6 +20,10 @@ class VmdOutputConflictError(FileExistsError):
     """报告目标路径已经存在。"""
 
 
+class VmdEditConflictError(ValueError):
+    """报告重叠编辑、重复键或选择冲突。"""
+
+
 @dataclass(frozen=True, slots=True)
 class VmdEditSummary:
     """说明计划修改的范围、记录数量及文件长度。
@@ -45,6 +49,7 @@ class VmdEditSummary:
     morph_deleted: int
     source_size: int
     output_size: int
+    changed_sections: tuple[VmdSection, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,7 +75,7 @@ class VmdEditPlan:
     source: VmdDocument = field(repr=False)
     summary: VmdEditSummary
     _model_name: bytes | None = field(repr=False)
-    _morph_section: bytes | None = field(repr=False)
+    _sections: tuple[tuple[VmdSection, bytes], ...] = field(repr=False)
 
     @property
     def source_sha256(self) -> str:
@@ -87,28 +92,26 @@ class VmdEditPlan:
         return self._render().source_bytes
 
     def _render(self) -> VmdDocument:
-        if self._model_name is None and self._morph_section is None:
+        if self._model_name is None and not self._sections:
             return self.source
 
-        span = self.source.section(VmdSection.MORPH).span
-        assert span is not None
-        morph_start, morph_end = span
         name_start = VmdCodec.signature_width
         name_end = name_start + VmdCodec.model_name_width
         original = memoryview(self.source.source_bytes)
-        data = b"".join(
-            (
-                original[:name_start],
-                original[name_start:name_end]
-                if self._model_name is None
-                else self._model_name,
-                original[name_end:morph_start],
-                original[morph_start:morph_end]
-                if self._morph_section is None
-                else self._morph_section,
-                original[morph_end:],
-            )
-        )
+        parts: list[bytes | memoryview] = [
+            original[:name_start],
+            original[name_start:name_end]
+            if self._model_name is None
+            else self._model_name,
+        ]
+        offset = name_end
+        for kind, data in self._sections:
+            info = self.source.section(kind)
+            start, end = info.span or (self.source.tail_span[0],) * 2
+            parts.extend((original[offset:start], data))
+            offset = end
+        parts.append(original[offset:])
+        data = b"".join(parts)
         return VmdDocument.from_bytes(data, options=self.source.options)
 
     @staticmethod

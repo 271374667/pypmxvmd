@@ -34,7 +34,7 @@
 | `pypmxvmd/common/io/` | 二进制/文本读写原语和可选 Cython I/O | `BinaryIOHandler`、`TextIOHandler` | 基础读写能力 | 标准库、可选扩展 | parsers |
 | `pypmxvmd/common/io/vmd_layout.py` | 复用 VMD 文件结构和资源上限校验 | `VmdLayout` | 文档区间与语义路径前置验证 | vmd_codec、标准库 | VMD 文档、标准/fast/Cython 解析 |
 | `pypmxvmd/common/parsers/` | PMX/VMD/VPD 标准、fast、Cython 解析选择 | `PmxParser`、`VmdParser`、`VpdParser` | 模型解析、VMD/VPD 写出 | models、io、PMX cursor/report | 顶层门面、document |
-| `pypmxvmd/common/vmd/` | VMD 0002 来源快照、Morph 与模型名编辑、新路径发布 | `VmdDocument`、`VmdEditTransaction` | 段边界、按需 Morph 读取、`VmdEditPlan`、`apply_vmd_edit` | models、io/vmd_codec、标准库 | 顶层 API、VMD 调用方 |
+| `pypmxvmd/common/vmd/` | VMD 0002 来源快照、分段编辑、新路径发布 | `VmdDocument`、`VmdEditTransaction` | 段边界、原始骨骼与相机等记录、`VmdEditPlan`、`apply_vmd_edit` | models、io/vmd_codec、标准库 | 顶层 API、VMD 调用方 |
 | `pypmxvmd/common/expressions/` | PMX 表情目录、Tda 内置目录、配置与表情绑定 | `ExpressionProfile`、`ExpressionResolution` | Unicode 预设、离散姿态组合、跨模型映射报告 | models、PMX 文档、VMD 名称编解码 | 顶层 API、表情调用方 |
 | `pypmxvmd/common/pmx/{cursor,report,validator,writer,document}.py` | PMX 边界检查、完整性证据、校验、canonical/source-backed 写出 | `PmxCursor`、`PmxDocument`、`PmxValidator`、`PmxWriter` | 严格格式层契约 | models、标准库 | 编辑、事务、换装、修复、顶层 API |
 | `pypmxvmd/common/pmx/editing.py` | 单 section 集合编辑与引用重映射 | `Pmx*Editor` | copy-on-write 编辑结果 | document、models、validator | 顶层 API、事务 |
@@ -71,6 +71,8 @@
   选择 fast Python，非法格式错误直接交给调用方。
 - VMD 局部编辑在同一来源快照上检查 Morph 编辑冲突，计划可在内存中渲染并重新扫描。发布先验证临时
   输出内容和源路径哈希，再通过同目录硬链接原子创建目标。
+- Bone 精确变换可以只写位置或 xyzw。保留原记录其余字节，包括完整 64 字节插值与物理标志。
+  Camera、Light、Shadow、IK 整段可以按类型重建或从供体文档原样复制。
 - 表情目录从严格 PMX 提取或按内置模型版本加载。写出使用唯一可编码的模型原名，显式映射绑定目录
   指纹，近似和可选省略由调用方决定。
 - **材质兼容修复**：按每个 Material 连续面范围统计独立顶点；超过 16 位局部索引上限时，
@@ -148,6 +150,7 @@
 
 | 日期 | commit | 改了什么 |
 | --- | --- | --- |
+| 2026-11-28 | `ae1e5fa` 后 | 新增 Bone 局部变换及相机、灯光、阴影、IK 的原始记录读取与编辑 |
 | 2026-11-28 | `69e9461` 后 | 新增完整 Tda 表情目录、PMX 目录提取、姿态组合与显式跨模型绑定 |
 | 2026-11-28 | `47545f0` 后 | 统一 VMD 三条语义路径的结构边界、cp932 和阴影枚举 |
 | 2026-11-28 | `0876d85` 后 | 新增模型名与 Morph 局部编辑、来源绑定计划及原子另存 |

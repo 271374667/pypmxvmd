@@ -12,6 +12,14 @@ from typing import TYPE_CHECKING, Literal, Self
 from ..io.vmd_codec import VmdCodec, VmdFormatError
 from ..io.vmd_layout import VmdLayout, VmdReadOptions, VmdSection, VmdSectionInfo
 from ..models.vmd import VmdMorphFrame
+from .vmd_frame_codec import (
+    VmdBoneKey,
+    VmdCameraKey,
+    VmdFrameCodec,
+    VmdIkKey,
+    VmdLightKey,
+    VmdShadowKey,
+)
 
 if TYPE_CHECKING:
     from .vmd_edit_transaction import VmdEditTransaction
@@ -44,7 +52,7 @@ class VmdDocument:
         options: 扫描时采用的兼容及上限设置。
 
     Note:
-        扫描只验证段结构。按需读取 Morph 时才解释该段的名称与权重。
+        扫描只验证段结构。调用段读取方法时才解释对应记录。
     """
 
     source_bytes: bytes = field(repr=False)
@@ -124,6 +132,62 @@ class VmdDocument:
         section = VmdSection(kind)
         return next(info for info in self.sections if info.kind is section)
 
+    @classmethod
+    def empty(cls, model_name: str = "") -> Self:
+        """构造包含全部空段的 VMD 0002 文档。"""
+        signature = VmdCodec.signature.ljust(VmdCodec.signature_width, b"\0")
+        name = VmdCodec.encode_name(
+            model_name, VmdCodec.model_name_width, context="header.model_name"
+        )
+        return cls.from_bytes(
+            signature + name + bytes(len(VmdSection) * VmdCodec.uint32.size)
+        )
+
+    def read_section_bytes(self, kind: VmdSection) -> bytes | None:
+        """返回段的原始计数和记录，缺失段返回 None。"""
+        span = self.section(kind).span
+        return None if span is None else self.source_bytes[slice(*span)]
+
+    def read_bone_frames(self) -> tuple[VmdBoneKey, ...]:
+        """读取原始 xyzw、完整插值和位移。"""
+        return tuple(
+            VmdFrameCodec.read_bone(self.source_bytes, offset)
+            for offset in self._bone_offsets()
+        )
+
+    def read_camera_frames(self) -> tuple[VmdCameraKey, ...]:
+        """读取原单位的相机关键帧。"""
+        offsets = self._fixed_offsets(VmdSection.CAMERA, VmdFrameCodec.camera.size)
+        return tuple(
+            VmdFrameCodec.read_camera(self.source_bytes, offset) for offset in offsets
+        )
+
+    def read_light_frames(self) -> tuple[VmdLightKey, ...]:
+        """读取光源关键帧。"""
+        offsets = self._fixed_offsets(VmdSection.LIGHT, VmdFrameCodec.light.size)
+        return tuple(
+            VmdFrameCodec.read_light(self.source_bytes, offset) for offset in offsets
+        )
+
+    def read_shadow_frames(self) -> tuple[VmdShadowKey, ...]:
+        """读取自阴影关键帧及其原始模式。"""
+        offsets = self._fixed_offsets(VmdSection.SHADOW, VmdFrameCodec.shadow.size)
+        return tuple(
+            VmdFrameCodec.read_shadow(self.source_bytes, offset) for offset in offsets
+        )
+
+    def read_ik_frames(self) -> tuple[VmdIkKey, ...]:
+        """读取显示与 IK 开关的变长记录。"""
+        info = self.section(VmdSection.IK)
+        if info.span is None:
+            return ()
+        offset = info.span[0] + VmdCodec.uint32.size
+        frames: list[VmdIkKey] = []
+        for _ in range(info.count):
+            key, offset = VmdFrameCodec.read_ik(self.source_bytes, offset)
+            frames.append(key)
+        return tuple(frames)
+
     def read_morph_frames(self) -> tuple[VmdMorphFrame, ...]:
         """按来源顺序读取独立 Morph 对象，保留重复键与源权重。
 
@@ -146,7 +210,14 @@ class VmdDocument:
         return VmdEditTransaction(self)
 
     def _morph_offsets(self) -> range:
-        span = self.section(VmdSection.MORPH).span
-        assert span is not None
+        return self._fixed_offsets(VmdSection.MORPH, VmdCodec.morph.size)
+
+    def _bone_offsets(self) -> range:
+        return self._fixed_offsets(VmdSection.BONE, VmdFrameCodec.bone.size)
+
+    def _fixed_offsets(self, section: VmdSection, width: int) -> range:
+        span = self.section(section).span
+        if span is None:
+            return range(0)
         start, end = span
-        return range(start + VmdCodec.uint32.size, end, VmdCodec.morph.size)
+        return range(start + VmdCodec.uint32.size, end, width)
