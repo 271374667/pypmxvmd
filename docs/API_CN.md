@@ -3,7 +3,7 @@
 PyPMXVMD 是一个用于解析和修改 MikuMikuDance (MMD) 文件的 Python 库。
 
 **版本**: 2.7.1
-**Python要求**: >= 3.8
+**Python要求**: >= 3.11
 **加速**: 支持可选 Cython 快速解析与二进制 I/O，若不可用将自动回退到纯 Python 解析。
 
 ---
@@ -120,6 +120,72 @@ pypmxvmd.save_vmd(motion, "output.vmd")
 ```
 
 ---
+
+### VMD 文档与保真编辑
+
+`load_vmd_document(source, *, options=None)` 与 `parse_vmd_document(data, *, options=None)`
+扫描 VMD 0002 并保留源字节、SHA-256、原始模型名字段、诊断和区间。用
+`document.section(VmdSection.MORPH)` 查询包含计数的半开区间。
+`document.read_section_bytes(kind)` 在段缺失时返回 `None`。`read_*_frames()` 按需解码指定段。
+Bone 原始记录提供局部 xyzw 与 64 字节插值，相机原始记录保留弧度、24 字节插值和透视标志。
+
+`VmdReadOptions` 可显式允许 Morph 之后在完整段边界缺少后续段，或保留完整 IK 段后的不透明尾缀。
+语义入口 `load_vmd()` 和 `save_vmd()` 支持 VMD 1 与 VMD 0002。二进制名称采用 cp932。
+旧文件的模型名若在字段末尾截断了双字节字符，语义读取会告警并返回可解码前缀，文档保留整个原始字段。
+写入时拒绝嵌入 NUL、不可编码和超过字段宽度的名称。
+
+```python
+from pypmxvmd import apply_vmd_edit, load_vmd_document
+from pypmxvmd.common.models.vmd import VmdMorphFrame
+
+document = load_vmd_document("dance.vmd")
+plan = document.edit().set_morph_keys(
+    [VmdMorphFrame("あ", 60, 0.8)], mode="upsert"
+).plan()
+preview = plan.to_bytes()
+result = apply_vmd_edit(plan, "dance-edited.vmd")
+```
+
+用 `rename_model()` 改模型名，用 `replace_morph_frames()` 或 `replace_morph_tracks()`
+替换整段或指定轨道。删除时使用 `delete_morph_keys()`，选择器可由
+`MorphKeySelection.from_keys(...)` 或 `MorphKeySelection.from_tracks(names, start_frame, end_frame)`
+构建。精确选择拒绝重复来源键，半开窗删除命中的全部记录。
+`set_bone_transforms()` 只写入显式指定的位置或旋转，保留其他字段与插值块中的物理标志。
+其他段可按类型替换，或用 `replace_sections_from(donor, sections)` 原样复制。发布校验来源哈希，
+目标必须是支持硬链接的文件系统上的新路径。便捷入口 `replace_vmd_morphs()` 替换整个 Morph 段。
+
+### VMD 轨道与采样
+
+`VmdSelection` 指定段、轨道原名与半开帧窗。`index_vmd_tracks()`、`select_vmd_frames()`、
+`shift_vmd_frames()` 和 `clip_vmd(motion, start_frame, end_frame, rebase=True)` 操作语义动作，
+`remap_vmd_tracks()` 可选择 Bone、Morph 或 IK 名称域。`merge_vmd_tracks()` 支持逐键合入和整轨替换。
+`retime_vmd()` 接收显式的帧映射与取整策略。`VmdSampler(document).sample(source_frame, output_frame=...)`
+按各段的规则计算姿态。`resample({输出帧号: 来源时间, ...})` 将明确选定的采样点烘焙到新文档。
+
+### 表情目录与面部控制
+
+`get_expression_profile("tda_miku_v4x@1.00")` 可直接取得 69 个内置控制项。
+`expression_profile_from_pmx(source)` 提取完整目录、原名、显示枠与引用。
+用 `ExpressionPreset` 命名 `MorphPose`，用 `compose_morph_poses()` 组合姿态，
+再用 `morph_pose_keys()` 写入目标键及零权重释放键。`save_expression_profile()` 与
+`load_expression_profile()` 保存和重载版本化配置。`resolve_expression_pose()`
+报告直接匹配、映射、近似和省略，由 `ExpressionFallbackPolicy` 显式允许近似与可选省略。
+
+```python
+from pypmxvmd import BlinkTiming, MorphController, apply_vmd_edit, load_vmd_document
+
+face = MorphController.from_pmx("Tda式初音ミクV4X_Ver1.00.pmx")
+face.look_at((0.8, 0.1, -4.0), frame=30)
+face.blink(40, timing=BlinkTiming(2, 1, 3))
+face.set_expression("笑い", frame=45, strength=0.8)
+face.set_mouth_open(0.4, frame=46).close_mouth(frame=51)
+plan = face.plan(load_vmd_document("dance.vmd"))
+apply_vmd_edit(plan.require_edit_plan(), "dance-face.vmd")
+```
+
+其他模型可传入显式的 `MorphRigProfile` 校准可用部位。`eyes`、`expressions` 和
+`mouth` 与高层调用共用同一份计划。`MorphControlPolicy` 可保护旧轨道或允许部分发布。
+模型或世界空间的视线需要匹配帧号的 `GazeReferencePose`。发布时再次校验路径绑定的 PMX。
 
 #### `pypmxvmd.load_pmx(file_path, more_info=False, *, mode="strict", implementation="auto", strict_eof=None, track_spans=False)`
 

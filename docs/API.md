@@ -3,7 +3,7 @@
 PyPMXVMD is a Python library for parsing and modifying MikuMikuDance (MMD) files.
 
 **Version**: 2.7.1
-**Python**: >= 3.8
+**Python**: >= 3.11
 **Acceleration**: Optional Cython fast path for parsing and binary I/O with automatic fallback.
 
 ---
@@ -104,6 +104,83 @@ Load a VMD motion file.
 Save a VMD motion file.
 
 ---
+
+### VMD documents and editing
+
+`load_vmd_document(source, *, options=None)` and `parse_vmd_document(data, *, options=None)`
+scan VMD 0002 and retain the source bytes, SHA-256, model-name field, diagnostics, and byte
+ranges. `document.section(VmdSection.MORPH)` returns a half-open range including the count.
+`document.read_section_bytes(kind)` returns `None` for an absent segment. The `read_*_frames()`
+methods decode just the requested segment. The raw Bone and Camera types expose xyzw plus the
+64-byte interpolation block, and radians plus the 24-byte interpolation block, respectively.
+
+`VmdReadOptions` can explicitly allow missing trailing segments at a complete boundary after
+Morph or preserve an opaque suffix after IK. The semantic `load_vmd()` and `save_vmd()` support
+VMD 1 and VMD 0002. Binary names use cp932. When an older file cuts off the last double-byte
+character at the model-name field boundary, the semantic reader warns and returns the decodable
+prefix. The document preserves the complete raw field. The writer rejects embedded NUL,
+unrepresentable characters, and excess byte length.
+
+```python
+from pypmxvmd import apply_vmd_edit, load_vmd_document
+from pypmxvmd.common.models.vmd import VmdMorphFrame
+
+document = load_vmd_document("dance.vmd")
+plan = document.edit().set_morph_keys(
+    [VmdMorphFrame("あ", 60, 0.8)], mode="upsert"
+).plan()
+preview = plan.to_bytes()
+result = apply_vmd_edit(plan, "dance-edited.vmd")
+```
+
+Use `rename_model()`, `replace_morph_frames()`, `replace_morph_tracks()`, or
+`delete_morph_keys(MorphKeySelection.from_keys(...))` to select the desired edit.
+`MorphKeySelection.from_tracks(names, start_frame, end_frame)` selects a half-open range.
+Exact operations reject duplicate source keys. A range deletion removes all matching records.
+`set_bone_transforms()` applies only the specified position or rotation fields. Other segments
+can be replaced with typed keys or copied directly using `replace_sections_from(donor, sections)`.
+Publishing verifies the input hashes and requires a new destination on a filesystem that supports
+hard links. Unselected source bytes, including Bone interpolation and physics markers, are
+copied directly. `replace_vmd_morphs(source, frames, output, model_name=None)` replaces the whole
+Morph segment.
+
+### VMD timeline and sampling
+
+`VmdSelection` specifies segments, exact track names and a half-open frame interval.
+`index_vmd_tracks()`, `select_vmd_frames()`, `shift_vmd_frames()`, and
+`clip_vmd(motion, start_frame, end_frame, rebase=True)` work with semantic actions.
+`remap_vmd_tracks()` selects the Bone, Morph, or IK name domain. `merge_vmd_tracks()` supports
+key overlays and whole-track replacement. `retime_vmd()` accepts an explicit frame mapping and
+rounding mode. `VmdSampler(document).sample(source_frame, output_frame=...)` evaluates the raw
+records using each segment's interpolation rules. `resample({output_frame: source_time, ...})`
+bakes explicit samples into a new document.
+
+### Expression profiles and facial control
+
+`get_expression_profile("tda_miku_v4x@1.00")` loads the 69 built-in Tda controls.
+`expression_profile_from_pmx(source)` lists all controls and their original names, display
+locations and references. Use `ExpressionPreset` to name a `MorphPose`,
+`compose_morph_poses()` to combine poses, and `morph_pose_keys()` to generate keys, including
+explicit zero releases. `save_expression_profile()` and `load_expression_profile()` preserve
+versioned profiles. `resolve_expression_pose()` reports exact, mapped, approximate and omitted
+components. Approximation and omission are enabled explicitly with `ExpressionFallbackPolicy`.
+
+```python
+from pypmxvmd import BlinkTiming, MorphController, apply_vmd_edit, load_vmd_document
+
+face = MorphController.from_pmx("Tda式初音ミクV4X_Ver1.00.pmx")
+face.look_at((0.8, 0.1, -4.0), frame=30)
+face.blink(40, timing=BlinkTiming(2, 1, 3))
+face.set_expression("笑い", frame=45, strength=0.8)
+face.set_mouth_open(0.4, frame=46).close_mouth(frame=51)
+plan = face.plan(load_vmd_document("dance.vmd"))
+apply_vmd_edit(plan.require_edit_plan(), "dance-face.vmd")
+```
+
+For a different model, supply an explicit `MorphRigProfile` for the controls it exposes.
+The `eyes`, `expressions` and `mouth` controllers share the plan, and `MorphControlPolicy` can
+protect existing tracks or permit partial publication. Model and world gaze inputs require a
+matching `GazeReferencePose`. The model path is hash-checked again during publication.
 
 #### `pypmxvmd.load_pmx(file_path, more_info=False, *, mode="strict", implementation="auto", strict_eof=None, track_spans=False)`
 

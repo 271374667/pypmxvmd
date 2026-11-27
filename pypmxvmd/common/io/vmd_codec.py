@@ -1,5 +1,6 @@
 """定义 VMD 的定宽字段和严格名称编解码。"""
 
+import warnings
 from struct import Struct
 from typing import ClassVar, cast
 
@@ -48,6 +49,27 @@ class VmdCodec:
             raise VmdFormatError(f"{context}：名称无法按 cp932 解码") from exc
 
     @staticmethod
+    def decode_legacy_model_name(field: bytes, *, offset: int) -> str:
+        """兼容旧写入器把模型提示名截在最后一个双字节字符中间。"""
+        raw = field.partition(b"\0")[0]
+        try:
+            return raw.decode("cp932")
+        except UnicodeDecodeError as exc:
+            context = f"header.model_name @ {offset + exc.start}"
+            if (
+                len(raw) != len(field)
+                or exc.start != len(raw) - 1
+                or exc.reason != "incomplete multibyte sequence"
+            ):
+                raise VmdFormatError(f"{context}：模型名称无法按 cp932 解码") from exc
+            warnings.warn(
+                f"{context}：旧文件的模型提示名含截断字符，语义读取仅返回可解码前缀",
+                UserWarning,
+                stacklevel=2,
+            )
+            return raw[: exc.start].decode("cp932")
+
+    @staticmethod
     def encode_name(name: str, width: int, *, context: str) -> bytes:
         """编码能按原名读回的定宽 VMD 名称。
 
@@ -85,6 +107,13 @@ class VmdCodec:
     def read_count(cls, data: bytes | bytearray, offset: int) -> int:
         """按已验证的偏移读取无符号计数。"""
         return cast(int, cls.uint32.unpack_from(data, offset)[0])
+
+    @staticmethod
+    def camera_perspective(flag: int, offset: int) -> bool:
+        """解释 VMD 相机旗标，零表示透视投影。"""
+        if flag not in (0, 1):
+            raise VmdFormatError(f"camera.perspective @ {offset}：非法标志 {flag}")
+        return flag == 0
 
     @classmethod
     def validate_frame(cls, frame: int, *, context: str) -> None:

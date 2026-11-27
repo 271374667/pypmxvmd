@@ -47,7 +47,7 @@ class VmdParser:
     _FMT_BONEFRAME_INTERP = "<bb bb 12b xbb 45x"
     _FMT_BONEFRAME_INTERP_ONELINE = "<16b"
     _FMT_MORPHFRAME = "<I f"
-    _FMT_CAMFRAME = "<I 7f 24b I ?"
+    _FMT_CAMFRAME = "<I 7f 24b I B"
     _FMT_LIGHTFRAME = "<I 3f 3f"
     _FMT_SHADOWFRAME = "<I b f"
     _FMT_IKDISPFRAME = "<I ? I"
@@ -281,6 +281,8 @@ class VmdParser:
             (field,) = self._io_handler.unpack_from_buffer(layout)
         else:
             (field,) = self._io_handler.unpack_data(layout, data)
+        if section == "header.model":
+            return VmdCodec.decode_legacy_model_name(bytes(field), offset=offset)
         return VmdCodec.decode_name(bytes(field), context=f"{section}.name @ {offset}")
 
     def _parse_header(self, data: bytearray, more_info: bool) -> VmdHeader:
@@ -467,7 +469,9 @@ class VmdParser:
                     rotation=rotation,
                     interpolation=interpolation,
                     fov=fov,
-                    perspective=bool(perspective)
+                    perspective=VmdCodec.camera_perspective(
+                        perspective, self._io_handler.get_position() - 1
+                    )
                 )
                 
                 camera_frames.append(camera_frame)
@@ -758,7 +762,9 @@ class VmdParser:
                     rotation=rotation,
                     interpolation=interpolation,
                     fov=fov,
-                    perspective=bool(perspective)
+                    perspective=VmdCodec.camera_perspective(
+                        perspective, self._io_handler.get_position() - 1
+                    )
                 )
 
                 camera_frames.append(camera_frame)
@@ -1008,7 +1014,7 @@ class VmdParser:
                 frame.position[0], frame.position[1], frame.position[2],
                 rx, ry, rz,
                 *interp,  # 24个插值参数
-                frame.fov, int(frame.perspective)
+                frame.fov, int(not frame.perspective)
             )
             
             data.extend(self._io_handler.pack_data(self._FMT_CAMFRAME, *cam_data))

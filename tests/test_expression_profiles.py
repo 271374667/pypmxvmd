@@ -9,6 +9,8 @@ from pypmxvmd import (
     ExpressionError,
     ExpressionPreset,
     MorphPose,
+    VmdDocument,
+    VmdSection,
     compose_morph_poses,
     expression_profile_from_pmx,
     get_expression_profile,
@@ -16,6 +18,8 @@ from pypmxvmd import (
     load_pmx_document,
     morph_pose_keys,
     parse_vmd_document,
+    remap_vmd_tracks,
+    resolve_expression_pose,
     save_pmx,
     validate_expression_profile,
 )
@@ -26,6 +30,7 @@ from pypmxvmd.common.models.pmx import (
     PmxMorph,
     PmxMorphItemGroup,
 )
+from pypmxvmd.common.models.vmd import VmdMotion
 from pypmxvmd.common.pmx.types import MorphPanel, MorphType
 from tests.fixtures.vmd_builder import VmdBuilder
 
@@ -154,3 +159,54 @@ def test_pmx_directory_rejects_reference_cycles() -> None:
     with pytest.raises(ExpressionError, match="循环"):
         expression_profile_from_pmx(model)
     assert expression_profile_from_pmx(PmxModel()).entries == ()
+
+
+def test_pmx_group_control_creation_replacement_and_remap(tmp_path: Path) -> None:
+    """创建可见组控制，严格回读依赖重映射并迁移动作。"""
+    model = PmxModel()
+    model.morphs = [PmxMorph("first"), PmxMorph("second")]
+    model.frames = [
+        PmxFrame("表情", items=[PmxFrameItem(True, 0), PmxFrameItem(True, 1)])
+    ]
+    source = tmp_path / "source.pmx"
+    save_pmx(model, source)
+    original = source.read_bytes()
+    with_group = tmp_path / "group.pmx"
+    editor = load_pmx_document(source).edit_morphs()
+    editor.append_morph(
+        PmxMorph(
+            "group",
+            panel=MorphPanel.OTHER,
+            morph_type=MorphType.GROUP,
+            items=[PmxMorphItemGroup(0, 0.25)],
+        )
+    )
+    editor.replace_items(2, [PmxMorphItemGroup(0, 0.25), PmxMorphItemGroup(1, 0.75)])
+    editor.model.frames[0].items.append(PmxFrameItem(True, 2))
+    editor.write_file(with_group)
+    profile = expression_profile_from_pmx(with_group)
+    entry = profile.exact("group")[0]
+    assert [(item.morph_index, item.weight) for item in entry.references] == [
+        (0, 0.25),
+        (1, 0.75),
+    ]
+    assert entry.display_locations[0].item_index == 2
+    bound = resolve_expression_pose(profile.pose("group", strength=0.8), target=profile)
+    motion = VmdMotion()
+    motion.morph_frames = list(morph_pose_keys(bound.require_pose(), 10))
+
+    updated_model = tmp_path / "edited.pmx"
+    changed = load_pmx_document(with_group).edit_morphs()
+    changed.delete_morph(0).set_names(1, name_jp="renamed").write_file(updated_model)
+    target = expression_profile_from_pmx(updated_model)
+    new_group = target.exact("renamed")[0]
+    assert new_group.references[0].morph_index == 0
+    assert new_group.references[0].weight == 0.75
+    assert new_group.display_locations[0].item_index == 1
+    renamed = remap_vmd_tracks(motion, {"group": "renamed"}, section=VmdSection.MORPH)
+    plan = VmdDocument.empty().edit().replace_morph_frames(renamed.morph_frames).plan()
+    assert (
+        parse_vmd_document(plan.to_bytes()).read_morph_frames()[0].morph_name
+        == "renamed"
+    )
+    assert source.read_bytes() == original

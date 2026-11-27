@@ -1,5 +1,6 @@
 """固定独立样本上的现有 VMD 语义行为。"""
 
+from math import degrees
 from pathlib import Path
 from struct import pack
 from typing import Literal, cast
@@ -8,7 +9,9 @@ import pytest
 
 from pypmxvmd import (
     VmdEncodingError,
+    VmdSection,
     load_vmd,
+    load_vmd_document,
     load_vmd_text,
     save_vmd,
     save_vmd_text,
@@ -94,6 +97,38 @@ def test_legacy_vmd_one_layout(tmp_path: Path, reader: Reader) -> None:
     motion = read_motion(source, reader)
     assert motion.header.to_list() == [1, "test"]
     assert motion.bone_frames == []
+
+
+def test_trailing_partial_model_character_is_diagnosed(
+    tmp_path: Path, reader: Reader
+) -> None:
+    """报告旧语义样本的尾字符截断，同时文档保留原字段。"""
+    data = VmdBuilder.build()
+    source = tmp_path / "old-name.vmd"
+    field = b"A" * 19 + b"\x81"
+    source.write_bytes(data[:30] + field + data[50:])
+    with pytest.warns(UserWarning, match=r"header\.model_name @ 49"):
+        assert read_motion(source, reader).header.model_name == "A" * 19
+    doc = load_vmd_document(source)
+    assert doc.model_name is None and doc.raw_model_name == field
+
+
+@pytest.mark.parametrize("flag", (0, 1))
+def test_camera_binary_fields_and_perspective(
+    tmp_path: Path, reader: Reader, flag: int
+) -> None:
+    """用独立相机记录核对弧度、控制点和透视位。"""
+    output = tmp_path / "output.vmd"
+    source = tmp_path / "source.vmd"
+    camera = VmdBuilder.camera[:-1] + bytes((flag,))
+    source.write_bytes(VmdBuilder.build().replace(VmdBuilder.camera, camera, 1))
+    motion = read_motion(source, reader)
+    (frame,) = motion.camera_frames
+    assert frame.rotation == pytest.approx([degrees(1.0)] * 3)
+    assert frame.interpolation == list(range(24))
+    assert frame.perspective is (flag == 0)
+    save_vmd(motion, output)
+    assert load_vmd_document(output).read_section_bytes(VmdSection.CAMERA) == camera
 
 
 @pytest.mark.parametrize(

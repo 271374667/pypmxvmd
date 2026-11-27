@@ -22,7 +22,7 @@ from libc.math cimport atan2, asin
 from cpython.bytes cimport PyBytes_AS_STRING
 from cpython.unicode cimport PyUnicode_Decode
 
-from pypmxvmd.common.io.vmd_codec import VmdFormatError
+from pypmxvmd.common.io.vmd_codec import VmdCodec, VmdFormatError
 from pypmxvmd.common.io.vmd_layout import VmdLayout
 
 # 导入原有数据模型
@@ -158,7 +158,7 @@ cpdef parse_vmd_cython(bytes data, bint more_info=False):
         name_length = 10
 
     reader.skip(5)  # 跳过签名填充。
-    cdef str model_name = reader.read_string_fixed(name_length, "header.model_name")
+    cdef str model_name = VmdCodec.decode_legacy_model_name(reader.read_bytes(name_length), offset=30)
 
     # 创建VMD对象
     cdef object vmd = VmdMotion()
@@ -396,7 +396,7 @@ cdef list _parse_camera_frames_cython(FastVmdReader reader, bint more_info):
             rotation=[rx * RAD_TO_DEG, ry * RAD_TO_DEG, rz * RAD_TO_DEG],
             interpolation=interpolation,
             fov=fov,
-            perspective=bool(perspective)
+            perspective=VmdCodec.camera_perspective(perspective, reader._pos - 1)
         )
 
     return camera_frames
