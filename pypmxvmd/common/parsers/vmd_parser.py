@@ -440,28 +440,22 @@ class VmdParser:
         for i in range(frame_count):
             try:
                 cam_data = self._io_handler.unpack_data(self._FMT_CAMFRAME, data)
+
                 (
-                    frame_num, distance, px, py, pz, rx, ry, rz,
-                    x_ax, x_bx, x_ay, x_by, y_ax, y_bx, y_ay, y_by,
-                    z_ax, z_bx, z_ay, z_by, r_ax, r_bx, r_ay, r_by,
-                    dist_ax, dist_bx, dist_ay, dist_by, 
-                    fov_ax, fov_bx, fov_ay, fov_by,
-                    fov, perspective
+                    frame_num,
+                    distance,
+                    px,
+                    py,
+                    pz,
+                    rx,
+                    ry,
+                    rz,
+                    *interpolation,
+                    fov,
+                    perspective,
                 ) = cam_data
-                
-                # 弧度转度
                 rotation = [math.degrees(rx), math.degrees(ry), math.degrees(rz)]
-                
-                # 构建插值数据
-                interpolation = [
-                    x_ax, x_ay, x_bx, x_by,      # X轴
-                    y_ax, y_ay, y_bx, y_by,      # Y轴  
-                    z_ax, z_ay, z_bx, z_by,      # Z轴
-                    r_ax, r_ay, r_bx, r_by,      # 旋转
-                    dist_ax, dist_ay, dist_bx, dist_by,  # 距离
-                    fov_ax, fov_ay, fov_bx, fov_by       # FOV
-                ]
-                
+
                 camera_frame = VmdCameraFrame(
                     frame_number=frame_num,
                     distance=distance,
@@ -733,27 +727,21 @@ class VmdParser:
         for i in range(frame_count):
             try:
                 cam_data = self._io_handler.unpack_from_buffer(self._FMT_CAMFRAME)
+
                 (
-                    frame_num, distance, px, py, pz, rx, ry, rz,
-                    x_ax, x_bx, x_ay, x_by, y_ax, y_bx, y_ay, y_by,
-                    z_ax, z_bx, z_ay, z_by, r_ax, r_bx, r_ay, r_by,
-                    dist_ax, dist_bx, dist_ay, dist_by,
-                    fov_ax, fov_bx, fov_ay, fov_by,
-                    fov, perspective
+                    frame_num,
+                    distance,
+                    px,
+                    py,
+                    pz,
+                    rx,
+                    ry,
+                    rz,
+                    *interpolation,
+                    fov,
+                    perspective,
                 ) = cam_data
-
-                # 弧度转度
                 rotation = [math.degrees(rx), math.degrees(ry), math.degrees(rz)]
-
-                # 构建插值数据
-                interpolation = [
-                    x_ax, x_ay, x_bx, x_by,      # X轴
-                    y_ax, y_ay, y_bx, y_by,      # Y轴
-                    z_ax, z_ay, z_bx, z_by,      # Z轴
-                    r_ax, r_ay, r_bx, r_by,      # 旋转
-                    dist_ax, dist_ay, dist_bx, dist_by,  # 距离
-                    fov_ax, fov_ay, fov_bx, fov_by       # FOV
-                ]
 
                 camera_frame = VmdCameraFrame(
                     frame_number=frame_num,

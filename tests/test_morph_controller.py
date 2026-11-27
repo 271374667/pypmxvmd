@@ -1,7 +1,7 @@
 """验证高低层面部控制、视线校准、保护与过期模型。"""
 
 from dataclasses import replace
-from math import cos, sin, sqrt
+from math import cos, pi, sin, sqrt
 from pathlib import Path
 
 import pytest
@@ -200,6 +200,35 @@ def test_capability_failures_and_track_protection(
     assert not simple.plan().publishable
     with pytest.raises(ExpressionError, match="骨骼.*缺少"):
         simple.plan().require_edit_plan()
+
+
+def test_custom_eye_basis_and_position_flags(face_model: PmxModel) -> None:
+    """校验非单位眼部坐标基准与独立平移校准。"""
+    bound = "left-named"
+    face_model.bones[3].bone_flags.translateable = True
+    angle = pi / 4
+    basis = (0.0, sin(angle), 0.0, cos(angle))
+    binding = EyeBoneBinding(
+        bound,
+        "right",
+        forward=(1, 0, 0),
+        center=(0, 0, 0),
+        basis_xyzw=basis,
+        allow_translation=True,
+    )
+    rig = MorphRigProfile(eye_bones=(binding,), gaze_bones=(bound,))
+    controller = MorphController.from_pmx(face_model, rig=rig)
+    controller.look_at((1, 0, -4), frame=3)
+    controller.eyes.set_offset(bound, (0.25, 0.5, -0.125), frame=3)
+    frames = parse_vmd_document(
+        controller.plan().require_edit_plan().to_bytes()
+    ).read_bone_frames()
+    (key,) = frames
+    head_direction = VmdRotation.rotate(
+        basis, VmdRotation.rotate(VmdRotation.unit(key.rotation_xyzw), binding.forward)
+    )
+    assert head_direction == pytest.approx((1 / sqrt(17), 0, -4 / sqrt(17)), abs=1e-6)
+    assert key.position == (0.25, 0.5, -0.125)
 
 
 def test_conflict_policy_and_model_preconditions(
