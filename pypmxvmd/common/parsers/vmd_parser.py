@@ -1,7 +1,7 @@
 """PyPMXVMD VMD解析器
 
 负责解析和写入VMD格式文件。
-支持VMD 1.0和2.0格式的完整解析和写入。
+支持 VMD 1 和 0002 的语义读写。
 基于Nuthouse01的原始实现进行重构。
 """
 
@@ -10,12 +10,21 @@ import struct
 from pathlib import Path
 from typing import List, Optional, Union, Callable
 
-from pypmxvmd.common.models.vmd import (
-    VmdMotion, VmdHeader, VmdBoneFrame, VmdMorphFrame, VmdCameraFrame,
-    VmdLightFrame, VmdShadowFrame, VmdIkFrame, VmdIkBone
-)
 from pypmxvmd.common.io.binary_io import BinaryIOHandler
-from pypmxvmd.common.parsers.vmd_parser_nuthouse import VmdParserNuthouse
+from pypmxvmd.common.io.vmd_codec import VmdCodec
+from pypmxvmd.common.io.vmd_layout import VmdLayout
+from pypmxvmd.common.models.vmd import (
+    ShadowMode,
+    VmdBoneFrame,
+    VmdCameraFrame,
+    VmdHeader,
+    VmdIkBone,
+    VmdIkFrame,
+    VmdLightFrame,
+    VmdMorphFrame,
+    VmdMotion,
+    VmdShadowFrame,
+)
 
 # 尝试导入Cython优化模块
 try:
@@ -29,7 +38,7 @@ class VmdParser:
     """VMD文件解析器
     
     负责VMD文件的读取和写入操作。
-    支持完整的VMD格式解析，包括骨骼帧、变形帧、相机帧等。
+    读取骨骼、变形、相机、灯光、阴影和 IK 帧。
     """
     
     # VMD格式字符串定义（使用小端格式）
@@ -123,8 +132,7 @@ class VmdParser:
                   more_info: bool = False) -> VmdMotion:
         """解析VMD文件
 
-        默认使用Cython优化解析，如果不可用或失败则回退到快速解析，
-        最后回退到Nuthouse保守实现。
+        安装了 Cython 扩展时使用原生解析，否则使用快速 Python 解析。
 
         Args:
             file_path: VMD文件路径
@@ -160,6 +168,7 @@ class VmdParser:
 
         # 读取文件数据
         data = self._io_handler.read_file(file_path)
+        VmdLayout.validate_legacy(data)
         self._total_size = len(data)
         self._current_pos = 0
 
@@ -212,6 +221,7 @@ class VmdParser:
         # 使用快速读取方法
         self._io_handler.read_file_fast(file_path)
         self._total_size = self._io_handler.get_total_size()
+        VmdLayout.validate_legacy(self._io_handler.peek_bytes(self._total_size))
         self._current_pos = 0
 
         vmd_motion = VmdMotion()
@@ -243,7 +253,7 @@ class VmdParser:
         """使用Cython解析VMD文件（最高性能版本）
 
         需要编译Cython模块后才能使用。
-        如果Cython模块不可用，将自动回退到parse_file_fast，再回退到Nuthouse实现。
+        如果 Cython 模块不可用，使用快速 Python 实现。
 
         Args:
             file_path: VMD文件路径
@@ -257,37 +267,22 @@ class VmdParser:
             ValueError: 文件格式错误
         """
         if _CYTHON_AVAILABLE:
-            file_path = Path(file_path)
-            if more_info:
-                print(f"开始Cython解析VMD文件: {file_path}")
+            data = Path(file_path).read_bytes()
+            return parse_vmd_cython(data, more_info)
+        return self.parse_file_fast(file_path, more_info)
 
-            # 读取文件数据
-            with open(file_path, 'rb') as f:
-                data = f.read()
+    def _read_name(
+        self, width: int, section: str, data: bytearray | None = None
+    ) -> str:
+        """读取已定位的定宽名称并保留解码错误位置。"""
+        offset = self._io_handler.get_position()
+        layout = f"<{width}s"
+        if data is None:
+            (field,) = self._io_handler.unpack_from_buffer(layout)
+        else:
+            (field,) = self._io_handler.unpack_data(layout, data)
+        return VmdCodec.decode_name(bytes(field), context=f"{section}.name @ {offset}")
 
-            try:
-                # 使用Cython模块解析
-                vmd_motion = parse_vmd_cython(data, more_info)
-                return vmd_motion
-            except Exception as e:
-                if more_info:
-                    print(f"Cython解析失败，回退到快速解析: {e}")
-
-        # 回退到快速解析
-        try:
-            return self.parse_file_fast(file_path, more_info)
-        except Exception as e:
-            if more_info:
-                print(f"快速解析失败，回退到Nuthouse解析: {e}")
-
-        return self._parse_file_nuthouse(file_path, more_info)
-
-    def _parse_file_nuthouse(self, file_path: Union[str, Path],
-                            more_info: bool = False) -> VmdMotion:
-        """使用Nuthouse实现解析VMD文件（保守回退）"""
-        parser = VmdParserNuthouse(self._progress_callback)
-        return parser.parse_file(file_path, more_info=more_info)
-    
     def _parse_header(self, data: bytearray, more_info: bool) -> VmdHeader:
         """解析VMD文件头"""
         # VMD头部格式：
@@ -314,12 +309,10 @@ class VmdParser:
             raise ValueError(f"不支持的VMD版本标识: '{version_str}'")
         
         # 跳过5字节填充
-        padding = data[:5]
-        del data[:5]
-        self._current_pos = self._io_handler.get_position() + 5
-        
+        self._io_handler.unpack_data("<5x", data)
+
         # 读取模型名称
-        model_name = self._io_handler.read_string(data, name_length)
+        model_name = self._read_name(name_length, "header.model", data)
         
         if more_info:
             print(f"VMD版本: {version}, 模型名称: '{model_name}'")
@@ -344,7 +337,7 @@ class VmdParser:
         for i in range(frame_count):
             try:
                 # 读取骨骼名称
-                bone_name = self._io_handler.read_string(data, 15)
+                bone_name = self._read_name(15, "bone", data)
                 
                 # 读取基础数据
                 frame_data = self._io_handler.unpack_data(self._FMT_BONEFRAME_NO_INTERP, data)
@@ -410,7 +403,7 @@ class VmdParser:
         
         for i in range(frame_count):
             try:
-                morph_name = self._io_handler.read_string(data, 15)
+                morph_name = self._read_name(15, "morph", data)
                 frame_num, weight = self._io_handler.unpack_data(self._FMT_MORPHFRAME, data)
                 
                 morph_frame = VmdMorphFrame(
@@ -531,7 +524,7 @@ class VmdParser:
                 
                 shadow_frame = VmdShadowFrame(
                     frame_number=frame_num,
-                    shadow_mode=mode,
+                    shadow_mode=ShadowMode(mode),
                     distance=distance
                 )
                 
@@ -560,7 +553,7 @@ class VmdParser:
                 
                 ik_bones = []
                 for j in range(ik_count):
-                    bone_name = self._io_handler.read_string(data, 20)
+                    bone_name = self._read_name(20, "ik", data)
                     ik_enabled = bool(self._io_handler.unpack_data(self._FMT_IKFRAME, data)[0])
                     
                     ik_bone = VmdIkBone(
@@ -607,7 +600,7 @@ class VmdParser:
         self._io_handler.skip_bytes(5)
 
         # 读取模型名称
-        model_name = self._io_handler.read_string_from_buffer(name_length)
+        model_name = self._read_name(name_length, "header.model")
 
         if more_info:
             print(f"VMD版本: {version}, 模型名称: '{model_name}'")
@@ -633,7 +626,7 @@ class VmdParser:
         for i in range(frame_count):
             try:
                 # 读取骨骼名称
-                bone_name = self._io_handler.read_string_from_buffer(15)
+                bone_name = self._read_name(15, "bone")
 
                 # 读取基础数据
                 frame_data = self._io_handler.unpack_from_buffer(self._FMT_BONEFRAME_NO_INTERP)
@@ -700,7 +693,7 @@ class VmdParser:
 
         for i in range(frame_count):
             try:
-                morph_name = self._io_handler.read_string_from_buffer(15)
+                morph_name = self._read_name(15, "morph")
                 frame_num, weight = self._io_handler.unpack_from_buffer(self._FMT_MORPHFRAME)
 
                 morph_frame = VmdMorphFrame(
@@ -824,7 +817,7 @@ class VmdParser:
 
                 shadow_frame = VmdShadowFrame(
                     frame_number=frame_num,
-                    shadow_mode=mode,
+                    shadow_mode=ShadowMode(mode),
                     distance=distance
                 )
 
@@ -854,7 +847,7 @@ class VmdParser:
 
                 ik_bones = []
                 for j in range(ik_count):
-                    bone_name = self._io_handler.read_string_from_buffer(20)
+                    bone_name = self._read_name(20, "ik")
                     ik_enabled = bool(self._io_handler.unpack_from_buffer(self._FMT_IKFRAME)[0])
 
                     ik_bone = VmdIkBone(
@@ -931,7 +924,7 @@ class VmdParser:
         data.extend(b'\x00' * 5)
         
         # 模型名称
-        data.extend(self._io_handler.write_string(header.model_name, name_length))
+        data.extend(VmdCodec.encode_name(header.model_name, name_length, context="header.model_name"))
         
         return bytes(data)
     
@@ -944,7 +937,7 @@ class VmdParser:
         
         for frame in bone_frames:
             # 骨骼名称
-            data.extend(self._io_handler.write_string(frame.bone_name, 15))
+            data.extend(VmdCodec.encode_name(frame.bone_name, 15, context=f"bone.name @ frame {frame.frame_number}"))
             
             # 转换欧拉角为四元数
             quat = self._euler_to_quaternion(frame.rotation)
@@ -989,10 +982,10 @@ class VmdParser:
         data.extend(self._io_handler.pack_data(self._FMT_NUMBER, len(morph_frames)))
         
         for frame in morph_frames:
-            data.extend(self._io_handler.write_string(frame.morph_name, 15))
-            data.extend(self._io_handler.pack_data(self._FMT_MORPHFRAME, 
-                                                 frame.frame_number, frame.weight))
-        
+            data.extend(
+                VmdCodec.encode_morph(frame.morph_name, frame.frame_number, frame.weight)
+            )
+
         return bytes(data)
     
     def _encode_camera_frames(self, camera_frames: List[VmdCameraFrame]) -> bytes:
@@ -1063,7 +1056,7 @@ class VmdParser:
                                                  len(frame.ik_bones)))
             
             for ik_bone in frame.ik_bones:
-                data.extend(self._io_handler.write_string(ik_bone.bone_name, 20))
+                data.extend(VmdCodec.encode_name(ik_bone.bone_name, 20, context=f"ik.name @ frame {frame.frame_number}"))
                 data.extend(self._io_handler.pack_data(self._FMT_IKFRAME, 
                                                      int(ik_bone.ik_enabled)))
         
@@ -1197,7 +1190,9 @@ class VmdParser:
         
         return VmdHeader(version=version, model_name=model_name)
     
-    def _parse_text_bone_frames(self, lines: List[List[str]], start_idx: int, more_info: bool) -> tuple:
+    def _parse_text_bone_frames(
+        self, lines: List[List[str]], start_idx: int, more_info: bool
+    ) -> tuple[list[VmdBoneFrame], int]:
         """解析骨骼帧数据"""
         if start_idx >= len(lines) or len(lines[start_idx]) != 2 or lines[start_idx][0] != "boneframe_ct:":
             raise ValueError("缺少骨骼帧计数")
@@ -1244,7 +1239,9 @@ class VmdParser:
         
         return bone_frames, line_idx
     
-    def _parse_text_morph_frames(self, lines: List[List[str]], start_idx: int, more_info: bool) -> tuple:
+    def _parse_text_morph_frames(
+        self, lines: List[List[str]], start_idx: int, more_info: bool
+    ) -> tuple[list[VmdMorphFrame], int]:
         """解析变形帧数据"""
         if start_idx >= len(lines) or len(lines[start_idx]) != 2 or lines[start_idx][0] != "morphframe_ct:":
             raise ValueError("缺少变形帧计数")
@@ -1278,7 +1275,9 @@ class VmdParser:
         
         return morph_frames, line_idx
     
-    def _parse_text_camera_frames(self, lines: List[List[str]], start_idx: int, more_info: bool) -> tuple:
+    def _parse_text_camera_frames(
+        self, lines: List[List[str]], start_idx: int, more_info: bool
+    ) -> tuple[list[VmdCameraFrame], int]:
         """解析相机帧数据"""
         if start_idx >= len(lines) or len(lines[start_idx]) != 2 or lines[start_idx][0] != "camframe_ct:":
             raise ValueError("缺少相机帧计数")
@@ -1302,12 +1301,15 @@ class VmdParser:
                 if len(row) < 34:
                     raise ValueError(f"相机帧格式错误，期望至少34个字段，得到{len(row)}个")
                 
+                fov = float(row[8])
+                if not fov.is_integer():
+                    raise ValueError(f"相机帧 {row[0]}：视角必须为整数")
                 frame = VmdCameraFrame(
                     frame_number=int(row[0]),
                     distance=float(row[1]),
                     position=[float(row[2]), float(row[3]), float(row[4])],
                     rotation=[float(row[5]), float(row[6]), float(row[7])],
-                    fov=float(row[8]),
+                    fov=int(fov),
                     perspective=bool(int(row[9])),
                     interpolation=[int(r) for r in row[10:34]]
                 )
@@ -1316,7 +1318,9 @@ class VmdParser:
         
         return camera_frames, line_idx
     
-    def _parse_text_light_frames(self, lines: List[List[str]], start_idx: int, more_info: bool) -> tuple:
+    def _parse_text_light_frames(
+        self, lines: List[List[str]], start_idx: int, more_info: bool
+    ) -> tuple[list[VmdLightFrame], int]:
         """解析光源帧数据"""
         if start_idx >= len(lines) or len(lines[start_idx]) != 2 or lines[start_idx][0] != "lightframe_ct:":
             raise ValueError("缺少光源帧计数")
@@ -1350,7 +1354,9 @@ class VmdParser:
         
         return light_frames, line_idx
     
-    def _parse_text_shadow_frames(self, lines: List[List[str]], start_idx: int, more_info: bool) -> tuple:
+    def _parse_text_shadow_frames(
+        self, lines: List[List[str]], start_idx: int, more_info: bool
+    ) -> tuple[list[VmdShadowFrame], int]:
         """解析阴影帧数据"""
         if start_idx >= len(lines) or len(lines[start_idx]) != 2 or lines[start_idx][0] != "shadowframe_ct:":
             raise ValueError("缺少阴影帧计数")
@@ -1376,7 +1382,7 @@ class VmdParser:
                 
                 frame = VmdShadowFrame(
                     frame_number=int(row[0]),
-                    shadow_mode=int(row[1]),
+                    shadow_mode=ShadowMode(int(row[1])),
                     distance=float(row[2])
                 )
                 shadow_frames.append(frame)
@@ -1384,7 +1390,9 @@ class VmdParser:
         
         return shadow_frames, line_idx
     
-    def _parse_text_ik_frames(self, lines: List[List[str]], start_idx: int, more_info: bool) -> tuple:
+    def _parse_text_ik_frames(
+        self, lines: List[List[str]], start_idx: int, more_info: bool
+    ) -> tuple[list[VmdIkFrame], int]:
         """解析IK帧数据"""
         if start_idx >= len(lines) or len(lines[start_idx]) != 2 or lines[start_idx][0] != "ik/dispframe_ct:":
             raise ValueError("缺少IK帧计数")

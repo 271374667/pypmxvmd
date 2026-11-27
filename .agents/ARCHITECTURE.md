@@ -32,6 +32,7 @@
 | `pypmxvmd/__init__.py` | 稳定公开门面与便捷函数 | `load*` / `save*` | 全部公共 API、版本 | parsers、models、common/pmx | 外部调用方、API 测试 |
 | `pypmxvmd/common/models/` | PMX/VMD/VPD 语义数据模型 | `PmxModel`、`VmdMotion`、`VpdPose` | 记录、枚举承载对象 | `base.py`、标准库 | parsers、PMX 能力层、调用方 |
 | `pypmxvmd/common/io/` | 二进制/文本读写原语和可选 Cython I/O | `BinaryIOHandler`、`TextIOHandler` | 基础读写能力 | 标准库、可选扩展 | parsers |
+| `pypmxvmd/common/io/vmd_layout.py` | 复用 VMD 文件结构和资源上限校验 | `VmdLayout` | 文档区间与语义路径前置验证 | vmd_codec、标准库 | VMD 文档、标准/fast/Cython 解析 |
 | `pypmxvmd/common/parsers/` | PMX/VMD/VPD 标准、fast、Cython 解析选择 | `PmxParser`、`VmdParser`、`VpdParser` | 模型解析、VMD/VPD 写出 | models、io、PMX cursor/report | 顶层门面、document |
 | `pypmxvmd/common/vmd/` | VMD 0002 来源快照、Morph 与模型名编辑、新路径发布 | `VmdDocument`、`VmdEditTransaction` | 段边界、按需 Morph 读取、`VmdEditPlan`、`apply_vmd_edit` | models、io/vmd_codec、标准库 | 顶层 API、VMD 调用方 |
 | `pypmxvmd/common/pmx/{cursor,report,validator,writer,document}.py` | PMX 边界检查、完整性证据、校验、canonical/source-backed 写出 | `PmxCursor`、`PmxDocument`、`PmxValidator`、`PmxWriter` | 严格格式层契约 | models、标准库 | 编辑、事务、换装、修复、顶层 API |
@@ -65,6 +66,8 @@
   `lossless_patch` 模式写临时文件并原子发布到新目标。
 - VMD 文档入口直接扫描 0002 的六段计数和字节区间，使用按需解码的 Morph 读取。兼容策略只允许在
   Morph 之后的完整段边界缺少尾段，或者在完整 IK 段之后保留不透明尾缀。
+- VMD 三条语义解析路径通过同一结构前置校验，并严格解码 cp932 名称。公开语义入口在原生扩展缺失时
+  选择 fast Python，非法格式错误直接交给调用方。
 - VMD 局部编辑在同一来源快照上检查 Morph 编辑冲突，计划可在内存中渲染并重新扫描。发布先验证临时
   输出内容和源路径哈希，再通过同目录硬链接原子创建目标。
 - **材质兼容修复**：按每个 Material 连续面范围统计独立顶点；超过 16 位局部索引上限时，
@@ -142,6 +145,7 @@
 
 | 日期 | commit | 改了什么 |
 | --- | --- | --- |
+| 2026-11-28 | `47545f0` 后 | 统一 VMD 三条语义路径的结构边界、cp932 和阴影枚举 |
 | 2026-11-28 | `0876d85` 后 | 新增模型名与 Morph 局部编辑、来源绑定计划及原子另存 |
 | 2026-11-28 | `df1214d` 后 | 新增 VMD 0002 来源文档、结构扫描、段边界和严格 cp932 Morph 读取 |
 | 2026-10-07 | `7123af8`父节点 | update_joint新增显式自由轴保留，不改变默认限位校验/原子恢复；恢复0033 |

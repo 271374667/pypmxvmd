@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import StrEnum
 from hashlib import sha256
 from os import fstat
 from pathlib import Path
@@ -11,77 +10,11 @@ from stat import S_ISREG
 from typing import TYPE_CHECKING, Literal, Self
 
 from ..io.vmd_codec import VmdCodec, VmdFormatError
+from ..io.vmd_layout import VmdLayout, VmdReadOptions, VmdSection, VmdSectionInfo
 from ..models.vmd import VmdMorphFrame
 
 if TYPE_CHECKING:
     from .vmd_edit_transaction import VmdEditTransaction
-
-
-class VmdSection(StrEnum):
-    """标识文件中按固定顺序出现的段。"""
-
-    BONE = "bone"
-    MORPH = "morph"
-    CAMERA = "camera"
-    LIGHT = "light"
-    SHADOW = "shadow"
-    IK = "ik"
-
-
-@dataclass(frozen=True, slots=True)
-class VmdReadOptions:
-    """配置文档扫描的兼容策略和资源上限。
-
-    Attributes:
-        allow_missing_tail_sections: 允许 Morph 段之后在段边界提前结束。
-        allow_opaque_tail: 允许在完整 IK 段之后保留未知字节。
-        max_file_bytes: 文件大小上限，单位为字节。
-        max_section_frames: 每段记录数上限。
-        max_ik_items: 文件中所有 IK 开关条目的总数上限。
-    """
-
-    allow_missing_tail_sections: bool = False
-    allow_opaque_tail: bool = False
-    max_file_bytes: int = 512 * 1024 * 1024
-    max_section_frames: int = 5_000_000
-    max_ik_items: int = 10_000_000
-
-    def __post_init__(self) -> None:
-        """校验各资源上限的整数范围。"""
-        for name, limit in (
-            ("max_file_bytes", self.max_file_bytes),
-            ("max_section_frames", self.max_section_frames),
-            ("max_ik_items", self.max_ik_items),
-        ):
-            if type(limit) is not int or limit <= 0:
-                raise ValueError(f"{name} 必须为正整数")
-
-
-@dataclass(frozen=True, slots=True)
-class VmdSectionInfo:
-    """描述一段记录及其源字节范围。
-
-    Attributes:
-        kind: 段类型。
-        count: 记录数，缺失时为零。
-        span: 含四字节计数的半开区间，缺失时为 None。
-    """
-
-    kind: VmdSection
-    count: int
-    span: tuple[int, int] | None
-
-    @property
-    def present(self) -> bool:
-        """返回计数字段是否存在。"""
-        return self.span is not None
-
-    @property
-    def length(self) -> int:
-        """返回含计数的字节长度，缺失时为零。"""
-        if self.span is None:
-            return 0
-        return self.span[1] - self.span[0]
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,65 +25,6 @@ class VmdDiagnostic:
     offset: int
     message: str
     section: VmdSection | None = None
-
-
-class _VmdScanner:
-    """在已知布局内推进偏移并验证记录长度。"""
-
-    _fixed_widths = {
-        VmdSection.BONE: 111,
-        VmdSection.MORPH: VmdCodec.morph.size,
-        VmdSection.CAMERA: 61,
-        VmdSection.LIGHT: 28,
-        VmdSection.SHADOW: 9,
-    }
-
-    def __init__(self, data: bytes, options: VmdReadOptions) -> None:
-        self.data: bytes = data
-        self.options: VmdReadOptions = options
-        self.offset: int = 0
-
-    def advance(self, size: int, context: str) -> int:
-        """验证并跳过指定长度，返回起始偏移。"""
-        start = self.offset
-        if size > len(self.data) - start:
-            raise VmdFormatError(
-                f"{context} @ {start}：截断，需要 {size} 字节，"
-                f"剩余 {len(self.data) - start} 字节"
-            )
-        self.offset += size
-        return start
-
-    def scan_section(self, section: VmdSection) -> VmdSectionInfo:
-        """校验段计数与记录边界。"""
-        start = self.advance(VmdCodec.uint32.size, f"{section}.count")
-        count = VmdCodec.read_count(self.data, start)
-        if count > self.options.max_section_frames:
-            raise VmdFormatError(
-                f"{section}.count @ {start}：{count} 超过段帧数上限 "
-                f"{self.options.max_section_frames}"
-            )
-        if section is VmdSection.IK:
-            self._scan_ik(count)
-        else:
-            self.advance(count * self._fixed_widths[section], f"{section}.records")
-        return VmdSectionInfo(section, count, (start, self.offset))
-
-    def _scan_ik(self, count: int) -> None:
-        width = VmdCodec.ik_header.size
-        if count > (len(self.data) - self.offset) // width:
-            raise VmdFormatError(f"ik.records @ {self.offset}：IK 帧头截断")
-        items_total = 0
-        for index in range(count):
-            start = self.advance(width, f"ik[{index}].header")
-            items = VmdCodec.read_count(self.data, start + width - VmdCodec.uint32.size)
-            items_total += items
-            if items_total > self.options.max_ik_items:
-                raise VmdFormatError(
-                    f"ik[{index}].count @ {start + width - VmdCodec.uint32.size}："
-                    f"累计 IK 项数 {items_total} 超过上限 {self.options.max_ik_items}"
-                )
-            self.advance(items * VmdCodec.ik_item_width, f"ik[{index}].items")
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,14 +63,9 @@ class VmdDocument:
         data = self.source_bytes
         if not isinstance(data, bytes):
             raise TypeError("VMD 来源快照必须是 bytes")
-        if len(data) > self.options.max_file_bytes:
-            raise VmdFormatError("header @ 0：文件大小超过 max_file_bytes")
-        scanner = _VmdScanner(data, self.options)
-        scanner.advance(VmdCodec.signature_width, "header.signature")
-        if not data.startswith(VmdCodec.signature):
-            raise VmdFormatError("header.signature @ 0：需要 VMD 0002 签名")
-        name_start = scanner.advance(VmdCodec.model_name_width, "header.model_name")
-        raw_name = data[name_start : scanner.offset]
+        layout = VmdLayout.scan(data, self.options)
+        name_start, name_end = layout.model_name_span
+        raw_name = data[name_start:name_end]
         diagnostics: list[VmdDiagnostic] = []
         model_name: str | None = None
         try:
@@ -208,35 +77,23 @@ class VmdDocument:
                 VmdDiagnostic("invalid_model_name", name_start, str(exc))
             )
 
-        sections: list[VmdSectionInfo] = []
-        for kind in VmdSection:
-            if (
-                scanner.offset == len(data)
-                and self.options.allow_missing_tail_sections
-                and kind not in (VmdSection.BONE, VmdSection.MORPH)
-            ):
-                sections.append(VmdSectionInfo(kind, 0, None))
+        tail_start, tail_end = layout.tail_span
+        for info in layout.sections:
+            if not info.present:
                 diagnostics.append(
                     VmdDiagnostic(
-                        "missing_section", scanner.offset, f"缺失 {kind} 段", kind
+                        "missing_section", tail_start, f"缺失 {info.kind} 段", info.kind
                     )
                 )
-            else:
-                sections.append(scanner.scan_section(kind))
-
-        if scanner.offset != len(data):
-            if not self.options.allow_opaque_tail:
-                raise VmdFormatError(f"tail @ {scanner.offset}：存在未知尾缀")
+        if tail_start != tail_end:
             diagnostics.append(
-                VmdDiagnostic(
-                    "opaque_tail", scanner.offset, "保留完整 IK 段后的未知尾缀"
-                )
+                VmdDiagnostic("opaque_tail", tail_start, "保留完整 IK 段后的未知尾缀")
             )
         object.__setattr__(self, "source_sha256", sha256(data).hexdigest())
         object.__setattr__(self, "model_name", model_name)
         object.__setattr__(self, "raw_model_name", raw_name)
-        object.__setattr__(self, "sections", tuple(sections))
-        object.__setattr__(self, "tail_span", (scanner.offset, len(data)))
+        object.__setattr__(self, "sections", layout.sections)
+        object.__setattr__(self, "tail_span", layout.tail_span)
         object.__setattr__(self, "diagnostics", tuple(diagnostics))
 
     @classmethod

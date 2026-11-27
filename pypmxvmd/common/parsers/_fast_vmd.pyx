@@ -22,10 +22,13 @@ from libc.math cimport atan2, asin
 from cpython.bytes cimport PyBytes_AS_STRING
 from cpython.unicode cimport PyUnicode_Decode
 
+from pypmxvmd.common.io.vmd_codec import VmdFormatError
+from pypmxvmd.common.io.vmd_layout import VmdLayout
+
 # 导入原有数据模型
 from pypmxvmd.common.models.vmd import (
     VmdMotion, VmdHeader, VmdBoneFrame, VmdMorphFrame, VmdCameraFrame,
-    VmdLightFrame, VmdShadowFrame, VmdIkFrame, VmdIkBone
+    VmdLightFrame, VmdShadowFrame, VmdIkFrame, VmdIkBone, ShadowMode
 )
 
 # 预计算常量
@@ -77,8 +80,8 @@ cdef class FastVmdReader:
         self._pos += count
         return result
 
-    cdef str read_string_fixed(self, int length):
-        """读取固定长度Shift-JIS字符串（零拷贝优化）"""
+    cdef str read_string_fixed(self, int length, str field):
+        """从已验证的范围读取定宽 cp932 字符串。"""
         cdef const unsigned char* start = self._ptr + self._pos
         cdef const unsigned char* end_ptr
         cdef int actual_len
@@ -95,7 +98,10 @@ cdef class FastVmdReader:
             actual_len = length
 
         # 使用 C-API 直接从指针解码，避免创建临时 bytes 对象
-        return PyUnicode_Decode(<const char*>start, actual_len, "shift_jis", "ignore")
+        try:
+            return PyUnicode_Decode(<const char*>start, actual_len, "cp932", "strict")
+        except UnicodeDecodeError as exc:
+            raise VmdFormatError(f"{field} @ {self._pos - length}：名称无法按 cp932 解码") from exc
 
 
 cdef inline void quaternion_to_euler_ptr(
@@ -132,14 +138,15 @@ cpdef parse_vmd_cython(bytes data, bint more_info=False):
     Returns:
         VmdMotion对象 (与原有API完全兼容)
     """
+    VmdLayout.validate_legacy(data)
     cdef FastVmdReader reader = FastVmdReader(data)
 
     # 解析头部
-    cdef str magic = reader.read_string_fixed(21)
+    cdef str magic = reader.read_string_fixed(21, "header.signature")
     if 'Vocaloid Motion Data' not in magic:
         raise ValueError(f"无效的VMD魔术字符串: '{magic}'")
 
-    cdef str version_str = reader.read_string_fixed(4)
+    cdef str version_str = reader.read_string_fixed(4, "header.version")
     cdef int version
     cdef int name_length
 
@@ -150,8 +157,8 @@ cpdef parse_vmd_cython(bytes data, bint more_info=False):
         version = 1
         name_length = 10
 
-    reader.skip(5)  # padding
-    cdef str model_name = reader.read_string_fixed(name_length)
+    reader.skip(5)  # 跳过签名填充。
+    cdef str model_name = reader.read_string_fixed(name_length, "header.model_name")
 
     # 创建VMD对象
     cdef object vmd = VmdMotion()
@@ -204,7 +211,7 @@ cdef list _parse_bone_frames_cython(FastVmdReader reader, bint more_info):
 
     for i in range(frame_count):
         # 骨骼名称 (15字节)
-        bone_name = reader.read_string_fixed(15)
+        bone_name = reader.read_string_fixed(15, "bone.name")
 
         # 帧号 - 直接从指针读取
         memcpy(&frame_num, ptr + reader._pos, 4)
@@ -301,7 +308,7 @@ cdef list _parse_morph_frames_cython(FastVmdReader reader, bint more_info):
 
     for i in range(frame_count):
         # 变形名称 (15字节)
-        morph_name = reader.read_string_fixed(15)
+        morph_name = reader.read_string_fixed(15, "morph.name")
 
         # 帧号和权重 - 批量读取
         memcpy(&frame_num, ptr + reader._pos, 4)
@@ -455,9 +462,11 @@ cdef list _parse_shadow_frames_cython(FastVmdReader reader, bint more_info):
         memcpy(&distance, ptr + reader._pos + 5, 4)
         reader._pos += 9
 
+        if mode < 0 or mode > 2:
+            raise VmdFormatError(f"shadow.mode @ {reader._pos - 5}：非法模式 {mode}")
         shadow_frames[i] = VmdShadowFrame(
             frame_number=frame_num,
-            shadow_mode=mode,
+            shadow_mode=ShadowMode(mode),
             distance=distance
         )
 
@@ -491,7 +500,7 @@ cdef list _parse_ik_frames_cython(FastVmdReader reader, bint more_info):
         # IK bones - 预分配列表
         ik_bones = [None] * ik_count
         for j in range(ik_count):
-            bone_name = reader.read_string_fixed(20)
+            bone_name = reader.read_string_fixed(20, "ik.name")
             ik_enabled = ptr[reader._pos]
             reader._pos += 1
 

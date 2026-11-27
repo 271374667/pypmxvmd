@@ -1,11 +1,18 @@
 """固定独立样本上的现有 VMD 语义行为。"""
 
 from pathlib import Path
+from struct import pack
 from typing import Literal, cast
 
 import pytest
 
-from pypmxvmd import load_vmd, save_vmd
+from pypmxvmd import (
+    VmdEncodingError,
+    load_vmd,
+    load_vmd_text,
+    save_vmd,
+    save_vmd_text,
+)
 from pypmxvmd.common.models.vmd import ShadowMode, VmdMotion
 from pypmxvmd.common.parsers.vmd_parser import VmdParser
 from tests.fixtures.vmd_builder import VmdBuilder
@@ -40,23 +47,88 @@ def test_legacy_ik_layout(tmp_path: Path, reader: Reader) -> None:
     ]
 
 
-@pytest.mark.xfail(
-    reason="语义读取尚未将阴影模式转换为 ShadowMode", raises=AssertionError
-)
-def test_legacy_shadow_enum(tmp_path: Path, reader: Reader) -> None:
-    """记录现有读写器在合法阴影模式上的类型差异。"""
+@pytest.mark.parametrize("mode", tuple(ShadowMode))
+def test_legacy_shadow_enum(tmp_path: Path, reader: Reader, mode: ShadowMode) -> None:
+    """验证合法阴影模式可以通过二进制与文本往返。"""
     source = tmp_path / "shadow.vmd"
-    source.write_bytes(VmdBuilder.build())
-    frame = read_motion(source, reader).shadow_frames[0]
-    assert frame.shadow_mode is ShadowMode.MODE1
+    shadow = pack("<IIBf", 1, 8, int(mode), 0.25)
+    fixture = VmdBuilder.build().replace(VmdBuilder.shadow, shadow, 1)
+    source.write_bytes(fixture)
+    motion = read_motion(source, reader)
+    frame = motion.shadow_frames[0]
+    assert frame.shadow_mode is mode
+    assert frame.distance == 0.25
+    binary = tmp_path / "roundtrip.vmd"
+    text = tmp_path / "roundtrip.txt"
+    save_vmd(motion, binary)
+    save_vmd_text(motion, text)
+    assert read_motion(binary, reader).shadow_frames[0].to_list() == frame.to_list()
+    assert load_vmd_text(text).shadow_frames[0].shadow_mode is mode
+    assert source.read_bytes() == fixture
 
 
-@pytest.mark.xfail(reason="语义读取尚未支持 cp932 扩展名称", raises=AssertionError)
 def test_legacy_cp932_extension(tmp_path: Path, reader: Reader) -> None:
-    """记录现有读取路径丢失扩展字的情况。"""
+    """验证模型、骨骼、Morph 和 IK 名称使用同一编码。"""
     source = tmp_path / "cp932.vmd"
-    source.write_bytes(VmdBuilder.build(VmdBuilder.morph(b"\xee\xe0", 2, 0.5)))
-    assert read_motion(source, reader).morph_frames[0].morph_name == "髙"
+    name = b"\xee\xe0"
+    data = VmdBuilder.build(VmdBuilder.morph(name, 2, 0.5))
+    data = data[:30] + name.ljust(20, b"\0") + data[50:]
+    data = data[:54] + name.ljust(15, b"\0") + data[69:]
+    data = data.replace(b"ik a", b"\xee\xe0\0\0", 1)
+    source.write_bytes(data)
+    motion = read_motion(source, reader)
+    assert motion.header.model_name == "髙"
+    assert motion.morph_frames[0].morph_name == "髙"
+    assert motion.bone_frames[0].bone_name == "髙"
+    assert motion.ik_frames[0].ik_bones[0].bone_name == "髙"
+    output = tmp_path / "roundtrip.vmd"
+    save_vmd(motion, output)
+    assert output.read_bytes().count(name) == 4
+
+
+def test_legacy_vmd_one_layout(tmp_path: Path, reader: Reader) -> None:
+    """保留旧版十字节模型名称和完整段边界 EOF。"""
+    source = tmp_path / "old.vmd"
+    data = VmdBuilder.build()
+    source.write_bytes(data[:21] + b"file" + data[25:30] + b"test".ljust(10, b"\0"))
+    motion = read_motion(source, reader)
+    assert motion.header.to_list() == [1, "test"]
+    assert motion.bone_frames == []
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    (
+        (VmdBuilder.build(VmdBuilder.morph(b"\x82", 1, 0.5)), r"morph\.name @"),
+        (VmdBuilder.build()[:51], r"bone\.count @ 50"),
+        (VmdBuilder.build()[:-1], r"ik\[1\]\.header"),
+        (
+            VmdBuilder.build().replace(
+                VmdBuilder.shadow, pack("<IIBf", 1, 8, 7, 0.25), 1
+            ),
+            r"阴影|shadow\.mode",
+        ),
+    ),
+)
+def test_semantic_implementations_reject_invalid_data(
+    tmp_path: Path, reader: Reader, data: bytes, message: str
+) -> None:
+    """校验解析语义与优化路径的共同拒绝条件。"""
+    input_path = tmp_path / "invalid.vmd"
+    input_path.write_bytes(data)
+    with pytest.raises(ValueError, match=message):
+        read_motion(input_path, reader)
+
+
+def test_legacy_writer_rejects_invalid_names_before_writing(tmp_path: Path) -> None:
+    """验证写入非法名称时仍保留已存在的目标。"""
+    target = tmp_path / "output.vmd"
+    target.write_bytes(b"existing")
+    motion = VmdMotion()
+    motion.header.model_name = "あ" * 11
+    with pytest.raises(VmdEncodingError, match="20 字节"):
+        save_vmd(motion, target)
+    assert target.read_bytes() == b"existing"
 
 
 def test_legacy_bone_rewrite_normalizes_interpolation(tmp_path: Path) -> None:

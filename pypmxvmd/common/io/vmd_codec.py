@@ -16,8 +16,10 @@ class VmdCodec:
     """提供 VMD 0002 扫描与编辑共用的格式原语。"""
 
     signature: ClassVar[bytes] = b"Vocaloid Motion Data 0002"
+    legacy_signature: ClassVar[bytes] = b"Vocaloid Motion Data file"
     signature_width: ClassVar[int] = 30
     model_name_width: ClassVar[int] = 20
+    legacy_model_name_width: ClassVar[int] = 10
     track_name_width: ClassVar[int] = 15
     max_frame: ClassVar[int] = 2**32 - 1
     uint32: ClassVar[Struct] = Struct("<I")
@@ -80,7 +82,7 @@ class VmdCodec:
         return cast(tuple[bytes, int, float], cls.morph.unpack_from(data, offset))
 
     @classmethod
-    def read_count(cls, data: bytes, offset: int) -> int:
+    def read_count(cls, data: bytes | bytearray, offset: int) -> int:
         """按已验证的偏移读取无符号计数。"""
         return cast(int, cls.uint32.unpack_from(data, offset)[0])
 
