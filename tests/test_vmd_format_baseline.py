@@ -113,6 +113,22 @@ def test_trailing_partial_model_character_is_diagnosed(
     assert doc.model_name is None and doc.raw_model_name == field
 
 
+def test_trailing_partial_bone_character_is_diagnosed(
+    tmp_path: Path, reader: Reader
+) -> None:
+    """兼容实测定宽旧骨骼名，保留文档的原字节和精确选择边界。"""
+    data = VmdBuilder.build()
+    source = tmp_path / "old-bone-name.vmd"
+    field = b"a" * 14 + b"\x81"
+    source.write_bytes(data[:54] + field + data[69:])
+    with pytest.warns(UserWarning, match=r"bone\.name @ 68"):
+        assert read_motion(source, reader).bone_frames[0].bone_name == "a" * 14
+    doc = load_vmd_document(source)
+    assert doc.source_bytes[54:69] == field
+    with pytest.raises(ValueError, match=r"bone\.name @ 54"):
+        doc.read_bone_frames()
+
+
 @pytest.mark.parametrize("flag", (0, 1))
 def test_camera_binary_fields_and_perspective(
     tmp_path: Path, reader: Reader, flag: int

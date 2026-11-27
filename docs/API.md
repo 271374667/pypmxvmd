@@ -117,7 +117,7 @@ methods decode just the requested segment. The raw Bone and Camera types expose 
 `VmdReadOptions` can explicitly allow missing trailing segments at a complete boundary after
 Morph or preserve an opaque suffix after IK. The semantic `load_vmd()` and `save_vmd()` support
 VMD 1 and VMD 0002. Binary names use cp932. When an older file cuts off the last double-byte
-character at the model-name field boundary, the semantic reader warns and returns the decodable
+character at the fixed-width name boundary, the semantic reader warns and returns the decodable
 prefix. The document preserves the complete raw field. The writer rejects embedded NUL,
 unrepresentable characters, and excess byte length.
 

@@ -281,9 +281,8 @@ class VmdParser:
             (field,) = self._io_handler.unpack_from_buffer(layout)
         else:
             (field,) = self._io_handler.unpack_data(layout, data)
-        if section == "header.model":
-            return VmdCodec.decode_legacy_model_name(bytes(field), offset=offset)
-        return VmdCodec.decode_name(bytes(field), context=f"{section}.name @ {offset}")
+        label = "header.model_name" if section == "header.model" else f"{section}.name"
+        return VmdCodec.decode_legacy_name(bytes(field), context=label, offset=offset)
 
     def _parse_header(self, data: bytearray, more_info: bool) -> VmdHeader:
         """解析VMD文件头"""

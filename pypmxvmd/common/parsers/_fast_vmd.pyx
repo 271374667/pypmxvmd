@@ -100,8 +100,10 @@ cdef class FastVmdReader:
         # 使用 C-API 直接从指针解码，避免创建临时 bytes 对象
         try:
             return PyUnicode_Decode(<const char*>start, actual_len, "cp932", "strict")
-        except UnicodeDecodeError as exc:
-            raise VmdFormatError(f"{field} @ {self._pos - length}：名称无法按 cp932 解码") from exc
+        except UnicodeDecodeError:
+            return VmdCodec.decode_legacy_name(
+                self._data[self._pos - length:self._pos], context=field, offset=self._pos - length
+            )
 
 
 cdef inline void quaternion_to_euler_ptr(
@@ -158,7 +160,7 @@ cpdef parse_vmd_cython(bytes data, bint more_info=False):
         name_length = 10
 
     reader.skip(5)  # 跳过签名填充。
-    cdef str model_name = VmdCodec.decode_legacy_model_name(reader.read_bytes(name_length), offset=30)
+    cdef str model_name = reader.read_string_fixed(name_length, "header.model_name")
 
     # 创建VMD对象
     cdef object vmd = VmdMotion()
