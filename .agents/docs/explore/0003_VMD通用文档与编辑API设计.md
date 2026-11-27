@@ -192,7 +192,7 @@ result = apply_vmd_edit(plan, "dance-edited.vmd")
 | 3 · 语义读写及真实语料 | 补自阴影和名字的语义路径一致性及真实动作、发行包验证。这一批可以与阶段 1–2 独立推进。通用骨骼编辑时再接入完整旋转与插值表示。最小下游替换可以在保真路径和纯 morph 写入已验收时接入。 |
 | 3b · 内置表情目录与组合 | 按第 9 节完整内置 Tda V4X Ver1.00 的 69 个控制项，提供目录查询、校验和按权重组合。验证无模型安装环境可直接取用。用已核对模型跑完整覆盖测试。 |
 | 3c · 模型派生目录和表情兼容 | 先按第 10 节用目标 PMX 的精确原名完成提取、命名、绑定与 VMD 插入，再处理跨模型映射和显式降级。兼容报告包含映射、近似、省略、未解析项和可发布状态。 |
-| 3d · 表情门面和 morph 控制 | 按第 11 节实现统一 `FaceController`、三个分部位控制器与共用计划。先验收眨眼、表情组合及口型微调，报告尚未可写出的骨骼能力。 |
+| 3d · 表情门面和 morph 控制 | 按第 11 节实现统一 `MorphController`、三个分部位控制器与共用计划。先验收眨眼、表情组合及口型微调，报告尚未可写出的骨骼能力。 |
 | 4 · 更多段与轨道操作 | 按真实调用需求逐段开放 Camera、Light、Shadow、IK、Bone 编辑，逐项验收。通用轨道变换从索引、选帧、平移和重映射开始，之后再做混合、重采样和插值。 |
 | 4b · 视线发布与眼部骨骼微调 | 具备原始四元数、完整插值和保真 Bone key 编辑能力后，开放视线导出和眼球骨骼微调。验证头部坐标、左右眼、双目控制继承和现有动作逐记录保真。 |
 
@@ -377,49 +377,51 @@ resolve_expression_pose(
 - 用合成的源、目标模型验证精确匹配、冲突、已核验别名、近似一对多、多个源汇入单轨及必选缺失。可选材质项缺失时其余姿态原权重保持。比较跳过和显式归零的结果。分别检查报告和实际写入的键，确认保真编辑的其他段原样。
 - 在一份本地实际 PMX 上验证从目录选取、给组合命名、插入已有动作的完整链路。另用至少两个确有能力差异的模型验证近似方案，并输出可检查的差异报告。
 
-## 11. 表情动画门面与分部位控制
+## 11. Morph 动画门面与分部位控制
 
-补充基线为 `dev@35c45c7`。面向脚本、编辑器和上层应用，提供一个 `FaceController`，统一操作视线、眼皮、表情姿态和口型。同一个实例同时暴露三个分部位控制器。高层调用用于表达意图，分部位调用可以指定单眼、实际名称、旋转、形变权重和帧号。两种调用共同产生一份可检查、可发布的 VMD 编辑计划。
+补充基线为 `dev@35c45c7`。面向脚本、编辑器和上层应用，提供一个 `MorphController`，统一操作视线、眼皮、表情姿态和口型。同一个实例同时暴露三个分部位控制器。高层调用用于表达意图，分部位调用可以指定单眼、实际名称、旋转、形变权重和帧号。两种调用共同产生一份可检查、可发布的 VMD 编辑计划。
+
+门面命名沿用 MMD 的 Morph（モーフ）术语。眼皮、口型与表情按模型绑定写入 VMD morph 轨道，眼球转向按绑定写入骨骼轨道，两种轨道都由门面编排。 [Blender MMD Tools 的 morph 实现](https://github.com/MMD-Blender/blender_mmd_tools/blob/main/mmd_tools/core/morph.py)
 
 ### 11.1 公开入口与对象关系
 
 | 入口 | 负责什么 | 精确控制 |
 | --- | --- | --- |
-| `FaceController` | 从 PMX 构建能力与绑定，提供常见动作入口，合并本次编辑，生成计划和报告。 | `eyes`、`expressions`、`mouth` 属性返回当前实例的控制器。高层方法也使用这三个对象。 |
-| `face.eyes: EyeController` | 视线、眼球姿态、左右眼皮开合、眨眼、wink。 | 分别设置左右眼皮闭合度。可写指定眼部骨骼的局部四元数及明确允许的位移。 |
-| `face.expressions: ExpressionController` | 按名字用表情配方，组合眼形、眉、口角、脸颊和其他 morph。 | 直接写入任意已绑定的 morph 键，调用第 9 节的选择与删除接口。 |
-| `face.mouth: MouthController` | 张口、闭唇和口形。 | 写入模型原始口部 morph 及权重，支持对口角和张口分别绑定。 |
+| `MorphController` | 从 PMX 构建能力与绑定，提供常见动作入口，合并本次编辑，生成计划和报告。 | `eyes`、`expressions`、`mouth` 属性返回当前实例的控制器。高层方法也使用这三个对象。 |
+| `morph.eyes: EyeController` | 视线、眼球姿态、左右眼皮开合、眨眼、wink。 | 分别设置左右眼皮闭合度。可写指定眼部骨骼的局部四元数及明确允许的位移。 |
+| `morph.expressions: ExpressionController` | 按名字用表情配方，组合眼形、眉、口角、脸颊和其他 morph。 | 直接写入任意已绑定的 morph 键，调用第 9 节的选择与删除接口。 |
+| `morph.mouth: MouthController` | 张口、闭唇和口形。 | 写入模型原始口部 morph 及权重，支持对口角和张口分别绑定。 |
 
-建议在 `pypmxvmd/common/face/` 放门面、三个控制器和面部 rig 配置，复用 `common/expressions/` 的目录与配方，以及 `common/vmd/` 的轨道编解码、冲突规则与安全发布。用组合持有控制器。各控制器调用共用的编辑状态，不各自保存文件，也不相互调用。低层格式调用者仍可直接使用 `VmdEditTransaction`。依赖方向为 `FaceController → 分部位控制器 → 目标绑定与轨道编辑`。
+建议在 `pypmxvmd/common/morph/` 放门面、三个控制器和面部 rig 配置，复用 `common/expressions/` 的目录与配方，以及 `common/vmd/` 的轨道编解码、冲突规则与安全发布。用组合持有控制器。各控制器调用共用的编辑状态，不各自保存文件，也不相互调用。低层格式调用者仍可直接使用 `VmdEditTransaction`。依赖方向为 `MorphController → 分部位控制器 → 目标绑定与轨道编辑`。
 
 拟议接口：
 
 ```python
-FaceController.from_pmx(
+MorphController.from_pmx(
     source: PmxModel | PmxDocument | str | Path,
     *,
-    rig: FaceRigProfile | None = None,
+    rig: MorphRigProfile | None = None,
     expressions: ExpressionProfile | None = None,
-) -> FaceController
+) -> MorphController
 
-FaceController.look_at(
+MorphController.look_at(
     target: Vec3,
     *,
     frame: int,
     space: GazeSpace = "head_local",
-    reference_pose: FaceReferencePose | None = None,
+    reference_pose: GazeReferencePose | None = None,
 ) -> Self
-FaceController.blink(start_frame: int, *, timing: BlinkTiming, side: EyeSide = "both") -> Self
-FaceController.set_expression(name: str, *, frame: int, strength: float = 1.0) -> Self
-FaceController.set_mouth_open(amount: float, *, frame: int) -> Self
-FaceController.close_mouth(*, frame: int) -> Self
-FaceController.set_pose(pose: FacePose, *, frame: int) -> Self
-FaceController.plan(
+MorphController.blink(start_frame: int, *, timing: BlinkTiming, side: EyeSide = "both") -> Self
+MorphController.set_expression(name: str, *, frame: int, strength: float = 1.0) -> Self
+MorphController.set_mouth_open(amount: float, *, frame: int) -> Self
+MorphController.close_mouth(*, frame: int) -> Self
+MorphController.set_pose(pose: MorphControlPose, *, frame: int) -> Self
+MorphController.plan(
     source: VmdDocument | None = None,
     *,
     model_name: str | None = None,
-    policy: FaceEditPolicy | None = None,
-) -> FaceEditPlan
+    policy: MorphControlPolicy | None = None,
+) -> MorphControlPlan
 
 EyeController.set_lid_closure(*, frame: int, left: float | None, right: float | None) -> Self
 EyeController.set_rotation(bone_name: str, rotation_xyzw: Quaternion, *, frame: int) -> Self
@@ -431,14 +433,14 @@ MouthController.set_viseme(viseme: str, *, frame: int, strength: float = 1.0) ->
 MouthController.set_morph_key(name: str, weight: float, *, frame: int) -> Self
 ```
 
-`EyeSide` 支持 `left`、`right`、`both`。`GazeSpace` 支持 `head_local`、`model`、`world`。非局部空间使用 `FaceReferencePose`，其坐标基准与帧号随数值一起校验。`FacePose` 可同时给出视线目标、左右眼皮、表情和嘴部输入，省略的字段保持原轨道。`BlinkTiming` 用离散帧数描述闭合、保持、睁开，要求时序有效且按端点产生释放键。`FaceEditPlan` 提供能力诊断、语义到实际轨道的对应、冲突和修改摘要。计划通过验证后生成同一个 `VmdEditPlan`，交给现有的 `apply_vmd_edit()`。省略 `source` 时从空动作生成，仍走同一组目标键和编解码器。`model_name` 只在明确指定时覆盖名称。
+`EyeSide` 支持 `left`、`right`、`both`。`GazeSpace` 支持 `head_local`、`model`、`world`。非局部空间使用 `GazeReferencePose`，其坐标基准与帧号随数值一起校验。`MorphControlPose` 可同时给出视线目标、左右眼皮、表情和嘴部输入，省略的字段保持原轨道。`BlinkTiming` 用离散帧数描述闭合、保持、睁开，要求时序有效且按端点产生释放键。`MorphControlPlan` 提供能力诊断、语义到实际轨道的对应、冲突和修改摘要。计划通过验证后生成同一个 `VmdEditPlan`，交给现有的 `apply_vmd_edit()`。省略 `source` 时从空动作生成，仍走同一组目标键和编解码器。`model_name` 只在明确指定时覆盖名称。
 
 ### 11.2 眼球、眼皮与嘴巴的语义
 
 - **视线**。`look_at` 接收坐标系明确的目标点。默认头部局部空间，按已校准的眼球初始轴与每只眼的中心求朝向，使用模型绑定允许的轴和转角限制。请求模型空间或世界空间目标时，调用方须提供该帧必要的姿态变换，或使用以后已验证的姿态求值接口。检验零长度方向、超出允许范围、模型缺少对应骨骼以及骨骼继承。`set_rotation` 精确写指定绑定骨骼的局部 `xyzw`，`set_offset` 只应用于允许平移的绑定骨骼。眼球瞄向与平移位置分别控制。
 - **眼皮**。`set_lid_closure` 接收左右独立的 `0..1` 闭合量，`None` 表示该侧由已有轨道保持。`blink` 和 `wink`（可由 `blink(side=...)` 表达）沿同一闭合绑定烘焙逐帧权重。优先使用经校准的双眼或单眼 morph，退化按第 10 节由调用者选定。当前没绑定双眼时先报告能力缺口。视线骨骼和眼皮 morph 可以同帧生效。眼形表情如果占用同一眼皮 morph，按冲突策略处理。
 - **嘴巴**。`set_mouth_open(0..1)` 描述开合程度，经模型校准映射到一个或多个 morph。`close_mouth` 对本次明确控制的张口轨写释放键，模型有唇闭合专用控制时可由配置选择它。`set_viseme` 接收调用方给定的口形标识，映射到模型的已绑定姿态。口角表情与音素口型可并存，命中同一实际轨道时按编辑计划仲裁。音频识别、音素时序与什么时候闭嘴由调用方提供。
-- **PMX 绑定**。`FaceRigProfile` 记录头部、眼球骨骼与坐标轴、左右侧、眼皮开合、嘴巴开度、闭唇和口形。原始名称从目标 PMX 读取。已验证模型可使用内置版本配置，其他模型可以先读原名目录并显式补充绑定。`expressions` 可接收第 10 节带自定义配方的目录，按目标 PMX 校验后参与同一计划。未知模型的自动搜索只给候选，几何方向和视觉语义须有明确绑定。脸部能力可独立使用，只有 morph 的模型也能操作已绑定的表情和嘴部。
+- **PMX 绑定**。`MorphRigProfile` 记录头部、眼球骨骼与坐标轴、左右侧、眼皮开合、嘴巴开度、闭唇和口形。原始名称从目标 PMX 读取。已验证模型可使用内置版本配置，其他模型可以先读原名目录并显式补充绑定。`expressions` 可接收第 10 节带自定义配方的目录，按目标 PMX 校验后参与同一计划。未知模型的自动搜索只给候选，几何方向和视觉语义须有明确绑定。脸部能力可独立使用，只有 morph 的模型也能操作已绑定的表情和嘴部。
 
 本地 Tda V4X Ver1.00 PMX 实测有 `頭`、`両目`、`左目`、`右目`。双目控制和单眼骨骼可旋转，眼部骨骼均未启用平移，左右眼各自继承 `両目` 的旋转，比例为 1.0。写入同一次共同转向时只通过一个绑定策略计算，不能同时给双眼控制骨和两只单眼追加同一旋转。需要双眼分别瞄准或微调时，要以显式保留或补偿继承的方式计算。此处核对了 PMX 结构，实际视线效果和轴映射仍要用动作回放验收。
 
@@ -447,24 +449,24 @@ MouthController.set_morph_key(name: str, weight: float, *, frame: int) -> Self
 - 三个控制器共享本次请求的键集合。报告以 `(段类型, 目标名称, 帧号, 字段范围)` 标注每项来源。高层操作和低层微调实际碰撞时，默认报告冲突。调用者可以指定对某个已选轨道覆盖、混合权重或保护原轨。对于时间区间重叠，沿用第 6、9 节的帧与连续曲线语义。低层微调可覆盖自己指定的键，优先级由显式策略决定。
 - 面部门面可以接受调用者定义的轨道保护。例如 MMDAutoMorph 的上层规则可以保护输入中已由 LipSync 生成的口型轨，并允许口角表情。具体优先级、强度缩放、自动眨眼时机、手势识别和眼神规则属于上层应用。通用库接受确定的目标、时间和权重。
 - **导出视线的前置能力**是保真的指定骨骼帧编辑。应复用第 4 节的计划，补精确的 Bone key 选择、更新和插入。只改已有记录的旋转时保留该记录的位置、64 字节插值和其他字段，也保留未选中的头部、身体和眼部关键帧。新记录用已验证的格式编码，插值和同轨冲突依明确的调用契约处理。旧 `VmdBoneFrame` 只暴露欧拉角和 16 个插值语义值，设计实装时要接上原始四元数与完整记录。保真骨骼编辑可用之前，视线的发布能力应在计划里明确报告；只含 morph 的编辑仍可通过其已验收路径写出。混合计划缺少必选的骨骼写出能力时应整体报错，只有调用方显式取消该请求或接受降级时才允许发布部分结果。
-- 导出前验证 PMX 绑定仍适用于目标模型，VMD 模型名只用作提示。可把 `FaceEditPlan` 先交给预览或代码审查。与第 10 节一致，必选能力缺失时需要补绑定、换操作或应用调用者明确接受的降级。视线规划失败时，不会悄悄改写头骨或改用双眼眨眼来代替。
+- 导出前验证 PMX 绑定仍适用于目标模型，VMD 模型名只用作提示。可把 `MorphControlPlan` 先交给预览或代码审查。与第 10 节一致，必选能力缺失时需要补绑定、换操作或应用调用者明确接受的降级。视线规划失败时，不会悄悄改写头骨或改用双眼眨眼来代替。
 
 拟议调用展示高层语义和下一级微调使用同一计划。示例假设目标模型已绑定预设、眼球骨骼和指定口部 morph。
 
 ```python
-face = FaceController.from_pmx("character.pmx", rig=rig, expressions=profile)
-face.look_at((0.8, 0.1, -4.0), frame=30)
-face.blink(40, timing=BlinkTiming(close_frames=2, hold_frames=1, open_frames=3))
-face.set_expression("转身微笑", frame=45, strength=0.8)
-face.set_mouth_open(0.4, frame=46)
-face.close_mouth(frame=51)
+morph = MorphController.from_pmx("character.pmx", rig=rig, expressions=profile)
+morph.look_at((0.8, 0.1, -4.0), frame=30)
+morph.blink(40, timing=BlinkTiming(close_frames=2, hold_frames=1, open_frames=3))
+morph.set_expression("转身微笑", frame=45, strength=0.8)
+morph.set_mouth_open(0.4, frame=46)
+morph.close_mouth(frame=51)
 
-face.eyes.set_rotation("左目", eye_correction_xyzw, frame=54)
-face.expressions.set_morph_key("照れ", 0.25, frame=60)
-face.mouth.set_morph_key("∧", 0.2, frame=62)
+morph.eyes.set_rotation("左目", eye_correction_xyzw, frame=54)
+morph.expressions.set_morph_key("照れ", 0.25, frame=60)
+morph.mouth.set_morph_key("∧", 0.2, frame=62)
 
-plan = face.plan(load_vmd_document("dance.vmd"))
-apply_vmd_edit(plan.require_edit_plan(), "dance-face.vmd")
+plan = morph.plan(load_vmd_document("dance.vmd"))
+apply_vmd_edit(plan.require_edit_plan(), "dance-morphs.vmd")
 ```
 
 ### 11.4 实施与验收
