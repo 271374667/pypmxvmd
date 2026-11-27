@@ -26,6 +26,7 @@ Usage:
 from pathlib import Path
 from typing import Literal, Optional, Union, overload
 
+from .common.io.vmd_codec import VmdFormatError
 from .common.models.pmx import PmxModel
 
 # Import models for type hints
@@ -237,6 +238,13 @@ from .common.pmx.transaction import (
     edit_pmx,
     validate_physics_component,
 )
+from .common.vmd.vmd_document import (
+    VmdDiagnostic,
+    VmdDocument,
+    VmdReadOptions,
+    VmdSection,
+    VmdSectionInfo,
+)
 
 __version__ = "2.7.1"
 __author__ = "PythonImporter"
@@ -246,6 +254,9 @@ __description__ = "Python MikuMikuDance File Parser"
 _vmd_parser = VmdParser()
 _pmx_parser = PmxParser()
 _vpd_parser = VpdParser()
+
+load_vmd_document = VmdDocument.from_file
+parse_vmd_document = VmdDocument.from_bytes
 
 
 def load_vmd(file_path: Union[str, Path], more_info: bool = False) -> VmdMotion:
@@ -802,6 +813,14 @@ __all__ = [
     # Binary file functions
     "load_vmd",
     "save_vmd",
+    "load_vmd_document",
+    "parse_vmd_document",
+    "VmdDiagnostic",
+    "VmdDocument",
+    "VmdFormatError",
+    "VmdReadOptions",
+    "VmdSection",
+    "VmdSectionInfo",
     "load_pmx",
     "load_pmx_partial",
     "load_pmx_document",

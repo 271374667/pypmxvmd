@@ -1,7 +1,7 @@
 # PyPMXVMD · 架构总览
 
-> 类型: 活文档（原地更新，不编号、不归档）  |  最后更新: 2026-10-07
-> 基线 commit: 7123af8（显式自由轴事务节点父提交）；前一基线: `c5fe668` / `ba36d8b`  |  适用版本: `2.7.1`
+> 类型: 活文档（原地更新，不编号、不归档）  |  最后更新: 2026-11-28
+> 基线 commit: `df1214d`（VMD 文档节点父提交）  |  适用版本: `2.7.1`
 > 维护: AI 在四个关键节点更新（见 `.agents/rules/15_architecture_doc.md` §4）
 
 ## 1. 这个项目是干什么的
@@ -33,6 +33,7 @@
 | `pypmxvmd/common/models/` | PMX/VMD/VPD 语义数据模型 | `PmxModel`、`VmdMotion`、`VpdPose` | 记录、枚举承载对象 | `base.py`、标准库 | parsers、PMX 能力层、调用方 |
 | `pypmxvmd/common/io/` | 二进制/文本读写原语和可选 Cython I/O | `BinaryIOHandler`、`TextIOHandler` | 基础读写能力 | 标准库、可选扩展 | parsers |
 | `pypmxvmd/common/parsers/` | PMX/VMD/VPD 标准、fast、Cython 解析选择 | `PmxParser`、`VmdParser`、`VpdParser` | 模型解析、VMD/VPD 写出 | models、io、PMX cursor/report | 顶层门面、document |
+| `pypmxvmd/common/vmd/` | VMD 0002 来源快照、段边界与按需 Morph 读取 | `VmdDocument` | `load_vmd_document`、`parse_vmd_document` | models、io/vmd_codec、标准库 | 顶层 API、VMD 调用方 |
 | `pypmxvmd/common/pmx/{cursor,report,validator,writer,document}.py` | PMX 边界检查、完整性证据、校验、canonical/source-backed 写出 | `PmxCursor`、`PmxDocument`、`PmxValidator`、`PmxWriter` | 严格格式层契约 | models、标准库 | 编辑、事务、换装、修复、顶层 API |
 | `pypmxvmd/common/pmx/editing.py` | 单 section 集合编辑与引用重映射 | `Pmx*Editor` | copy-on-write 编辑结果 | document、models、validator | 顶层 API、事务 |
 | `pypmxvmd/common/pmx/transaction.py` | 跨 section 原子编辑、临时引用、物理组件验证与原 Bone Morph 项追加 | `PmxEditTransaction` / `append_bone_morph_items` | 事务结果和索引映射 | editing、document、validator | 顶层 API、AI 操作层 |
@@ -62,6 +63,8 @@
   完整性证据的 `PmxParseResult`，document 返回保留源字节和字段 span 的 `PmxDocument`。
 - **写出主流程**：VMD/VPD 由对应 parser 写出；PMX 先集中校验，再按显式 `canonical` 或
   `lossless_patch` 模式写临时文件并原子发布到新目标。
+- VMD 文档入口直接扫描 0002 的六段计数和字节区间，使用按需解码的 Morph 读取。兼容策略只允许在
+  Morph 之后的完整段边界缺少尾段，或者在完整 IK 段之后保留不透明尾缀。
 - **材质兼容修复**：按每个 Material 连续面范围统计独立顶点；超过 16 位局部索引上限时，
   保持顶点和面顺序，拆分材质范围并同步 Material Morph/Soft Body 材质引用；调用方可传递
   不可变诊断作为前置条件，由修复所需的同一次 strict 源解析校验，写到受保护新路径后仍执行
@@ -135,6 +138,7 @@
 
 | 日期 | commit | 改了什么 |
 | --- | --- | --- |
+| 2026-11-28 | `df1214d` 后 | 新增 VMD 0002 来源文档、结构扫描、段边界和严格 cp932 Morph 读取 |
 | 2026-10-07 | `7123af8`父节点 | update_joint新增显式自由轴保留，不改变默认限位校验/原子恢复；恢复0033 |
 | 2026-09-26 | `ba36d8b` | 按最新版规范加入本地文档/todo 工具与提交信息钩子；归档过时计划、压缩动态 checkpoint，并将本地 wheel 与 CI 分发物统一到 `outputs/01_dist/` |
 | 2026-09-06 | `adc58e2` / `8bef823` / `19217aa` | 优化 Cursor/索引与 Face 批量解析；材质修复用不可变诊断前置条件消除重复源解析，并以局部 copy-on-write 和 canonical section 指纹替代全模型 deepcopy/逐对象比较；保留输出 strict reparse 与最终复检 |
