@@ -1,0 +1,72 @@
+#!/bin/sh
+# pre-commit —— 对本次暂存的文件跑 ruff（check + format --check）与 ty
+#
+# 安装：由 project-ai-normalize 脚手架复制到项目的 .githooks/pre-commit，
+#       并执行 git config core.hooksPath .githooks（见 .agents/rules/05 §11）。
+# 跳过：PAI_SKIP_HOOKS=1
+#
+# 设计原则：
+#   1. 只检查本次暂存的文件——保护用户工作树里其它未提交改动（rules/06 §4）。
+#   2. 失败安全——非 Python 项目 / 缺 pyproject.toml / 缺 uv / 缺工具时
+#      打印警告并放行，绝不因环境问题把提交堵死。
+#   3. 检查型，不自动改文件：报错后由 AI 跑 --fix 并重新 git add。
+set -u
+
+[ "${PAI_SKIP_HOOKS:-0}" = "1" ] && exit 0
+
+FAIL=0
+err()  { printf '%s\n' "$*" >&2; }
+warn() { printf '%s\n' "$*" >&2; }
+
+FILES="$(git diff --cached --name-only --diff-filter=ACM -z 2>/dev/null | tr '\0' '\n' | grep -E '\.py$' || true)"
+[ -n "$FILES" ] || exit 0
+
+if [ ! -f pyproject.toml ]; then
+  warn "[pre-commit] 未找到 pyproject.toml，跳过 Python 工具链检查（rules/05 §11）。"
+  exit 0
+fi
+
+if ! command -v uv >/dev/null 2>&1; then
+  warn "[pre-commit] 未找到 uv，跳过 ruff / ty 检查（rules/05 §11）。"
+  exit 0
+fi
+
+# 换行分隔的列表 → 位置参数：IFS 只按换行切分，路径里的空格不会被拆开
+_OLD_IFS="$IFS"
+IFS='
+'
+set -- $FILES
+IFS="$_OLD_IFS"
+
+# ruff：先探测可用性，缺了就跳过（不因工具缺失堵死提交）
+if uv run ruff --version >/dev/null 2>&1; then
+  if ! uv run ruff check "$@"; then
+    err "[pre-commit] ruff check 未通过：跑『uv run ruff check --fix <文件>』后重新 git add（rules/06 §4）。"
+    FAIL=1
+  fi
+  if ! uv run ruff format --check "$@"; then
+    err "[pre-commit] ruff format --check 未通过：跑『uv run ruff format <文件>』后重新 git add。"
+    FAIL=1
+  fi
+else
+  warn "[pre-commit] 未找到 ruff（uv run ruff 不可用），跳过格式与 lint 检查。"
+fi
+
+# ty：同上，探测不可用就跳过
+if uv run ty --version >/dev/null 2>&1; then
+  if ! uv run ty check "$@"; then
+    err "[pre-commit] ty check 未通过：修正类型问题后重新提交。"
+    FAIL=1
+  fi
+else
+  warn "[pre-commit] 未找到 ty（uv run ty 不可用），跳过类型检查。"
+fi
+
+if [ "$FAIL" -ne 0 ]; then
+  err ""
+  err "提交被 .githooks/pre-commit 拒绝（规则见 .agents/rules/05 §11）。"
+  err "确认是环境问题而非代码问题时，经用户同意可用 git commit --no-verify 绕过。"
+  exit 1
+fi
+
+exit 0

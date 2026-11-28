@@ -22,7 +22,7 @@
   Cython 扩展是可选加速，纯 Python fallback 必须可用。
 - **工程入口**：`uv sync`、`uv run pytest`、`uv run ruff format/check`、`uv run ty check`、
   `scripts/build_cython.py`、`scripts/build_wheels.py`、`uv build --out-dir outputs/01_dist`；
-  文档与 todo 使用 `.agents/tools/`，提交信息钩子位于 `.githooks/`。
+  文档与 todo 使用 `.agents/tools/`，代码检查钩子 `pre-commit` 位于 `.githooks/`（只装这一个）。
 
 ## 3. 模块地图
 
@@ -47,7 +47,7 @@
 | `pypmxvmd/common/pmx/material_compatibility.py` | 检测并拆分超过游戏渲染器局部索引上限的 Material 批次 | `detect_material_vertex_limit_issues`、`repair_material_vertex_limits` | 不可变诊断与受保护新路径修复结果 | models、parser、writer | 顶层 API、Rebuilder |
 | `scripts/` | Cython、wheel 与分发验证 | 三个构建脚本 | 可复现构建流程 | uv/setuptools/cibuildwheel | 开发者、CI |
 | `.agents/tools/` | 编号/引用校验与 todo 任务调度 | `newdoc.py`、`taskmgr.py` | 文档检查、单一激活任务索引 | Python 标准库 | 项目协作流程 |
-| `.githooks/` | Git 提交信息检查 | `commit-msg` | 提交标题格式校验 | Git for Windows shell 工具 | 本地 Git 配置 |
+| `.githooks/` | Git 提交前代码检查 | `pre-commit` | 对暂存 `.py` 跑 ruff + ty（缺工具放行） | uv、ruff、ty | 本地 Git 配置 |
 | `outputs/` | 分发物、构建中间物与正式运行输出 | `01_dist/`、`02_build/`、`03_运行输出/` | 被忽略的工程产物 | 构建/运行工具 | 开发者、CI |
 | `tests/` | 合成契约、语料、parity、API、打包与性能验证 | `pytest` | 回归证据 | pypmxvmd、只读语料 | 开发流程 |
 
@@ -163,6 +163,7 @@
 | 2026-11-28 | `47545f0` 后 | 统一 VMD 三条语义路径的结构边界、cp932 和阴影枚举 |
 | 2026-11-28 | `0876d85` 后 | 新增模型名与 Morph 局部编辑、来源绑定计划及原子另存 |
 | 2026-11-28 | `df1214d` 后 | 新增 VMD 0002 来源文档、结构扫描、段边界和严格 cp932 Morph 读取 |
+| 2026-11-27 | `f098551`后 | 规范升级到 v5（对齐 project-ai-normalize v1.0.0）：钩子由 `commit-msg` 换成 `pre-commit`；提交信息不再带 AI trailer；注释与 docstring 统一中文；新增模块强制 OOP（存量公开 API 例外）；temp 新目录五类归位 + 四件套 |
 | 2026-10-07 | `7123af8`父节点 | update_joint新增显式自由轴保留，不改变默认限位校验/原子恢复；恢复0033 |
 | 2026-09-26 | `ba36d8b` | 按最新版规范加入本地文档/todo 工具与提交信息钩子；归档过时计划、压缩动态 checkpoint，并将本地 wheel 与 CI 分发物统一到 `outputs/01_dist/` |
 | 2026-09-06 | `adc58e2` / `8bef823` / `19217aa` | 优化 Cursor/索引与 Face 批量解析；材质修复用不可变诊断前置条件消除重复源解析，并以局部 copy-on-write 和 canonical section 指纹替代全模型 deepcopy/逐对象比较；保留输出 strict reparse 与最终复检 |

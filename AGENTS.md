@@ -34,7 +34,7 @@
 | 构建 | `python scripts/build_cython.py` → `python scripts/build_wheels.py` |
 | 目标平台 | Windows 10/11 64bit（`cibuildwheel` 仅 `cp311-win_amd64`） |
 | 远程 | `origin` → https://github.com/271374667/pypmxvmd.git |
-| 规范版本 | v4.0（2026-09-26，采用最新 project-ai-normalize 任务、文档与 Git 工作流） |
+| 规范版本 | v5（2026-11-27，对齐 project-ai-normalize v1.0.0：中文注释、新增模块强制 OOP、分阶段分支、无 AI trailer、只装 pre-commit、temp 五类归位） |
 | **架构总览** | **`.agents/ARCHITECTURE.md`——每次会话无条件必读**（目标、模块职责、交互与关键不变量） |
 
 **目录地图**
@@ -50,7 +50,7 @@ pypmxvmd/
 ├── data/                # 本地真实模型/动作语料，默认忽略且原件只读
 ├── temp/                # 临时工作区，规则见 rules/08
 ├── outputs/             # 构建与运行输出统一根（dist/build 收敛于此，规则见 rules/13）
-├── .githooks/           # 仅检查提交信息的仓库钩子（规则见 rules/05）
+├── .githooks/           # 只放 pre-commit：对暂存 .py 跑 ruff + ty（规则见 rules/05 §11）
 └── .agents/
     ├── ARCHITECTURE.md  # 架构总览：活文档，不编号不归档，每次会话必读（rules/15）
     ├── rules/           # 14 份细则，按需加载
@@ -101,15 +101,17 @@ pypmxvmd/
 ### 流程类
 
 1. **先读后做**：任何需求（改代码或只是查看）都先读本文件 + `.agents/ARCHITECTURE.md` + 对应规则，再动手。
-2. **分支纪律**：所有开发在 `dev` 分支；当前不在 `dev` → 先切换；主分支只允许合并后的提交。
+2. **分支纪律**：按项目阶段走——用户说过"项目稳定了"之前**直接在 `dev` 上开发并提交**，不开特性分支；
+   说稳定后每个任务开 `feat/*` / `fix/*`；主分支任何阶段都禁止直接提交（详见 `rules/05` §1）。
 3. **禁止推送**：未得到明确许可，**绝不** `git push`（含 force 与 tag）。远程同步权只在用户手里；
    但**提交本身应当在关键节点自行执行**（见第 6 条）。
 4. **提交身份**：使用全局 git 配置（`Bemake <271374667@qq.com>`），不伪造、不设仓库级 local 覆盖。
 5. **中文提交**：Conventional Commits + 中文描述，一次提交一件事。
 6. **节点自行提交**：长任务 / 多功能点 / 大型重构，每完成一个可独立验证的节点就
    `git commit`（中文 Conventional Commits，一次一事，用 `git add <明确路径>` 而非 `-A`）。
-   提交信息由 AI 手写，使用带 scope 的中文 Conventional Commit，并附 `AI-Used-For`
-   trailer；不得生成 AI 签名（见 `rules/05` §3–4）。
+   提交信息由 AI 手写，**只描述改动本身**：**不写任何 AI 来源字段**（`AI-Used-For` / `AI-Prompt` /
+   `Co-authored-by` AI 工具 / `Tool:` `Model:` 等替代字段一律禁止），需要留痕写进 checkpoint 或交付说明
+   （见 `rules/05` §4）。提交时 `.githooks/pre-commit` 会对暂存的 `.py` 跑 ruff + ty。
    需征询用户的只有三类：`git push`、release / tag / 强推 / 历史改写、`docs/` 非公开文档入库
    （详见 `rules/05` §2）。工作树里来源不明的改动默认属于用户，不顺手提交。
 
@@ -124,7 +126,10 @@ pypmxvmd/
 ### 工程纪律类
 
 12. **依赖决策权在用户**：引入第三方库前先说明收益与代价，等拍板，不默认自己造轮子也不默认装库。
-13. **根目录洁癖**：新东西一律进子目录；临时产物进 `temp/NNNN_xxx/`，**禁止**在 `temp/` 根下建文件。
+13. **根目录洁癖**：新东西一律进子目录；临时产物进 `temp/NNNN_用途/`，**禁止**在 `temp/` 根下建文件；
+    新建的临时测试目录内部分 `scripts/` `outputs/` `reference/` `docs/` `data/` 五类，
+    并带齐四件套（`docs/尝试记录.md`、原始文件、`outputs/`、`docs/经验总结.md`，见 `rules/08` §5.1）。
+    配置进 `config/`、运行时数据进 `data/`（见 `rules/08` §3–4）。
 14. **长任务留痕**：完成一个功能点/到达关键节点 → 更新 checkpoint + 关键节点提交；排队任务 → 写 todo。
 15. **不清理、不覆盖来源不明的工作树修改**；不用破坏性 git 命令（`reset --hard` / `clean`）。
 16. **公开边界**：`AGENTS.md` 与 `.agents/` **随仓库提交**（知识库随仓库分发），
@@ -141,15 +146,20 @@ pypmxvmd/
     再输出可复制的新对话启动提示词（流程与模板见 `rules/01` §7）；不许边继续干活边交接。
 20. **架构总览是活文档**：`.agents/ARCHITECTURE.md` 不编号、不归档、原地更新；会话交接、
     阶段/里程碑完成、模块/依赖/接口变化、依赖/运行/交付形态变化时按 `rules/15` 更新。
+21. **注释与 docstring 一律中文**：函数 / 类 / 模块 docstring 和代码注释不得用英文（Google 结构关键字
+    `Args` / `Returns` 等与专有名词保留原文）；存量英文注释按模块分批改写，只动注释文字不动代码语义（见 `rules/02` §4）。
+22. **新增模块强制 OOP**：新写的 `.py` 业务函数一律入类，并有与模块同名的门面类；`pypmxvmd/` 现有公开 API
+    属存量例外，不迁移、不顺手重构（见 `rules/02` §2.1）。
 
 ---
 
 ## 4. 编码基线（速查，细节见 rules/02）
 
 - **范式**：面向对象优先，类封装状态与行为，组合优于继承，跨模块数据用 `dataclass` / `TypedDict`。
+  新增模块：函数入类 + 同名入口类门面（存量公开 API 除外，见 `rules/02` §2.1）。
 - **类型注解**：所有公开函数、方法、类属性必须有完整注解；**不得用 `Any` 隐藏未理解的数据结构**；
   `ty` 开启严格规则，类型告警视为未完成。
-- **Docstring**：Google 风格，含 `Args` / `Returns` / `Raises` / `Attributes` / `Note`。
+- **Docstring**：Google 风格，含 `Args` / `Returns` / `Raises` / `Attributes` / `Note`，**正文一律中文**；代码注释同样只用中文。
 - **风格**：格式化、import 排序和 lint 只用 `ruff`，行宽 88；PMX/VMD 固定术语保留英文；文件一律 UTF-8。
 - **错误处理**：禁止吞异常；错误要带 section / 偏移 / 字段上下文。
 
@@ -197,6 +207,7 @@ python scripts/build_cython.py   # 编译 Cython 扩展
 python scripts/build_wheels.py   # 打包 cp311-win_amd64 wheel 到 outputs/01_dist/
 python .agents/tools/taskmgr.py list         # 查看激活任务与队列
 python .agents/tools/newdoc.py --root . check # 校验文档编号、链接与任务索引
+# 提交时 .githooks/pre-commit 自动对暂存的 .py 跑 ruff check / format --check / ty check（缺工具时警告放行）
 ```
 
 ---
@@ -213,3 +224,4 @@ python .agents/tools/taskmgr.py check
 
 - 旧版规范（`.agents/01-07` 平铺结构）已迁移；原文保存在
   `temp/0002_规范化迁移/backup/` 与 `snapshot_agents_before/`。
+- v5 升级（2026-11-27）被替换的规则、入口与钩子原文备份在 `temp/0005_规范化升级/backup/`。
