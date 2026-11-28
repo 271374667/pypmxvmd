@@ -199,6 +199,10 @@ camera = VmdCameraSampler(motion).sample(12.5)
   Flip 选择和 Impulse 物理效果通过诊断报告。
 - `VmdCameraSampler` 可从嵌入或独立的相机轨读取相机位置、关注点、前向、上向和投影模式。
   默认在相邻键之间保持前一镜头。可显式提供时间映射和场景根变换，空轨返回 `None`。
+- `PmxEyeAim(skeleton).calculate(pose, eye_index, camera.position)` 使用同帧眼骨及父级变换，
+  返回用于 `MorphController.eyes.set_rotation` 的旋转。可逐轴指定偏航和俯仰角度上限。
+- `skeleton.bone(index).local_basis()` 提供正交的 Local Axis 基底。手工和 VMD 姿态输入均使用
+  PMX 原生坐标。用独立的输入转换表达编辑器轴坐标。
 
 详细的播放器对照范围见开发验收记录。编辑动作继续通过 VMD 编辑事务精确指定轨道、关键帧和字段。
 

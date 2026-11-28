@@ -186,6 +186,12 @@ position, focus, orientation, projection mode and field of view, with optional
 time mapping and a scene transform. Adjacent keys cut by default. Use the VMD
 edit transaction to write exact track, key, or field edits.
 
+`PmxEyeAim(skeleton).calculate(pose, eye_index, camera.position)` uses the
+evaluated eye and parent at the same frame. It returns a local animation
+rotation for `MorphController.eyes.set_rotation` and reports yaw/pitch limits.
+`skeleton.bone(index).local_basis()` exposes the PMX editing axes as an
+orthonormal basis for explicit coordinate conversion.
+
 ### VMD timeline and sampling
 
 `VmdSelection` specifies segments, exact track names and a half-open frame interval.

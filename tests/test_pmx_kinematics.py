@@ -1,11 +1,12 @@
 """验证合成 PMX 骨架快照、FK 和 VMD 采样边界。"""
 
-from math import cos, pi, sin, sqrt
+from math import atan2, cos, pi, sin, sqrt
 
 import pytest
 
 from pypmxvmd import (
     PmxKinematicsError,
+    PmxMorphDependencies,
     PmxPoseEvaluator,
     PmxPoseInput,
     PmxPoseOptions,
@@ -21,6 +22,7 @@ from pypmxvmd.common.models.pmx import (
     PmxModel,
     PmxMorph,
     PmxMorphItemBone,
+    PmxMorphItemFlip,
     PmxMorphItemGroup,
     PmxRigidBody,
 )
@@ -351,6 +353,34 @@ def test_ccd_respects_step_and_locked_nonzero_hinge_axis() -> None:
     assert result.ik_results[0].stop_reason == "iteration_limit"
 
 
+def test_ccd_with_two_active_axes_retains_a_locked_axis() -> None:
+    x, y, z = 0.3, -0.25, 0.45
+    # Rz(z) Ry(y) Rx(x) 作用于 (0, 1, 0)。
+    goal = [
+        cos(z) * sin(y) * sin(x) - sin(z) * cos(x),
+        sin(z) * sin(y) * sin(x) + cos(z) * cos(x),
+        cos(y) * sin(x),
+    ]
+    model = _ik_model(
+        goal,
+        [PmxBoneIkLink(0, [-0.8, -0.8, z], [0.8, 0.8, z])],
+        steps=100,
+        angle=0.25,
+    )
+    model.bones[1].position = [0.0, 1.0, 0.0]
+    result = PmxPoseEvaluator(PmxSkeleton.compile(model)).evaluate(
+        PmxPoseInput(ik_enabled={2: True})
+    )
+    tip = result.bone(1).model_transform
+    joint = result.bone(0).local_transform
+    assert tip is not None
+    assert joint is not None
+    a, b, c, d = joint.rotation
+    z_actual = atan2(2 * (d * c + a * b), 1 - 2 * (b * b + c * c))
+    assert z_actual == pytest.approx(z, abs=1e-8)
+    assert tip.translation == pytest.approx(goal, abs=1e-5)
+
+
 def test_ccd_overlapping_chains_follow_deformation_layers() -> None:
     model = _ik_model([0, 1, 0], [PmxBoneIkLink(0)])
     model.bones[2].deform_layer = 2
@@ -374,6 +404,91 @@ def test_ccd_overlapping_chains_follow_deformation_layers() -> None:
     assert tip.translation == pytest.approx((0, 1, 0), abs=1e-7)
     assert [item.controller_index for item in result.ik_results] == [5, 2]
     assert all(item.converged for item in result.ik_results)
+
+
+def test_ccd_can_fold_an_initially_straight_two_link_chain() -> None:
+    model = _model(
+        PmxBone("支点"),
+        PmxBone("铰链", parent_index=0, position=[1, 0, 0]),
+        PmxBone("末端", parent_index=1, position=[2, 0, 0]),
+        PmxBone(
+            "控制",
+            position=[1.5, 0, 0],
+            bone_flags=BoneFlags(ik=True),
+            ik_target_index=2,
+            ik_loop_count=150,
+            ik_angle_limit=0.3,
+            ik_links=[PmxBoneIkLink(1, [0, 0, -pi], [0, 0, 0]), PmxBoneIkLink(0)],
+        ),
+    )
+    evaluator = PmxPoseEvaluator(PmxSkeleton.compile(model))
+    result = evaluator.evaluate(PmxPoseInput(ik_enabled={3: True}), bone_indices=(1, 2))
+    joint = result.bone(1).model_transform
+    tip = result.bone(2).model_transform
+    assert joint is not None
+    assert tip is not None
+    assert joint.translation == pytest.approx((0.75, sqrt(1 - 0.75**2), 0), abs=1e-6)
+    assert tip.translation == pytest.approx((1.5, 0, 0), abs=1e-6)
+    assert result.ik_results[0].converged
+
+
+def test_local_axis_basis_and_fixed_axis_twist_are_independent() -> None:
+    model = _model(
+        PmxBone(
+            "捩骨",
+            bone_flags=BoneFlags(has_fixedaxis=True, has_localaxis=True),
+            fixed_axis=[2, 0, 0],
+            local_axis_x=[0, 2, 0],
+            local_axis_z=[0, 1, 2],
+        ),
+        PmxBone("骨端", parent_index=0, position=[0, 1, 0]),
+    )
+    skeleton = PmxSkeleton.compile(model)
+    assert skeleton.bone(0).local_basis() == ((0, 1, 0), (-1, 0, 0), (0, 0, 1))
+    qx = (sin(pi / 8), 0.0, 0.0, cos(pi / 8))
+    qz = (0.0, 0.0, sin(pi / 6), cos(pi / 6))
+    pose = PmxPoseInput(
+        bone_deltas={0: PmxTransform(rotation=VmdRotation.multiply(qz, qx))}
+    )
+    result = PmxPoseEvaluator(skeleton).evaluate(pose, bone_indices=(1,))
+    tip = result.bone(1).model_transform
+    assert tip is not None
+    assert tip.translation == pytest.approx((0, sqrt(0.5), sqrt(0.5)))
+
+
+def test_morph_dependency_reports_weighted_paths_flip_and_cycles() -> None:
+    model = _model(PmxBone("受影响"), PmxBone("独立"))
+    model.morphs = [
+        PmxMorph(
+            "单骨",
+            morph_type=MorphType.BONE,
+            items=[PmxMorphItemBone(0, [1, 0, 0])],
+        ),
+        PmxMorph("组", morph_type=MorphType.GROUP, items=[PmxMorphItemGroup(0, 0.25)]),
+        PmxMorph("翻转", morph_type=MorphType.FLIP, items=[PmxMorphItemFlip(1, 0.5)]),
+        PmxMorph(
+            "循环",
+            morph_type=MorphType.GROUP,
+            items=[
+                PmxMorphItemGroup(3, 0.2),
+                PmxMorphItemGroup(0, 0.5),
+            ],
+        ),
+    ]
+    skeleton = PmxSkeleton.compile(model)
+    report = PmxMorphDependencies(skeleton).query((0, 1, 2, 3))
+    assert report.affected_bones == (0,)
+    assert report.overlaps == (0, 1)
+    paths = {path.indices: (path.weight, path.issue) for path in report.paths}
+    assert paths[(1, 0)] == (0.25, None)
+    assert paths[(2, 1, 0)] == (None, "flip_morph")
+    assert paths[(3, 3)] == (None, "morph_cycle")
+    evaluator = PmxPoseEvaluator(skeleton)
+    for index, code in ((2, "flip_morph"), (3, "morph_cycle")):
+        result = evaluator.evaluate(PmxPoseInput(morph_weights={index: 1}))
+        assert result.bone(0).model_transform is None
+        assert result.bone(0).diagnostics[0].code == code
+        assert result.bone(1).status == "available"
 
 
 def test_fk_combines_group_morph_and_append_in_source_index_order() -> None:

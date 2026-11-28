@@ -69,6 +69,18 @@ class VmdBindingDiagnostic:
 
 
 @dataclass(frozen=True, slots=True)
+class VmdBindingTrack:
+    """保存单个 VMD 轨道的来源名称和绑定依据。"""
+
+    section: VmdSection
+    name: str
+    raw_name_fields: tuple[bytes, ...]
+    candidate_indices: tuple[int, ...]
+    target_index: int | None
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
 class VmdBindingReport:
     """保存绑定来源、成功映射和未处理轨道诊断。"""
 
@@ -84,6 +96,7 @@ class VmdBindingReport:
     ik_default_enabled: bool
     ik_before_first: Literal["default", "first_key"]
     bone_curve: Literal["right", "left"]
+    tracks: tuple[VmdBindingTrack, ...] = ()
 
     def __post_init__(self) -> None:
         """封存映射以避免绑定报告被外部调用方修改。"""
@@ -146,13 +159,13 @@ class VmdPoseBinding:
             sorted({item.bone_name for frame in ik_frames for item in frame.toggles})
         )
 
-        bone_raw = cls._fixed_name_issues(
+        bone_raw, bone_fields = cls._fixed_name_issues(
             document, VmdSection.BONE, VmdFrameCodec.bone.size, bone_names
         )
-        morph_raw = cls._fixed_name_issues(
+        morph_raw, morph_fields = cls._fixed_name_issues(
             document, VmdSection.MORPH, VmdCodec.morph.size, morph_names
         )
-        ik_raw = cls._ik_name_issues(document) if ik_frames else {}
+        ik_raw, ik_fields = cls._ik_name_issues(document) if ik_frames else ({}, {})
         bone_map = cls._map_tracks(
             skeleton,
             bone_names,
@@ -198,6 +211,17 @@ class VmdPoseBinding:
             settings.ik_default_enabled,
             settings.ik_before_first,
             settings.bone_curve,
+            tuple(
+                track
+                for section, fields, matched, explicit in (
+                    (VmdSection.BONE, bone_fields, bone_map, settings.bone_tracks),
+                    (VmdSection.MORPH, morph_fields, morph_map, settings.morph_tracks),
+                    (VmdSection.IK, ik_fields, ik_map, settings.ik_tracks),
+                )
+                for track in cls._track_evidence(
+                    section, fields, matched, explicit, diagnostics
+                )
+            ),
         )
         return cls(
             skeleton,
@@ -329,7 +353,7 @@ class VmdPoseBinding:
         document: VmdDocument, diagnostics: list[VmdBindingDiagnostic]
     ) -> tuple[VmdIkKey, ...]:
         try:
-            return document.read_ik_frames()
+            keys = document.read_ik_frames()
         except VmdFormatError as exc:
             diagnostics.append(
                 VmdBindingDiagnostic(
@@ -337,6 +361,17 @@ class VmdPoseBinding:
                 )
             )
             return ()
+        if len({key.frame_number for key in keys}) != len(keys):
+            diagnostics.append(
+                VmdBindingDiagnostic(
+                    "duplicate_display_frame",
+                    VmdSection.IK,
+                    None,
+                    (),
+                    "显示时间线含重复帧。各 IK 轨道单独检查。",
+                )
+            )
+        return keys
 
     @classmethod
     def _map_tracks(
@@ -436,16 +471,21 @@ class VmdPoseBinding:
         section: VmdSection,
         width: int,
         names: tuple[str, ...],
-    ) -> dict[str, str]:
+    ) -> tuple[dict[str, str], dict[str, set[bytes]]]:
         if not names:
-            return {}
+            return {}, {}
         info = document.section(section)
         if info.span is None:
-            return {}
+            return {}, {}
         start, end = info.span
         offsets = range(start + VmdCodec.uint32.size, end, width)
         index = VmdRecordIndex(document.source_bytes, offsets, section)
         issues: dict[str, str] = {}
+        fields: dict[str, set[bytes]] = defaultdict(set)
+        for offset in offsets:
+            raw = document.source_bytes[offset : offset + VmdCodec.track_name_width]
+            name = VmdCodec.decode_name(raw, context=f"{section}.name @ {offset}")
+            fields[name].add(raw)
         for name in names:
             try:
                 frames = index.track(name)
@@ -454,16 +494,19 @@ class VmdPoseBinding:
                 continue
             if any(len(offsets_at_frame) > 1 for offsets_at_frame in frames.values()):
                 issues[name] = "duplicate_frame"
-        return issues
+        return issues, fields
 
     @staticmethod
-    def _ik_name_issues(document: VmdDocument) -> dict[str, str]:
+    def _ik_name_issues(
+        document: VmdDocument,
+    ) -> tuple[dict[str, str], dict[str, set[bytes]]]:
         info = document.section(VmdSection.IK)
         if info.span is None:
-            return {}
+            return {}, {}
         start, _ = info.span
         offset = start + VmdCodec.uint32.size
         raw_names: dict[str, bytes] = {}
+        fields: dict[str, set[bytes]] = defaultdict(set)
         issues: dict[str, str] = {}
         seen: set[tuple[int, str]] = set()
         for _ in range(info.count):
@@ -474,6 +517,7 @@ class VmdPoseBinding:
             for _ in range(count):
                 raw = document.source_bytes[offset : offset + VmdCodec.model_name_width]
                 name = VmdCodec.decode_name(raw, context=f"ik.name @ {offset}")
+                fields[name].add(raw)
                 prior = raw_names.setdefault(name, raw.partition(b"\0")[0])
                 if prior != raw.partition(b"\0")[0]:
                     issues[name] = "name_encoding_conflict"
@@ -482,7 +526,41 @@ class VmdPoseBinding:
                     issues[name] = "duplicate_frame"
                 seen.add(key)
                 offset += VmdCodec.ik_item_width
-        return issues
+        return issues, fields
+
+    @staticmethod
+    def _track_evidence(
+        section: VmdSection,
+        fields: Mapping[str, set[bytes]],
+        matched: Mapping[str, int],
+        explicit: Mapping[str, int],
+        diagnostics: list[VmdBindingDiagnostic],
+    ) -> tuple[VmdBindingTrack, ...]:
+        by_name = {
+            issue.track_name: issue for issue in diagnostics if issue.section is section
+        }
+        result: list[VmdBindingTrack] = []
+        for name, raw in sorted(fields.items()):
+            target = matched.get(name)
+            issue = by_name.get(name)
+            if target is not None:
+                reason = "explicit" if name in explicit else "original_name"
+                candidates = (target,)
+            elif issue is not None:
+                reason, candidates = issue.code, issue.candidate_indices
+            else:
+                reason, candidates = "unbound_track", ()
+            result.append(
+                VmdBindingTrack(
+                    section,
+                    name,
+                    tuple(sorted(raw)),
+                    candidates,
+                    target,
+                    reason,
+                )
+            )
+        return tuple(result)
 
     @staticmethod
     def _remove_competing_targets(

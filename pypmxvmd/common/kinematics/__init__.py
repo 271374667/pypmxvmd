@@ -1,5 +1,6 @@
 """提供 PMX 骨架姿态求值及 VMD 绑定能力。"""
 
+from .pmx_eye_aim import PmxEyeAim, PmxEyeAimOptions, PmxEyeAimResult
 from .pmx_ik_solver import PmxIkResult
 from .pmx_morph_dependencies import (
     PmxMorphDependencies,
@@ -26,6 +27,7 @@ from .vmd_camera_sampler import VmdCameraPose, VmdCameraSampler
 from .vmd_pose_binding import (
     VmdBindingDiagnostic,
     VmdBindingReport,
+    VmdBindingTrack,
     VmdPoseBinding,
     VmdPoseBindingOptions,
 )
@@ -34,6 +36,9 @@ __all__ = [
     "PmxBonePose",
     "PmxBoneSnapshot",
     "PmxDependencyReport",
+    "PmxEyeAim",
+    "PmxEyeAimOptions",
+    "PmxEyeAimResult",
     "PmxIkLinkSnapshot",
     "PmxIkResult",
     "PmxKinematicsError",
@@ -49,6 +54,7 @@ __all__ = [
     "PmxTransform",
     "VmdBindingDiagnostic",
     "VmdBindingReport",
+    "VmdBindingTrack",
     "VmdCameraPose",
     "VmdCameraSampler",
     "VmdPoseBinding",

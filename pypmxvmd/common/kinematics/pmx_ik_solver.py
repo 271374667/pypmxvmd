@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from math import acos, atan2, hypot
+from math import acos, atan2, hypot, pi
 from typing import Literal
 
 from ..vmd.vmd_frame_codec import Quaternion, Vec3
@@ -88,6 +88,8 @@ class PmxIkSolver:
         best = self._distance(chain.index, target)
         saved = self._snapshot(chain)
         iterations = 0
+        tried_fold = False
+        seed: int | None = None
         reason: Literal["converged", "iteration_limit", "stalled"] = "iteration_limit"
         step = chain.ik_angle_limit or 0.0
         for _ in range(chain.ik_loop_count or 0):
@@ -96,6 +98,8 @@ class PmxIkSolver:
             iterations += 1
             previous = best
             for link in chain.ik_links:
+                if link.bone_index == seed:
+                    continue
                 self._step(chain.index, target, link, step, angles)
                 residual = self._distance(chain.index, target)
                 if residual < best:
@@ -103,7 +107,17 @@ class PmxIkSolver:
                     saved = self._snapshot(chain)
                 if best <= tolerance:
                     break
+            seed = None
             if previous - best <= _EPS:
+                if (
+                    not tried_fold
+                    and iterations < (chain.ik_loop_count or 0)
+                    and len(chain.ik_links) > 1
+                ):
+                    tried_fold = True
+                    seed = self._seed_fold(target, chain.ik_links, step, angles)
+                    if seed is not None:
+                        continue
                 reason = "stalled"
                 break
         for index, rotation in saved.items():
@@ -191,6 +205,45 @@ class PmxIkSolver:
             self._apply_local(index, current, desired)
             break
 
+    def _seed_fold(
+        self,
+        target: int,
+        links: tuple[PmxIkLinkSnapshot, ...],
+        step: float,
+        angles: dict[int, Vec3],
+    ) -> int | None:
+        """在停滞时尝试一次小角度试弯以脱离共线位置。"""
+        if step <= _EPS:
+            return None
+        for link in links[:-1]:
+            index = link.bone_index
+            current = self._local_rotation(index)
+            direction = Math.subtract(self._position(target), self._position(index))
+            direction = Math.rotate(
+                VmdRotation.conjugate(self._parent_rotation(index)), direction
+            )
+            for axis in sorted(_AXES, key=lambda axis: abs(Math.dot(axis, direction))):
+                for sign in (1, -1):
+                    change = Math.axis_angle(axis, sign * min(step, 0.2))
+                    candidate = Math.multiply(change, current)
+                    bounded = None
+                    if link.limit_min is not None and link.limit_max is not None:
+                        bounded = Math.limit_angles(
+                            candidate, link.limit_min, link.limit_max, angles[index]
+                        )
+                        candidate = Math.euler_xyz(bounded)
+                    dot = abs(
+                        sum(a * b for a, b in zip(current, candidate, strict=True))
+                    )
+                    magnitude = 2 * acos(min(1.0, dot))
+                    if not 1e-8 < magnitude <= step + 1e-9:
+                        continue
+                    self._apply_local(index, current, candidate)
+                    if bounded is not None:
+                        angles[index] = bounded
+                    return index
+        return None
+
     @staticmethod
     def _hinge(
         first: Vec3,
@@ -212,7 +265,7 @@ class PmxIkSolver:
         delta = atan2(
             Math.dot(direction, Math.cross(left, right)), Math.dot(left, right)
         )
-        if Math.dot(left, right) < 0 and abs(abs(delta) - 3.141592653589793) < _EPS:
+        if Math.dot(left, right) < 0 and abs(abs(delta) - pi) < _EPS:
             delta = (
                 abs(delta)
                 if high[axis] - angles[axis] >= angles[axis] - low[axis]

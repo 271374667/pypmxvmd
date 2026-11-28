@@ -7,6 +7,12 @@ from pathlib import Path
 import pytest
 
 from pypmxvmd import (
+    EyeBoneBinding,
+    MorphController,
+    MorphControlPolicy,
+    MorphRigProfile,
+    PmxEyeAim,
+    PmxKinematicsError,
     PmxPoseEvaluator,
     PmxPoseInput,
     PmxSkeleton,
@@ -25,8 +31,16 @@ from pypmxvmd import (
     VmdSourceChangedError,
     apply_vmd_edit,
 )
-from pypmxvmd.common.models.pmx import BoneFlags, PmxBone, PmxBoneIkLink, PmxModel
+from pypmxvmd.common.models.pmx import (
+    BoneFlags,
+    PmxBone,
+    PmxBoneIkLink,
+    PmxModel,
+    PmxMorph,
+)
+from pypmxvmd.common.models.vmd import VmdMorphFrame
 from pypmxvmd.common.vmd.vmd_frame_codec import VmdFrameCodec
+from pypmxvmd.common.vmd.vmd_rotation import VmdRotation
 
 
 def _five_bone_skeleton() -> PmxSkeleton:
@@ -226,3 +240,177 @@ def test_duplicate_bone_track_blocks_only_affected_pose() -> None:
     good = result.bone(2).model_transform
     assert good is not None
     assert good.translation == (0, 1, 0)
+
+
+def test_cp932_alias_bytes_are_reported_and_block_binding() -> None:
+    empty = VmdDocument.empty().source_bytes
+    name = "\u222a"
+    first = VmdFrameCodec.encode_bone(VmdBoneKey(name, 0))
+    second = VmdFrameCodec.encode_bone(VmdBoneKey(name, 1))
+    original = bytes.fromhex("81be").ljust(15, b"\0")
+    alias = bytes.fromhex("879c").ljust(15, b"\0")
+    doc = VmdDocument.from_bytes(
+        empty[:50]
+        + (2).to_bytes(4, "little")
+        + original
+        + first[15:]
+        + alias
+        + second[15:]
+        + empty[54:]
+    )
+    model = PmxModel()
+    model.bones = [PmxBone(name)]
+    skeleton = PmxSkeleton.compile(model)
+    binding = VmdPoseBinding.bind(skeleton, doc)
+    (track,) = binding.report.tracks
+    assert track.raw_name_fields == (original, alias)
+    assert track.candidate_indices == (0,)
+    assert track.target_index is None
+    assert track.reason == "name_encoding_conflict"
+    assert (
+        PmxPoseEvaluator(skeleton).evaluate(binding.sample(0)).bone(0).status
+        == "unavailable"
+    )
+
+
+def test_repeat_ik_frame_leaves_unrelated_chain_available() -> None:
+    model = PmxModel()
+    for suffix in ("a", "b"):
+        offset = len(model.bones)
+        model.bones.extend(
+            (
+                PmxBone(f"link_{suffix}"),
+                PmxBone(f"tip_{suffix}", parent_index=offset, position=[1, 0, 0]),
+                PmxBone(
+                    f"ik_{suffix}",
+                    bone_flags=BoneFlags(ik=True),
+                    position=[0, 1, 0],
+                    ik_target_index=offset + 1,
+                    ik_loop_count=10,
+                    ik_angle_limit=0.5,
+                    ik_links=[PmxBoneIkLink(offset)],
+                ),
+            )
+        )
+    empty = VmdDocument.empty()
+    keys = (
+        VmdIkKey(3, 1, (VmdIkToggle("ik_a", 1), VmdIkToggle("ik_b", 1))),
+        VmdIkKey(3, 0, (VmdIkToggle("ik_a", 0),)),
+    )
+    offset = empty.tail_span[0] - 4
+    doc = VmdDocument.from_bytes(
+        empty.source_bytes[:offset]
+        + (2).to_bytes(4, "little")
+        + b"".join(VmdFrameCodec.encode_ik(key) for key in keys)
+    )
+    skeleton = PmxSkeleton.compile(model)
+    binding = VmdPoseBinding.bind(skeleton, doc)
+    pose = binding.sample(3)
+    assert binding.report.ik_tracks == {"ik_b": 5}
+    assert pose.display_enabled is None
+    assert {issue.code for issue in binding.report.diagnostics} == {
+        "duplicate_display_frame",
+        "duplicate_frame",
+    }
+    result = PmxPoseEvaluator(skeleton).evaluate(pose)
+    assert result.bone(1).status == "unavailable"
+    assert result.ik_results[1].converged
+    tip = result.bone(4).model_transform
+    assert tip is not None
+    assert tip.translation == pytest.approx((0, 1, 0), abs=1e-7)
+
+
+def test_same_frame_camera_aim_and_eye_edit_preserve_existing_tracks() -> None:
+    model = PmxModel()
+    model.bones = [
+        PmxBone("頭", position=[0, 3, 0]),
+        PmxBone("両目", parent_index=0, position=[0, 3, 0]),
+        PmxBone(
+            "左目",
+            parent_index=0,
+            position=[0.5, 3, 0],
+            bone_flags=BoneFlags(inherit_rot=True),
+            inherit_parent_index=1,
+            inherit_ratio=1.0,
+        ),
+        PmxBone(
+            "右目",
+            parent_index=0,
+            position=[-0.5, 3, 0],
+            bone_flags=BoneFlags(inherit_rot=True),
+            inherit_parent_index=1,
+            inherit_ratio=1.0,
+        ),
+    ]
+    model.morphs = [PmxMorph("あ")]
+    source = VmdDocument.from_bytes(
+        VmdDocument.empty()
+        .edit()
+        .replace_bone_frames(
+            (
+                VmdBoneKey("頭", 3, (1, 0, 0), (0, sin(0.1), 0, cos(0.1))),
+                VmdBoneKey("両目", 3, rotation_xyzw=(sin(0.1), 0, 0, cos(0.1))),
+                VmdBoneKey("右目", 3),
+            )
+        )
+        .replace_morph_frames((VmdMorphFrame("あ", 3, 0.75),))
+        .replace_camera_frames(
+            (
+                VmdCameraKey(
+                    3,
+                    -6,
+                    (1.2, 3.5, 0),
+                    (0, 0, 0),
+                    bytes((20, 107, 20, 107)) * 6,
+                    35,
+                    0,
+                ),
+            )
+        )
+        .plan()
+        .to_bytes()
+    )
+    skeleton = PmxSkeleton.compile(model)
+    evaluator = PmxPoseEvaluator(skeleton)
+    current = evaluator.evaluate(VmdPoseBinding.bind(skeleton, source).sample(3))
+    camera = VmdCameraSampler(source).sample(3)
+    assert camera is not None
+    aimer = PmxEyeAim(skeleton)
+    controller = MorphController.from_pmx(
+        model,
+        rig=MorphRigProfile(
+            head_bone="頭",
+            eye_bones=(EyeBoneBinding("左目", "left"), EyeBoneBinding("右目", "right")),
+            gaze_bones=("左目", "右目"),
+        ),
+    )
+    for index in (2, 3):
+        request = aimer.calculate(current, index, camera.position)
+        assert not request.limited
+        controller.eyes.set_rotation(request.bone_name, request.rotation_xyzw, frame=3)
+    plan = controller.plan(
+        source,
+        policy=MorphControlPolicy(
+            protected_bone_tracks=frozenset({"右目"}),
+            protected_morph_tracks=frozenset({"あ"}),
+        ),
+    ).require_edit_plan()
+    output = VmdDocument.from_bytes(plan.to_bytes())
+    assert source.read_bone_frames() == output.read_bone_frames()[:3]
+    assert [key.bone_name for key in output.read_bone_frames()[3:]] == ["左目"]
+    for section in set(VmdSection) - {VmdSection.BONE}:
+        assert source.read_section_bytes(section) == output.read_section_bytes(section)
+    final = evaluator.evaluate(VmdPoseBinding.bind(skeleton, output).sample(3))
+    assert final.bone(0) == current.bone(0)
+    assert final.bone(3) == current.bone(3)
+    eye = final.bone(2).model_transform
+    assert eye is not None
+    x, y, z = camera.position
+    a, b, c = eye.translation
+    expected = VmdRotation.unit_vector((x - a, y - b, z - c))
+    assert VmdRotation.rotate(eye.rotation, (0, 0, -1)) == pytest.approx(
+        expected, abs=1e-6
+    )
+    assert aimer.calculate(current, 2, (3, 30, 20)).limited
+    with pytest.raises(PmxKinematicsError, match="过于靠近"):
+        aimer.calculate(current, 2, eye.translation)

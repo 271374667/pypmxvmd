@@ -8,7 +8,7 @@ from dataclasses import astuple, dataclass, field
 from hashlib import sha256
 from heapq import heappop, heappush
 from json import dumps
-from math import isfinite
+from math import hypot, isfinite
 from types import MappingProxyType
 from typing import Self
 
@@ -25,6 +25,7 @@ from ..models.pmx import (
 from ..pmx.types import MorphType, RigidBodyPhysMode
 from ..vmd.vmd_frame_codec import Quaternion
 from ..vmd.vmd_rotation import VmdRotation
+from .pmx_kinematics_math import PmxKinematicsMath as Math
 
 Vec3 = tuple[float, float, float]
 
@@ -70,6 +71,29 @@ class PmxBoneSnapshot:
     ik_angle_limit: float | None
     ik_links: tuple[PmxIkLinkSnapshot, ...]
     tail: int | Vec3
+
+    def local_basis(self) -> tuple[Vec3, Vec3, Vec3] | None:
+        """返回 PMX 声明的正交本地 X、Y、Z 基底。
+
+        Note:
+            此基底用于调用方转换本地轴坐标。原生 VMD 动画增量无需此转换。
+
+        Raises:
+            PmxKinematicsError: 声明的轴为零或平行。
+        """
+        if self.local_axis_x is None or self.local_axis_z is None:
+            return None
+        x_len = hypot(*self.local_axis_x)
+        z_len = hypot(*self.local_axis_z)
+        if min(x_len, z_len) <= 1e-12:
+            raise PmxKinematicsError(f"bones[{self.index}] 的本地轴长度为零")
+        x = Math.scale(self.local_axis_x, 1 / x_len)
+        y = Math.cross(Math.scale(self.local_axis_z, 1 / z_len), x)
+        length = hypot(*y)
+        if length <= 1e-12:
+            raise PmxKinematicsError(f"bones[{self.index}] 的本地 X 与 Z 轴平行")
+        y = Math.scale(y, 1 / length)
+        return x, y, Math.cross(x, y)
 
 
 @dataclass(frozen=True, slots=True)
