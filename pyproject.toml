@@ -62,6 +62,9 @@ include = ["pypmxvmd*"]
 
 [tool.setuptools]
 include-package-data = false
+# setuptools 75 会在 Metadata-Version 2.2 中写入 License-File，PyPI 会以 400 拒绝；
+# 许可证仍由 classifier 声明，此处关闭自动附带。
+license-files = []
 
 [tool.setuptools.package-data]
 pypmxvmd = ["py.typed"]
