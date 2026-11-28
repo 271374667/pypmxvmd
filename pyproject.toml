@@ -144,6 +144,6 @@ markers = [
 ]
 
 [tool.cibuildwheel]
-build = "cp311-win_amd64"
+build = "cp311-win_amd64 cp312-win_amd64 cp313-win_amd64"
 skip = "*-win32"
 test-command = "python -c \"from pypmxvmd.common.io._fast_binary import FastBinaryReader; from pypmxvmd.common.parsers._fast_pmx import parse_pmx_cython; from pypmxvmd.common.parsers._fast_vmd import parse_vmd_cython\""

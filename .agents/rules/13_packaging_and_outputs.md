@@ -61,7 +61,27 @@ outputs/
 - **没有二进制依赖就不要创建 `bin/`** —— 根目录保持简洁。
 - `bin/` 下大文件（>100MB）按 `rules/08` §6 处理；是否进 Git 由许可证与体积决定，默认问用户。
 
-## 5. pypmxvmd 现状对照（版本 2.8.0；规范升级前基线 `487225c`）
+## 6. GitHub Release 发布要求
+
+GitHub Release 与 PyPI 共同构成对外发布面，面向公开用户，硬约束如下：
+
+- **标题与说明一律英文**：标题、正文、变更列表、安装命令全部使用英文；
+  **禁止**写中文，也**禁止**任何来源字段。中文说明只留在仓库内 `.agents/docs/`。
+- **必须附全部支持的 wheel 与 sdist**：
+  - wheel 矩阵由 `requires-python` 与 `[tool.cibuildwheel] build` 共同决定，
+    当前为 `cp311-win_amd64 cp312-win_amd64 cp313-win_amd64`（最低 3.11 来自
+    `requires-python = ">=3.11"`，低于 3.11 的 wheel 构建出来也无法安装，不得发布）；
+  - 必须逐一上传 `pypmxvmd-<版本>-<abi>-win_amd64.whl` 与 `pypmxvmd-<版本>.tar.gz`，
+    **禁止只传单一版本**（例如只有 cp311）；
+  - 历史 Release（如 v2.7.1）的资产清单只作参照，不得照抄已不被
+    `requires-python` 支持的版本（cp38/39/310）。
+- **创建与补传方式**：`gh release create <tag> --title <tag> --notes-file <英文说明>`；
+  补传资产用 `gh release upload <tag> <文件> --clobber`。`GITHUB_TOKEN` 失效时用
+  `env -u GITHUB_TOKEN gh ...` 走 keyring 凭据，不要为此回退到手改网页。
+- **发布后核对**：`gh release view <tag> --json assets` 的资产数量必须等于
+  wheel 版本数 + 1（sdist），并与 PyPI 同版本的文件清单一致。
+
+## 5. pypmxvmd 现状对照（版本 2.8.1；规范升级前基线 `487225c`）
 
 | 规则 | 现状 | 结论 |
 | --- | --- | --- |

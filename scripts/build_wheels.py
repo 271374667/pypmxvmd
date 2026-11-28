@@ -4,6 +4,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+# 发布矩阵与 pyproject.toml 的 requires-python >= 3.11 保持一致
+WHEEL_TARGETS = "cp311-win_amd64 cp312-win_amd64 cp313-win_amd64"
+
 
 def main() -> int:
     project_root = Path.cwd()
@@ -18,7 +21,7 @@ def main() -> int:
         os.environ["CIBW_ENVIRONMENT"] = f"{existing_cibw_env} {pip_cache_env}".strip()
 
     os.environ["CIBW_PLATFORM"] = "windows"
-    os.environ["CIBW_BUILD"] = "cp311-win_amd64"
+    os.environ["CIBW_BUILD"] = WHEEL_TARGETS
 
     cmd = [
         sys.executable,
