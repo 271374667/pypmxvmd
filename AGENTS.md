@@ -141,6 +141,8 @@ pypmxvmd/
     要显示在 GUI 标题栏 / CLI 输出里），且打包方式固化成用户可自行运行的脚本；
     `dist/`、`build/` 与一切正式输出收敛到根目录 `outputs/` 的子文件夹，
     **禁止**在 `outputs/` 根下直接放文件（见 `rules/13`）。
+    **版本号只通过 `scripts/change_version.py <版本>` 修改**（一次同步 pyproject、`__version__`、
+    uv.lock、README 徽章、公开文档与架构总览），**禁止**手工逐处替换。
 19. **交接优先**：用户表示「上下文过长 / 要开始新的对话」或类似意思时，**立即停下手上的任务**，
     先检查并更新架构总览，再写交接 checkpoint 到 `.agents/docs/checkpoint/` 并同步动态交接页（0001），
     再输出可复制的新对话启动提示词（流程与模板见 `rules/01` §7）；不许边继续干活边交接。
@@ -205,6 +207,7 @@ uv run ruff check . --fix        # lint + import 排序 + 自动修复
 uv run ty check pypmxvmd         # 类型检查
 python scripts/build_cython.py   # 编译 Cython 扩展
 python scripts/build_wheels.py   # 打包 cp311-win_amd64 wheel 到 outputs/01_dist/
+python scripts/change_version.py 2.8.1  # 统一改版本号；--check 校验各处是否一致
 python .agents/tools/taskmgr.py list         # 查看激活任务与队列
 python .agents/tools/newdoc.py --root . check # 校验文档编号、链接与任务索引
 # 提交时 .githooks/pre-commit 自动对暂存的 .py 跑 ruff check / format --check / ty check（缺工具时警告放行）

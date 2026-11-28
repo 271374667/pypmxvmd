@@ -45,7 +45,7 @@
 | `pypmxvmd/common/pmx/motion_diagnostics.py` | PMX + VMD 的根链、IK、显示与名称映射只读诊断 | `diagnose_pmx_motion` | 结构化诊断报告 | models、parsers | motion_repair、顶层 API |
 | `pypmxvmd/common/pmx/motion_repair.py` | 诊断后的候选、编辑、选择和受保护 apply | `propose_*` / `select_*` / `apply_*` | 可审计修复协议 | diagnostics、transaction、writer、validator | 顶层 API |
 | `pypmxvmd/common/pmx/material_compatibility.py` | 检测并拆分超过游戏渲染器局部索引上限的 Material 批次 | `detect_material_vertex_limit_issues`、`repair_material_vertex_limits` | 不可变诊断与受保护新路径修复结果 | models、parser、writer | 顶层 API、Rebuilder |
-| `scripts/` | Cython、wheel 与分发验证 | 三个构建脚本 | 可复现构建流程 | uv/setuptools/cibuildwheel | 开发者、CI |
+| `scripts/` | Cython、wheel、分发验证与版本号维护 | `build_cython.py`、`build_wheels.py`、`verify_wheel.py`、`change_version.py` | 可复现构建流程与单一版本入口 | uv/setuptools/cibuildwheel | 开发者、CI |
 | `.agents/tools/` | 编号/引用校验与 todo 任务调度 | `newdoc.py`、`taskmgr.py` | 文档检查、单一激活任务索引 | Python 标准库 | 项目协作流程 |
 | `.githooks/` | Git 提交前代码检查 | `pre-commit` | 对暂存 `.py` 跑 ruff + ty（缺工具放行） | uv、ruff、ty | 本地 Git 配置 |
 | `outputs/` | 分发物、构建中间物与正式运行输出 | `01_dist/`、`02_build/`、`03_运行输出/` | 被忽略的工程产物 | 构建/运行工具 | 开发者、CI |
@@ -156,6 +156,7 @@
 | 日期 | commit | 改了什么 |
 | --- | --- | --- |
 | 2026-11-28 | `36ad6cb` 后 | 版本号提升到 2.8.0，同步 `pyproject.toml`、运行时 `__version__`、AGENTS 速览与公开文档 |
+| 2026-11-28 | `77867ec` 后 | 新增 `scripts/change_version.py` 统一维护 8 处版本号声明，禁止手工逐处替换 |
 | 2026-11-28 | `1a877b1` 后 | 兼容旧式定宽 cp932 截断并保持相机透视语义及原始插值顺序 |
 | 2026-11-28 | `414a774` 后 | 新增 Morph 门面、三个分部位控制器及校准视线和共享写出 |
 | 2026-11-28 | `1756fb3` 后 | 新增轨道索引、选择、时间变换、重映射、合成和分段采样 |

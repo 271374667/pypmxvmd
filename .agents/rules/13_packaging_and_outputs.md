@@ -19,6 +19,11 @@
   集中放 `__version__` 等全局常量，避免版本号散落在多个文件里。
 - `__version__` 必须是**单一真源**：打包配置（pyproject / setup / 打包脚本）从它读取或同步；
   两处手写时必须有一致性检查，防止漂移。
+- **修改版本号必须走脚本**：`python scripts/change_version.py <版本>` 一次同步
+  `pyproject.toml`、`pypmxvmd/__init__.py`、`uv.lock`、`AGENTS.md`、`README.md`、
+  `docs/API.md`、`docs/API_CN.md` 与 `.agents/ARCHITECTURE.md`；`--check` 校验一致性，
+  `--dry-run` 先看计划，`--no-sync` 跳过 `uv sync`。**禁止手工逐处替换**——
+  脚本在声明缺失或匹配到多处时直接报错，不会静默漏改。
 - **版本号必须出现在软件里**，让用户看得到自己在用哪一版：
 
 | 形态 | 要求 |
@@ -56,11 +61,11 @@ outputs/
 - **没有二进制依赖就不要创建 `bin/`** —— 根目录保持简洁。
 - `bin/` 下大文件（>100MB）按 `rules/08` §6 处理；是否进 Git 由许可证与体积决定，默认问用户。
 
-## 5. pypmxvmd 现状对照（版本 2.7.1；规范升级前基线 `487225c`）
+## 5. pypmxvmd 现状对照（版本 2.8.0；规范升级前基线 `487225c`）
 
 | 规则 | 现状 | 结论 |
 | --- | --- | --- |
-| 版本常量 | `__version__ = "2.7.1"` 在 `pypmxvmd/__init__.py`；pyproject 同为 2.7.1（**两处手写**） | 可用但无独立常量模块，漂移靠人工同步 |
+| 版本常量 | `__version__` 在 `pypmxvmd/__init__.py`；pyproject、uv.lock 与文档由 `scripts/change_version.py` 一次同步 | ✓ 单一入口，`--check` 可校验漂移 |
 | 版本可见性 | 库形态：`__version__` 已导出（`__all__` 含它），`common/pmx/outfit.py` 内部使用 | ✓ 满足 |
 | 打包脚本 | `scripts/build_wheels.py`（cibuildwheel）、`build_cython.py`、`verify_wheel.py` | ✓ 已脚本化，用户可自行运行 |
 | 分发输出 | 本地 wheel 脚本和 CI 使用 `outputs/01_dist/`；验证脚本接收输出目录参数 | ✓ 分发物统一进入 outputs |
