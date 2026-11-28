@@ -2,7 +2,7 @@
 
 PyPMXVMD 是一个用于解析和修改 MikuMikuDance (MMD) 文件的 Python 库。
 
-**版本**: 2.8.0
+**版本**: 2.8.1
 **Python要求**: >= 3.11
 **加速**: 支持可选 Cython 快速解析与二进制 I/O，若不可用将自动回退到纯 Python 解析。
 
