@@ -143,6 +143,9 @@ pypmxvmd/
     **禁止**在 `outputs/` 根下直接放文件（见 `rules/13`）。
     **版本号只通过 `scripts/change_version.py <版本>` 修改**（一次同步 pyproject、`__version__`、
     uv.lock、README 徽章、公开文档与架构总览），**禁止**手工逐处替换。
+    **GitHub Release 必须附全部支持的 wheel 与 sdist**：矩阵由 `requires-python` 与
+    `[tool.cibuildwheel] build` 决定，**禁止只传单一版本**；Release 标题与说明一律英文
+    （见 `rules/13` §6）。
 19. **交接优先**：用户表示「上下文过长 / 要开始新的对话」或类似意思时，**立即停下手上的任务**，
     先检查并更新架构总览，再写交接 checkpoint 到 `.agents/docs/checkpoint/` 并同步动态交接页（0001），
     再输出可复制的新对话启动提示词（流程与模板见 `rules/01` §7）；不许边继续干活边交接。
