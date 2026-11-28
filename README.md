@@ -8,7 +8,7 @@ Python MikuMikuDance File Parser Library
 
 [![Python Version](https://img.shields.io/badge/python-3.11-blue.svg)](https://www.python.org/downloads/)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.7.1-orange.svg)](https://github.com/271374667/pypmxvmd)
+[![Version](https://img.shields.io/badge/version-2.8.0-orange.svg)](https://github.com/271374667/pypmxvmd)
 
 PyPMXVMD is a Python library for parsing and modifying MikuMikuDance (MMD) files, supporting the following formats:
 
