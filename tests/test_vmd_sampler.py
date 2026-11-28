@@ -1,6 +1,6 @@
 """验证分段采样的数值、帧号和离散状态。"""
 
-from math import sqrt
+from math import cos, pi, sin, sqrt
 
 import pytest
 
@@ -77,6 +77,48 @@ def test_resample_curves_and_discrete_flags() -> None:
     assert [frame.weight for frame in output.read_morph_frames()] == [0.25, 1]
     assert output.read_ik_frames()[1].toggles[0].enabled == 0
     assert document.source_bytes == initial
+
+
+@pytest.mark.parametrize("physics_markers", [None, b"\x63\x0f"])
+def test_consistent_curve_copies_with_optional_physics_markers(
+    physics_markers: bytes | None,
+) -> None:
+    """核对独立播放器复测用的曲线输入与两种端点策略。"""
+    linear = bytes((20,) * 8 + (107,) * 8)
+    points = bytes((0, 0, 0, 127, 0, 127, 0, 127, 127, 127, 127, 127, 0, 127, 127, 0))
+    # 第一组的 Z 和旋转首控制点可能被物理标志占用。
+    first = (
+        points if physics_markers is None else points[:2] + physics_markers + points[4:]
+    )
+    tail = points[1:] + b"\0" + points[2:] + b"\0\0" + points[3:] + b"\0\0\0"
+    start_block = (
+        linear + linear[1:] + b"\0" + linear[2:] + b"\0\0" + linear[3:] + b"\0\0\0"
+    )
+    source = (
+        VmdDocument.empty("Five Bones")
+        .edit()
+        .replace_bone_frames(
+            (
+                VmdBoneKey("Root", 0, interpolation=start_block),
+                VmdBoneKey("Root", 10, (8, 6, 4), (0, 0, 1, 0), first + tail),
+            )
+        )
+        .plan()
+        .to_bytes()
+    )
+    document = parse_vmd_document(source)
+    assert document.read_bone_frames()[1].interpolation == first + tail
+    left, right = (
+        VmdSampler(document, bone_curve=endpoint).sample(5, output_frame=5).bones[0]
+        for endpoint in ("left", "right")
+    )
+    assert left.position == pytest.approx((4, 3, 2))
+    assert left.rotation_xyzw == pytest.approx((0, 0, sqrt(0.5), sqrt(0.5)))
+    assert right.position == pytest.approx((1, 5.25, 2))
+    u = 1 - 0.5 ** (1 / 3)
+    theta = pi / 2 * (3 * (1 - u) ** 2 * u + u**3)
+    assert right.rotation_xyzw == pytest.approx((0, 0, sin(theta), cos(theta)))
+    assert document.source_bytes == source
 
 
 def test_sampler_duplicate_tracks_and_selection() -> None:
