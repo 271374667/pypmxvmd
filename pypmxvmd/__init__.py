@@ -51,6 +51,28 @@ from .common.expressions.pmx_expression_profile import (
 )
 from .common.expressions.tda_expression_profile import TdaExpressionProfile
 from .common.io.vmd_codec import VmdEncodingError, VmdFormatError
+from .common.kinematics import (
+    PmxBonePose,
+    PmxBoneSnapshot,
+    PmxDependencyReport,
+    PmxIkLinkSnapshot,
+    PmxIkResult,
+    PmxKinematicsError,
+    PmxMorphDependencies,
+    PmxMorphDependencyReport,
+    PmxMorphPath,
+    PmxPoseDiagnostic,
+    PmxPoseEvaluator,
+    PmxPoseInput,
+    PmxPoseOptions,
+    PmxPoseResult,
+    PmxSkeleton,
+    PmxTransform,
+    VmdBindingDiagnostic,
+    VmdBindingReport,
+    VmdPoseBinding,
+    VmdPoseBindingOptions,
+)
 from .common.models.pmx import PmxModel
 
 # 导入模型用于类型提示
@@ -899,6 +921,26 @@ __all__ = [
     "__version__",
     "__author__",
     "__description__",
+    "PmxBonePose",
+    "PmxBoneSnapshot",
+    "PmxDependencyReport",
+    "PmxIkLinkSnapshot",
+    "PmxIkResult",
+    "PmxKinematicsError",
+    "PmxMorphDependencies",
+    "PmxMorphDependencyReport",
+    "PmxMorphPath",
+    "PmxPoseDiagnostic",
+    "PmxPoseEvaluator",
+    "PmxPoseInput",
+    "PmxPoseOptions",
+    "PmxPoseResult",
+    "PmxSkeleton",
+    "PmxTransform",
+    "VmdBindingDiagnostic",
+    "VmdBindingReport",
+    "VmdPoseBinding",
+    "VmdPoseBindingOptions",
     # 二进制文件函数
     "load_vmd",
     "save_vmd",

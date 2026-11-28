@@ -1,0 +1,480 @@
+"""验证合成 PMX 骨架快照、FK 和 VMD 采样边界。"""
+
+from math import cos, pi, sin, sqrt
+
+import pytest
+
+from pypmxvmd import (
+    PmxKinematicsError,
+    PmxPoseEvaluator,
+    PmxPoseInput,
+    PmxPoseOptions,
+    PmxSkeleton,
+    PmxTransform,
+    VmdPoseBinding,
+    VmdPoseBindingOptions,
+)
+from pypmxvmd.common.models.pmx import (
+    BoneFlags,
+    PmxBone,
+    PmxBoneIkLink,
+    PmxModel,
+    PmxMorph,
+    PmxMorphItemBone,
+    PmxMorphItemGroup,
+    PmxRigidBody,
+)
+from pypmxvmd.common.models.vmd import VmdMorphFrame
+from pypmxvmd.common.pmx.types import MorphType
+from pypmxvmd.common.vmd.vmd_document import VmdDocument
+from pypmxvmd.common.vmd.vmd_frame_codec import (
+    VmdBoneKey,
+    VmdIkKey,
+    VmdIkToggle,
+)
+from pypmxvmd.common.vmd.vmd_rotation import VmdRotation
+from pypmxvmd.common.vmd.vmd_sampler import VmdSampler
+
+
+def _model(*bones: PmxBone) -> PmxModel:
+    model = PmxModel()
+    model.bones = list(bones)
+    return model
+
+
+def test_fk_composes_noncommuting_rotations_and_translated_parent() -> None:
+    model = _model(
+        PmxBone("支点", position=[1.0, 2.0, 0.0]),
+        PmxBone("任意子骨", position=[2.0, 2.0, 0.0], parent_index=0),
+        PmxBone("末端", position=[2.0, 3.0, 0.0], parent_index=1),
+    )
+    skeleton = PmxSkeleton.compile(model)
+    evaluator = PmxPoseEvaluator(skeleton)
+    root_rotation = (0.0, 0.0, sqrt(0.5), sqrt(0.5))
+    child_rotation = (sqrt(0.5), 0.0, 0.0, sqrt(0.5))
+    pose = PmxPoseInput(
+        bone_deltas={
+            0: PmxTransform((3.0, 0.0, 0.0), root_rotation),
+            1: PmxTransform((0.0, 2.0, 0.0), child_rotation),
+        }
+    )
+
+    result = evaluator.evaluate(pose)
+
+    root, child, tip = (result.bone(i).model_transform for i in range(3))
+    assert root is not None
+    assert child is not None
+    assert tip is not None
+    assert root.translation == pytest.approx((4.0, 2.0, 0.0))
+    assert child.translation == pytest.approx((2.0, 3.0, 0.0))
+    assert child.rotation == pytest.approx((0.5, 0.5, 0.5, 0.5))
+    assert tip.translation == pytest.approx((2.0, 3.0, 1.0))
+
+
+def test_fk_supports_multiple_roots_scene_transform_and_index_closure() -> None:
+    skeleton = PmxSkeleton.compile(
+        _model(
+            PmxBone("root-a", position=[1.0, 0.0, 0.0]),
+            PmxBone("child", position=[2.0, 0.0, 0.0], parent_index=0),
+            PmxBone("root-b", position=[0.0, 5.0, 0.0]),
+        )
+    )
+    evaluator = PmxPoseEvaluator(skeleton)
+    all_bones = evaluator.evaluate(PmxPoseInput())
+    only_child = evaluator.evaluate(
+        PmxPoseInput(),
+        bone_indices=(1,),
+        options=PmxPoseOptions(
+            scene_root=PmxTransform((10.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0))
+        ),
+    )
+
+    model_pose = all_bones.bone(1).model_transform
+    assert model_pose is not None
+    assert model_pose.translation == (2.0, 0.0, 0.0)
+    assert tuple(only_child.bones) == (1,)
+    assert only_child.dependencies.required == (0, 1)
+    assert only_child.bone(1).model_transform == all_bones.bone(1).model_transform
+    scene_pose = only_child.bone(1).scene_transform
+    assert scene_pose is not None
+    assert scene_pose.translation == (12.0, 0.0, 0.0)
+    assert evaluator.evaluate(PmxPoseInput(), bone_indices=()).bones == {}
+
+
+def test_compiled_skeleton_is_a_snapshot_and_random_access_is_repeatable() -> None:
+    model = _model(
+        PmxBone("root", position=[0.0, 0.0, 0.0]),
+        PmxBone("child", position=[0.0, 1.0, 0.0], parent_index=0),
+    )
+    skeleton = PmxSkeleton.compile(model)
+    model.bones[0].position[0] = 20.0
+    evaluator = PmxPoseEvaluator(skeleton)
+    pose = PmxPoseInput(bone_deltas={0: PmxTransform(rotation=(0.0, 0.0, 0.0, 2.0))})
+
+    first = evaluator.evaluate(pose)
+    evaluator.evaluate(PmxPoseInput(bone_deltas={0: PmxTransform((8.0, 0.0, 0.0))}))
+    second = evaluator.evaluate(pose)
+
+    assert skeleton.bones[0].position == (0.0, 0.0, 0.0)
+    assert first == second
+    child = first.bone(1).model_transform
+    assert child is not None
+    assert child.translation == pytest.approx((0.0, 1.0, 0.0))
+
+
+@pytest.mark.parametrize(
+    ("bones", "message"),
+    [
+        ((PmxBone("bad", parent_index=3),), "parent_index"),
+        (
+            (
+                PmxBone("a", parent_index=1),
+                PmxBone("b", parent_index=0),
+            ),
+            "循环",
+        ),
+    ],
+)
+def test_compile_rejects_invalid_parent_indices_and_cycles(
+    bones: tuple[PmxBone, ...], message: str
+) -> None:
+    with pytest.raises(PmxKinematicsError, match=message):
+        PmxSkeleton.compile(_model(*bones))
+
+
+def test_evaluator_rejects_wrong_snapshot_and_unrequested_bone_lookup() -> None:
+    skeleton = PmxSkeleton.compile(_model(PmxBone("root")))
+    evaluator = PmxPoseEvaluator(skeleton)
+
+    with pytest.raises(PmxKinematicsError, match="不同的 PMX 骨架"):
+        evaluator.evaluate(PmxPoseInput(skeleton_fingerprint="different"))
+    with pytest.raises(KeyError, match="不在本次姿态结果"):
+        evaluator.evaluate(PmxPoseInput(), bone_indices=()).bone(0)
+
+
+def test_vmd_sampler_locks_first_ik_key_and_chain_toggle_semantics() -> None:
+    data = (
+        VmdDocument.empty("model")
+        .edit()
+        .replace_ik_frames(
+            (
+                VmdIkKey(10, 0, (VmdIkToggle("chain-a", 0),)),
+                VmdIkKey(
+                    20,
+                    1,
+                    (VmdIkToggle("chain-a", 1), VmdIkToggle("chain-b", 0)),
+                ),
+            )
+        )
+        .plan()
+        .to_bytes()
+    )
+    document = VmdDocument.from_bytes(data)
+    sampler = VmdSampler(document)
+
+    before = sampler.sample(5.5, output_frame=0).ik
+    at_first = sampler.sample(10, output_frame=1).ik
+    between = sampler.sample(15.5, output_frame=2).ik
+    after = sampler.sample(20, output_frame=3).ik
+
+    assert before == VmdIkKey(0, 0, ())
+    assert at_first == VmdIkKey(1, 0, (VmdIkToggle("chain-a", 0),))
+    assert between == VmdIkKey(2, 0, (VmdIkToggle("chain-a", 0),))
+    assert after == VmdIkKey(
+        3, 1, (VmdIkToggle("chain-a", 1), VmdIkToggle("chain-b", 0))
+    )
+
+
+def test_rotation_slerp_treats_opposite_quaternion_hemispheres_equally() -> None:
+    rotation = (0.0, sqrt(0.5), 0.0, sqrt(0.5))
+    opposite = (0.0, -rotation[1], 0.0, -rotation[3])
+
+    halfway = VmdRotation.slerp(rotation, opposite, 0.5)
+
+    assert abs(
+        sum(left * right for left, right in zip(rotation, halfway, strict=True))
+    ) == pytest.approx(1.0)
+
+
+def test_vmd_binding_connects_bone_morph_and_ik_tracks_to_pose_input() -> None:
+    model = _model(
+        PmxBone("根", position=[0.0, 0.0, 0.0]),
+        PmxBone("指先", position=[0.0, 1.0, 0.0], parent_index=0),
+        PmxBone(
+            "足IK",
+            bone_flags=BoneFlags(ik=True),
+            ik_target_index=1,
+            ik_loop_count=4,
+            ik_angle_limit=0.5,
+        ),
+    )
+    model.morphs = [
+        PmxMorph(
+            "笑顔",
+            morph_type=MorphType.BONE,
+            items=[PmxMorphItemBone(1, [0.0, 0.25, 0.0])],
+        )
+    ]
+    data = (
+        VmdDocument.empty("model")
+        .edit()
+        .replace_bone_frames((VmdBoneKey("根", 0, (1.0, 0.0, 0.0)),))
+        .replace_morph_frames((VmdMorphFrame("笑顔", 0, 0.75),))
+        .replace_ik_frames((VmdIkKey(0, 0, (VmdIkToggle("足IK", 0),)),))
+        .plan()
+        .to_bytes()
+    )
+    document = VmdDocument.from_bytes(data)
+    skeleton = PmxSkeleton.compile(model)
+
+    binding = VmdPoseBinding.bind(skeleton, document)
+    pose = binding.sample(0)
+
+    assert binding.report.bone_tracks == {"根": 0}
+    assert binding.report.morph_tracks == {"笑顔": 0}
+    assert binding.report.ik_tracks == {"足IK": 2}
+    assert pose.skeleton_fingerprint == skeleton.fingerprint
+    assert pose.source_sha256 == document.source_sha256
+    assert pose.bone_deltas[0].translation == (1.0, 0.0, 0.0)
+    assert pose.morph_weights == {0: 0.75}
+    assert pose.ik_enabled == {2: False}
+    assert pose.display_enabled is False
+
+
+def test_vmd_binding_reports_ambiguous_names_and_allows_explicit_mapping() -> None:
+    skeleton = PmxSkeleton.compile(
+        _model(PmxBone("同名"), PmxBone("同名", position=[0.0, 2.0, 0.0]))
+    )
+    data = (
+        VmdDocument.empty("model")
+        .edit()
+        .replace_bone_frames((VmdBoneKey("同名", 0),))
+        .plan()
+        .to_bytes()
+    )
+    document = VmdDocument.from_bytes(data)
+
+    unresolved = VmdPoseBinding.bind(skeleton, document)
+    resolved = VmdPoseBinding.bind(
+        skeleton,
+        document,
+        options=VmdPoseBindingOptions(bone_tracks={"同名": 1}),
+    )
+
+    assert unresolved.report.bone_tracks == {}
+    assert unresolved.report.unbound_bones == ("同名",)
+    assert any(item.code == "ambiguous_name" for item in unresolved.report.diagnostics)
+    assert resolved.report.bone_tracks == {"同名": 1}
+    assert resolved.sample(0).bone_deltas.keys() == {1}
+
+
+def _ik_model(
+    goal: list[float],
+    links: list[PmxBoneIkLink],
+    *,
+    steps: int = 40,
+    angle: float = 0.25,
+) -> PmxModel:
+    return _model(
+        PmxBone("关节"),
+        PmxBone("末端", position=[1.0, 0.0, 0.0], parent_index=0),
+        PmxBone(
+            "控制",
+            position=goal,
+            bone_flags=BoneFlags(ik=True),
+            ik_target_index=1,
+            ik_loop_count=steps,
+            ik_angle_limit=angle,
+            ik_links=links,
+        ),
+        PmxBone(
+            "付与",
+            bone_flags=BoneFlags(inherit_rot=True, inherit_local=True),
+            inherit_parent_index=0,
+            inherit_ratio=1.0,
+        ),
+        PmxBone("独立", position=[4.0, 5.0, 6.0]),
+    )
+
+
+@pytest.mark.parametrize(
+    ("goal", "expected", "residual"),
+    [
+        ([0, 1, 0], (0, 1, 0), 0),
+        ([-1, 0, 0], (-1, 0, 0), 0),
+        ([0, 3, 0], (0, 1, 0), 2),
+        ([0, 0, 0], (1, 0, 0), 1),
+    ],
+)
+def test_ccd_convergence_unreachable_and_degenerate_goal(
+    goal: list[float],
+    expected: tuple[float, float, float],
+    residual: float,
+) -> None:
+    evaluator = PmxPoseEvaluator(
+        PmxSkeleton.compile(_ik_model(goal, [PmxBoneIkLink(0)]))
+    )
+    pose = PmxPoseInput(ik_enabled={2: True})
+    partial = evaluator.evaluate(pose, bone_indices=(1, 3))
+    all_bones = evaluator.evaluate(pose)
+    tip = partial.bone(1).model_transform
+    assert tip is not None
+    assert tip.translation == pytest.approx(expected, abs=1e-7)
+    receipt = partial.ik_results[0]
+    assert receipt.final_residual == pytest.approx(residual, abs=1e-7)
+    assert receipt.converged is (residual == 0)
+    assert receipt.affected_bones == (0, 1, 3)
+    assert partial.bone(1) == all_bones.bone(1)
+    assert partial.bone(3) == all_bones.bone(3)
+    assert all_bones.bone(3).local_transform == all_bones.bone(0).local_transform
+    disabled = evaluator.evaluate(PmxPoseInput())
+    assert disabled.ik_results[0].stop_reason == "disabled"
+    disabled_tip = disabled.bone(1).model_transform
+    assert disabled_tip is not None
+    assert disabled_tip.translation == (1, 0, 0)
+    assert evaluator.evaluate(pose) == all_bones
+
+
+def test_ccd_respects_step_and_locked_nonzero_hinge_axis() -> None:
+    locked = pi / 3
+    link = PmxBoneIkLink(0, [locked, 0, 0], [locked, 0, pi / 3])
+    skeleton = PmxSkeleton.compile(_ik_model([0, 1, 0], [link], steps=1, angle=0.2))
+    evaluator = PmxPoseEvaluator(skeleton)
+    result = evaluator.evaluate(PmxPoseInput(ik_enabled={2: True}))
+    root = result.bone(0).model_transform
+    tip = result.bone(1).model_transform
+    assert root is not None
+    assert tip is not None
+    assert tip.translation == pytest.approx((cos(0.2), sin(0.2), 0))
+    assert VmdRotation.rotate(root.rotation, (0, 1, 0))[2] == pytest.approx(sin(locked))
+    assert result.ik_results[0].iterations == 1
+    assert result.ik_results[0].stop_reason == "iteration_limit"
+
+
+def test_ccd_overlapping_chains_follow_deformation_layers() -> None:
+    model = _ik_model([0, 1, 0], [PmxBoneIkLink(0)])
+    model.bones[2].deform_layer = 2
+    model.bones.append(
+        PmxBone(
+            "较早控制",
+            position=[0, -1, 0],
+            bone_flags=BoneFlags(ik=True),
+            ik_target_index=1,
+            ik_loop_count=30,
+            ik_angle_limit=0.35,
+            ik_links=[PmxBoneIkLink(0)],
+        )
+    )
+    evaluator = PmxPoseEvaluator(PmxSkeleton.compile(model))
+    result = evaluator.evaluate(
+        PmxPoseInput(ik_enabled={2: True, 5: True}), bone_indices=(1,)
+    )
+    tip = result.bone(1).model_transform
+    assert tip is not None
+    assert tip.translation == pytest.approx((0, 1, 0), abs=1e-7)
+    assert [item.controller_index for item in result.ik_results] == [5, 2]
+    assert all(item.converged for item in result.ik_results)
+
+
+def test_fk_combines_group_morph_and_append_in_source_index_order() -> None:
+    qz = sqrt(0.5)
+    model = _model(
+        PmxBone("根"),
+        PmxBone("局部", position=[1, 0, 0], parent_index=0),
+        PmxBone(
+            "全局付与",
+            bone_flags=BoneFlags(inherit_trans=True, inherit_rot=True),
+            inherit_parent_index=1,
+            inherit_ratio=1.0,
+        ),
+        PmxBone(
+            "局部付与",
+            bone_flags=BoneFlags(
+                inherit_trans=True, inherit_rot=True, inherit_local=True
+            ),
+            inherit_parent_index=1,
+            inherit_ratio=-2.0,
+        ),
+    )
+    model.morphs = [
+        PmxMorph(
+            "旋转X",
+            morph_type=MorphType.BONE,
+            items=[PmxMorphItemBone(1, [0, 0, 2], [qz, 0, 0, qz])],
+        ),
+        PmxMorph(
+            "旋转Y",
+            morph_type=MorphType.BONE,
+            items=[PmxMorphItemBone(1, [0, 1, 0], [0, qz, 0, qz])],
+        ),
+        PmxMorph(
+            "组",
+            morph_type=MorphType.GROUP,
+            items=[PmxMorphItemGroup(1, 1), PmxMorphItemGroup(0, 0.5)],
+        ),
+    ]
+    skeleton = PmxSkeleton.compile(model)
+    result = PmxPoseEvaluator(skeleton).evaluate(
+        PmxPoseInput(
+            bone_deltas={0: PmxTransform(rotation=(0, 0, qz, qz))},
+            morph_weights={2: 1},
+        )
+    )
+    child = result.bone(1).local_transform
+    global_append = result.bone(2).local_transform
+    local_append = result.bone(3).local_transform
+    assert child is not None
+    assert global_append is not None
+    assert local_append is not None
+    assert child.rotation == pytest.approx(
+        (sin(pi / 8) * qz, cos(pi / 8) * qz, sin(pi / 8) * qz, cos(pi / 8) * qz)
+    )
+    assert child.translation == (1, 1, 1)
+    assert global_append.translation == pytest.approx((-2, 1, 1))
+    assert local_append.translation == (0, -2, -2)
+
+
+def test_external_and_physics_inputs_propagate_only_to_dependents() -> None:
+    model = _model(
+        PmxBone(
+            "外部",
+            bone_flags=BoneFlags(has_external_parent=True),
+            external_parent_index=12345,
+        ),
+        PmxBone("物理", parent_index=0, position=[0, 1, 0]),
+        PmxBone(
+            "后置",
+            parent_index=1,
+            position=[0, 2, 0],
+            bone_flags=BoneFlags(deform_after_phys=True),
+        ),
+        PmxBone("独立"),
+    )
+    model.rigidbodies = [PmxRigidBody(bone_index=1)]
+    evaluator = PmxPoseEvaluator(PmxSkeleton.compile(model))
+    missing = evaluator.evaluate(PmxPoseInput())
+    assert missing.bone(2).status == "unavailable"
+    assert (0, 1, 2) in {issue.bone_path for issue in missing.bone(2).diagnostics}
+    assert missing.bone(3).status == "available"
+    external = {12345: PmxTransform((5, 0, 0))}
+    physics_missing = evaluator.evaluate(
+        PmxPoseInput(),
+        options=PmxPoseOptions(
+            phase="after_physics",
+            external_parents=external,
+        ),
+    )
+    assert [issue.code for issue in physics_missing.bone(2).diagnostics] == [
+        "physics_transform_required"
+    ]
+    supplied = evaluator.evaluate(
+        PmxPoseInput(),
+        options=PmxPoseOptions(
+            phase="after_physics",
+            external_parents=external,
+            physics_transforms={1: PmxTransform((6, 2, 0))},
+        ),
+    )
+    tip = supplied.bone(2).model_transform
+    assert tip is not None
+    assert tip.translation == (6, 3, 0)

@@ -1,0 +1,559 @@
+"""按索引计算 PMX 骨骼的局部、模型和场景空间姿态。"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field, replace
+from math import hypot, isfinite
+from types import MappingProxyType
+from typing import Literal
+
+from ..pmx.types import MorphType
+from ..vmd.vmd_frame_codec import Quaternion, Vec3
+from ..vmd.vmd_rotation import VmdRotation
+from .pmx_ik_solver import PmxIkResult, PmxIkSolver
+from .pmx_kinematics_math import PmxKinematicsMath as Math
+from .pmx_morph_dependencies import PmxMorphDependencies
+from .pmx_skeleton import (
+    PmxBoneSnapshot,
+    PmxDependencyReport,
+    PmxKinematicsError,
+    PmxSkeleton,
+)
+
+_IDENTITY: Quaternion = (0.0, 0.0, 0.0, 1.0)
+
+
+@dataclass(frozen=True, slots=True)
+class PmxTransform:
+    """保存 PMX 原生坐标中的平移与 xyzw 旋转。"""
+
+    translation: Vec3 = (0.0, 0.0, 0.0)
+    rotation: Quaternion = (0.0, 0.0, 0.0, 1.0)
+
+    def __post_init__(self) -> None:
+        """校验向量并把旋转规范化为单位四元数。"""
+        if len(self.translation) != 3 or any(
+            type(value) not in (int, float) or not isfinite(value)
+            for value in self.translation
+        ):
+            raise PmxKinematicsError("变换平移必须是三个有限数值")
+        if len(self.rotation) != 4:
+            raise PmxKinematicsError("变换旋转必须是 xyzw 四元数")
+        try:
+            normalized = VmdRotation.unit(self.rotation)
+        except (TypeError, ValueError) as exc:
+            raise PmxKinematicsError(f"变换旋转无效: {exc}") from exc
+        object.__setattr__(
+            self, "translation", tuple(float(x) for x in self.translation)
+        )
+        object.__setattr__(self, "rotation", normalized)
+
+
+@dataclass(frozen=True, slots=True)
+class PmxPoseInput:
+    """封存一个时点的 Bone 增量、Morph 权重和 IK 显式开关。"""
+
+    bone_deltas: Mapping[int, PmxTransform] = field(default_factory=dict)
+    morph_weights: Mapping[int, float] = field(default_factory=dict)
+    ik_enabled: Mapping[int, bool] = field(default_factory=dict)
+    skeleton_fingerprint: str | None = None
+    source_sha256: str | None = None
+    display_enabled: bool | None = None
+    ik_sources: Mapping[int, str] = field(default_factory=dict, kw_only=True)
+
+    def __post_init__(self) -> None:
+        """复制并验证输入映射以避免调用方后续修改姿态。"""
+        bones: dict[int, PmxTransform] = {}
+        for index, transform in self.bone_deltas.items():
+            if (
+                type(index) is not int
+                or index < 0
+                or not isinstance(transform, PmxTransform)
+            ):
+                raise PmxKinematicsError(f"Bone 姿态输入无效: {index!r}")
+            bones[index] = transform
+        morphs: dict[int, float] = {}
+        for index, weight in self.morph_weights.items():
+            if (
+                type(index) is not int
+                or index < 0
+                or type(weight) not in (int, float)
+                or not isfinite(weight)
+            ):
+                raise PmxKinematicsError(f"Morph 姿态输入无效: {index!r}={weight!r}")
+            morphs[index] = float(weight)
+        ik: dict[int, bool] = {}
+        for index, enabled in self.ik_enabled.items():
+            if type(index) is not int or index < 0 or type(enabled) is not bool:
+                raise PmxKinematicsError(f"IK 姿态输入无效: {index!r}={enabled!r}")
+            ik[index] = enabled
+        object.__setattr__(self, "bone_deltas", MappingProxyType(bones))
+        object.__setattr__(self, "morph_weights", MappingProxyType(morphs))
+        object.__setattr__(self, "ik_enabled", MappingProxyType(ik))
+        if self.display_enabled is not None and type(self.display_enabled) is not bool:
+            raise PmxKinematicsError("display_enabled 必须是 bool 或 None")
+        sources = dict(self.ik_sources)
+        if any(
+            index not in ik or not isinstance(source, str)
+            for index, source in sources.items()
+        ):
+            raise PmxKinematicsError("IK 开关来源需要对应的布尔状态")
+        object.__setattr__(self, "ik_sources", MappingProxyType(sources))
+
+
+@dataclass(frozen=True, slots=True)
+class PmxPoseOptions:
+    """声明姿态求值阶段及可选模型到场景空间的变换。"""
+
+    phase: Literal["before_physics", "after_physics"] = "before_physics"
+    scene_root: PmxTransform | None = None
+    external_parents: Mapping[int, PmxTransform] = field(default_factory=dict)
+    physics_transforms: Mapping[int, PmxTransform] = field(default_factory=dict)
+    ik_tolerance: float = 1e-7
+
+    def __post_init__(self) -> None:
+        """验证阶段和场景变换类型。"""
+        if self.phase not in ("before_physics", "after_physics"):
+            raise PmxKinematicsError(f"姿态求值阶段无效: {self.phase!r}")
+        if self.scene_root is not None and not isinstance(
+            self.scene_root, PmxTransform
+        ):
+            raise PmxKinematicsError("scene_root 必须是 PmxTransform")
+        external = MappingProxyType(dict(self.external_parents))
+        physics = MappingProxyType(dict(self.physics_transforms))
+        for transforms in (external, physics):
+            if any(
+                type(index) is not int or not isinstance(transform, PmxTransform)
+                for index, transform in transforms.items()
+            ):
+                raise PmxKinematicsError("外部与物理变换需要整数索引与 PmxTransform")
+        object.__setattr__(self, "external_parents", external)
+        object.__setattr__(self, "physics_transforms", physics)
+        if (
+            type(self.ik_tolerance) not in (int, float)
+            or not isfinite(self.ik_tolerance)
+            or self.ik_tolerance <= 0
+        ):
+            raise PmxKinematicsError("ik_tolerance 必须是有限正值")
+
+
+@dataclass(frozen=True, slots=True)
+class PmxPoseDiagnostic:
+    """标出姿态不可用的原因及其依赖路径。"""
+
+    code: str
+    bone_path: tuple[int, ...]
+    morph_path: tuple[int, ...] = ()
+    ik_controller: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PmxBonePose:
+    """保存单骨骼的输入、有效局部变换和空间姿态。"""
+
+    index: int
+    rest_offset: Vec3
+    animation_delta: PmxTransform
+    local_transform: PmxTransform | None
+    model_transform: PmxTransform | None
+    scene_transform: PmxTransform | None
+    status: Literal["available", "approximate", "unavailable"]
+    diagnostics: tuple[PmxPoseDiagnostic, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class PmxPoseResult:
+    """保存指定骨骼的姿态及本次依赖闭包。"""
+
+    skeleton_fingerprint: str
+    phase: Literal["before_physics", "after_physics"]
+    bones: Mapping[int, PmxBonePose]
+    dependencies: PmxDependencyReport
+    ik_results: tuple[PmxIkResult, ...] = ()
+    display_enabled: bool | None = None
+
+    def __post_init__(self) -> None:
+        """封存求值结果映射。"""
+        object.__setattr__(self, "bones", MappingProxyType(dict(self.bones)))
+
+    def bone(self, index: int) -> PmxBonePose:
+        """返回本次已请求的骨骼结果。"""
+        try:
+            return self.bones[index]
+        except KeyError as exc:
+            raise KeyError(f"骨骼 {index} 不在本次姿态结果中") from exc
+
+
+class PmxPoseEvaluator:
+    """使用编译骨架和单帧输入求值 FK、变形和受限 IK。"""
+
+    def __init__(self, skeleton: PmxSkeleton) -> None:
+        """创建绑定到不可变骨架快照的可复用求值器。"""
+        self._skeleton = skeleton
+
+    def evaluate(
+        self,
+        pose: PmxPoseInput,
+        *,
+        bone_indices: Iterable[int] | None = None,
+        options: PmxPoseOptions | None = None,
+    ) -> PmxPoseResult:
+        """计算全骨架或指定索引的静止或动画姿态。
+
+        Args:
+            pose: 按 PMX 原始索引提供的单帧姿态输入。
+            bone_indices: 要返回的索引, None 表示全部, 空集合表示不返回骨骼。
+            options: 求值阶段及可选场景根变换。
+
+        Returns:
+            包含指定骨骼姿态和依赖闭包的不可变结果。
+
+        Raises:
+            PmxKinematicsError: 输入绑定到其他骨架或索引超出当前骨架。
+        """
+        if pose.skeleton_fingerprint not in (None, self._skeleton.fingerprint):
+            raise PmxKinematicsError("姿态输入绑定到不同的 PMX 骨架快照")
+        self._validate_pose_indices(pose)
+        settings = options or PmxPoseOptions()
+        requested = (
+            tuple(range(len(self._skeleton.bones)))
+            if bone_indices is None
+            else tuple(dict.fromkeys(bone_indices))
+        )
+        dependencies = self._skeleton.dependencies(requested)
+        for index in settings.physics_transforms:
+            self._skeleton.bone(index)
+        frame = _PoseFrame(self._skeleton, pose, settings, dependencies)
+        ik_results = frame.compute()
+        return PmxPoseResult(
+            self._skeleton.fingerprint,
+            settings.phase,
+            {index: frame.bones[index] for index in requested},
+            dependencies,
+            ik_results,
+            pose.display_enabled,
+        )
+
+    def _validate_pose_indices(self, pose: PmxPoseInput) -> None:
+        for label, indices in (
+            ("Bone", pose.bone_deltas),
+            ("IK", pose.ik_enabled),
+        ):
+            limit = len(self._skeleton.bones)
+            for index in indices:
+                if index >= limit:
+                    raise PmxKinematicsError(f"{label} 姿态索引超出骨架: {index}")
+        for index in pose.morph_weights:
+            if index >= len(self._skeleton.morphs):
+                raise PmxKinematicsError(f"Morph 姿态索引超出骨架: {index}")
+        for index in pose.ik_enabled:
+            if self._skeleton.bones[index].ik_target_index is None:
+                raise PmxKinematicsError(f"IK 姿态索引不是控制骨: {index}")
+
+
+class _PoseFrame:
+    """保存单次求值的数据并在链接旋转后更新受影响节点。"""
+
+    def __init__(
+        self,
+        skeleton: PmxSkeleton,
+        pose: PmxPoseInput,
+        options: PmxPoseOptions,
+        dependencies: PmxDependencyReport,
+    ) -> None:
+        self.skeleton = skeleton
+        self.pose = pose
+        self.options = options
+        self.dependencies = dependencies
+        required = set(dependencies.required)
+        self.order = tuple(i for i in skeleton.topological_order if i in required)
+        self.bones: dict[int, PmxBonePose] = {}
+        self.local_ik: dict[int, Quaternion] = {}
+        self._diagnostics: dict[int, list[PmxPoseDiagnostic]] = {}
+        self._base = dict(pose.bone_deltas)
+        self._dirty: dict[int, tuple[int, ...]] = {}
+        self._identity = PmxTransform()
+        self._after_physics = False
+
+    def compute(self) -> tuple[PmxIkResult, ...]:
+        """执行 Morph、变形、物理前后的 IK 与外部姿态组合。"""
+        self._apply_morphs()
+        for index in self.order:
+            self._compute_bone(index)
+        solver = PmxIkSolver(
+            self.local_ik,
+            self._position,
+            self._local_rotation,
+            lambda index: self._parent(self.skeleton.bones[index]).rotation,
+            self._update,
+        )
+        results = [
+            self._solve(solver, index)
+            for index in self.dependencies.ik_controllers
+            if not self.skeleton.bones[index].deform_after_physics
+        ]
+        self._after_physics = self.options.phase == "after_physics"
+        if self._after_physics:
+            for index in self.order:
+                self._compute_bone(index)
+        results.extend(
+            self._solve(solver, index)
+            for index in self.dependencies.ik_controllers
+            if self.skeleton.bones[index].deform_after_physics
+        )
+        return tuple(results)
+
+    def _apply_morphs(self) -> None:
+        graph = PmxMorphDependencies(self.skeleton)
+        weights: dict[int, float] = {}
+        relevant = frozenset(self.dependencies.morph_indices)
+        for source, weight in sorted(self.pose.morph_weights.items()):
+            if not weight or source not in relevant:
+                continue
+            for path in graph.paths(source):
+                index = path.indices[-1]
+                morph = self.skeleton.morphs[index]
+                if path.issue is not None:
+                    if (
+                        self.options.phase == "before_physics"
+                        and path.issue == "impulse_morph"
+                    ):
+                        continue
+                    if path.weight != 0:
+                        for bone_index in graph.bone_targets(morph):
+                            self._mark(bone_index, path.issue, morph_path=path.indices)
+                    if path.issue == "morph_cycle":
+                        for node in graph.paths(index):
+                            for bone_index in graph.bone_targets(
+                                self.skeleton.morphs[node.indices[-1]]
+                            ):
+                                self._mark(
+                                    bone_index, path.issue, morph_path=path.indices
+                                )
+                    continue
+                if morph.morph_type is MorphType.BONE and path.weight is not None:
+                    weights[index] = weights.get(index, 0.0) + weight * path.weight
+        for index, weight in sorted(weights.items()):
+            for item in self.skeleton.morphs[index].items:
+                current = self._base.get(item.target_index, self._identity)
+                assert item.translation is not None
+                assert item.rotation is not None
+                self._base[item.target_index] = PmxTransform(
+                    Math.add(current.translation, Math.scale(item.translation, weight)),
+                    Math.multiply(
+                        current.rotation,
+                        VmdRotation.slerp(_IDENTITY, item.rotation, weight),
+                    ),
+                )
+
+    def _compute_bone(self, index: int) -> None:
+        bone = self.skeleton.bones[index]
+        delta = self.pose.bone_deltas.get(index, self._identity)
+        diagnostics = list(self._diagnostics.get(index, ()))
+        external = None
+        if bone.external_parent_index is not None:
+            external = self.options.external_parents.get(bone.external_parent_index)
+            if external is None:
+                diagnostics.append(
+                    PmxPoseDiagnostic("external_parent_transform_required", (index,))
+                )
+        if bone.deform_after_physics and not self._after_physics:
+            diagnostics.append(
+                PmxPoseDiagnostic("after_physics_bone_deferred", (index,))
+            )
+        physics = (
+            self.options.physics_transforms.get(index) if self._after_physics else None
+        )
+        if (
+            self._after_physics
+            and index in self.skeleton.physics_bones
+            and physics is None
+        ):
+            diagnostics.append(
+                PmxPoseDiagnostic("physics_transform_required", (index,))
+            )
+        for dependency in dict.fromkeys((bone.parent_index, bone.inherit_parent_index)):
+            if dependency is not None and dependency >= 0:
+                diagnostics.extend(
+                    replace(issue, bone_path=(*issue.bone_path, index))
+                    for issue in self.bones[dependency].diagnostics
+                )
+        if bone.fixed_axis is not None and hypot(*bone.fixed_axis) <= 1e-12:
+            diagnostics.append(PmxPoseDiagnostic("invalid_fixed_axis", (index,)))
+        if diagnostics:
+            self.bones[index] = PmxBonePose(
+                index,
+                bone.rest_offset,
+                delta,
+                None,
+                None,
+                None,
+                "unavailable",
+                tuple(dict.fromkeys(diagnostics)),
+            )
+            return
+        parent = self._parent(bone)
+        if external is not None:
+            parent = self._compose(external, parent)
+        base = self._base.get(index, self._identity)
+        translation = Math.add(bone.rest_offset, base.translation)
+        rotation = Math.multiply(self.local_ik.get(index, _IDENTITY), base.rotation)
+        if bone.inherit_parent_index is not None:
+            inherited_translation, inherited_rotation = self._append(bone, parent)
+            translation = Math.add(translation, inherited_translation)
+            rotation = Math.multiply(rotation, inherited_rotation)
+        if bone.fixed_axis is not None:
+            rotation = Math.fixed_axis(rotation, bone.fixed_axis)
+        local = PmxTransform(translation, rotation)
+        model = self._compose(parent, local) if physics is None else physics
+        if physics is not None:
+            inverse = VmdRotation.conjugate(parent.rotation)
+            local = PmxTransform(
+                Math.rotate(
+                    inverse, Math.subtract(model.translation, parent.translation)
+                ),
+                Math.multiply(inverse, model.rotation),
+            )
+        scene = self.options.scene_root
+        self.bones[index] = PmxBonePose(
+            index,
+            bone.rest_offset,
+            delta,
+            local,
+            model,
+            None if scene is None else self._compose(scene, model),
+            "available",
+        )
+
+    def _append(
+        self, bone: PmxBoneSnapshot, parent: PmxTransform
+    ) -> tuple[Vec3, Quaternion]:
+        source = bone.inherit_parent_index
+        assert source is not None
+        grant = self.bones[source]
+        if bone.inherit_local:
+            transform = grant.local_transform
+            assert transform is not None
+            displacement = Math.subtract(transform.translation, grant.rest_offset)
+            rotation = transform.rotation
+        else:
+            transform = grant.model_transform
+            assert transform is not None
+            inverse = VmdRotation.conjugate(parent.rotation)
+            rest = self.skeleton.bones[source].position
+            displacement = Math.rotate(
+                inverse, Math.subtract(transform.translation, rest)
+            )
+            rotation = Math.multiply(
+                Math.multiply(inverse, transform.rotation), parent.rotation
+            )
+        ratio = bone.inherit_ratio or 0.0
+        return (
+            Math.scale(displacement, ratio) if bone.inherit_trans else (0.0, 0.0, 0.0),
+            VmdRotation.slerp(_IDENTITY, rotation, ratio)
+            if bone.inherit_rot
+            else _IDENTITY,
+        )
+
+    def _solve(self, solver: PmxIkSolver, index: int) -> PmxIkResult:
+        chain = self.skeleton.bones[index]
+        target = chain.ik_target_index
+        assert target is not None
+        enabled = self.pose.ik_enabled.get(index, False)
+        source = self.pose.ik_sources.get(
+            index, "manual" if index in self.pose.ik_enabled else "manual_default"
+        )
+        affected = self.skeleton.ik_affected(index)
+        if not enabled:
+            reason = "disabled"
+        elif chain.deform_after_physics and not self._after_physics:
+            reason = "deferred"
+        elif not self._supported(chain, target, affected):
+            reason = "unsupported_chain"
+        elif any(
+            self.bones[item].model_transform is None
+            for item in (index, target, *(link.bone_index for link in chain.ik_links))
+        ):
+            reason = "unavailable_dependencies"
+        else:
+            return solver.solve(chain, affected, source, self.options.ik_tolerance)
+        if reason in ("unsupported_chain", "unavailable_dependencies"):
+            for link in chain.ik_links:
+                self._mark(link.bone_index, reason, ik_controller=index)
+                self._update(link.bone_index)
+        return PmxIkResult(
+            index, target, enabled, source, 0, None, None, None, reason, affected
+        )
+
+    def _supported(
+        self, chain: PmxBoneSnapshot, target: int, affected: tuple[int, ...]
+    ) -> bool:
+        ancestors: set[int] = set()
+        parent = self.skeleton.bones[target].parent_index
+        while parent >= 0:
+            ancestors.add(parent)
+            parent = self.skeleton.bones[parent].parent_index
+        return (
+            bool(chain.ik_links)
+            and chain.index not in affected
+            and all(
+                link.bone_index in ancestors
+                and self.skeleton.bones[link.bone_index].external_parent_index is None
+                and (
+                    not self._after_physics
+                    or link.bone_index not in self.options.physics_transforms
+                )
+                and (
+                    link.limit_min is None
+                    or self.skeleton.bones[link.bone_index].fixed_axis is None
+                )
+                for link in chain.ik_links
+            )
+        )
+
+    def _mark(
+        self,
+        index: int,
+        code: str,
+        *,
+        morph_path: tuple[int, ...] = (),
+        ik_controller: int | None = None,
+    ) -> None:
+        self._diagnostics.setdefault(index, []).append(
+            PmxPoseDiagnostic(code, (index,), morph_path, ik_controller)
+        )
+
+    def _update(self, index: int) -> None:
+        if index not in self._dirty:
+            downstream = self.skeleton.descendants(index)
+            self._dirty[index] = tuple(
+                item for item in self.order if item in downstream
+            )
+        for item in self._dirty[index]:
+            self._compute_bone(item)
+
+    def _parent(self, bone: PmxBoneSnapshot) -> PmxTransform:
+        if bone.parent_index < 0:
+            return self._identity
+        parent = self.bones[bone.parent_index].model_transform
+        assert parent is not None
+        return parent
+
+    def _position(self, index: int) -> Vec3:
+        transform = self.bones[index].model_transform
+        assert transform is not None
+        return transform.translation
+
+    def _local_rotation(self, index: int) -> Quaternion:
+        transform = self.bones[index].local_transform
+        assert transform is not None
+        return transform.rotation
+
+    @staticmethod
+    def _compose(parent: PmxTransform, local: PmxTransform) -> PmxTransform:
+        return PmxTransform(
+            *Math.compose(
+                parent.translation, parent.rotation, local.translation, local.rotation
+            )
+        )

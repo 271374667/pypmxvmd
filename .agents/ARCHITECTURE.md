@@ -1,7 +1,7 @@
 # PyPMXVMD · 架构总览
 
 > 类型: 活文档（原地更新，不编号、不归档）  |  最后更新: 2026-11-28
-> 基线 commit: `36ad6cb`（规范 v5 与注释中文化落地）  |  适用版本: `2.8.2`
+> 基线 commit: `397f3d0` 后的骨架求值节点  |  适用版本: `2.8.2` 开发分支
 > 维护: AI 在四个关键节点更新（见 `.agents/rules/15_architecture_doc.md` §4）
 
 ## 1. 这个项目是干什么的
@@ -36,6 +36,7 @@
 | `pypmxvmd/common/parsers/` | PMX/VMD/VPD 标准、fast、Cython 解析选择 | `PmxParser`、`VmdParser`、`VpdParser` | 模型解析、VMD/VPD 写出 | models、io、PMX cursor/report | 顶层门面、document |
 | `pypmxvmd/common/vmd/` | VMD 0002 来源快照、分段编辑、新路径发布 | `VmdDocument`、`VmdEditTransaction` | 段边界、原始骨骼与相机等记录、`VmdEditPlan`、`apply_vmd_edit` | models、io/vmd_codec、标准库 | 顶层 API、VMD 调用方 |
 | `pypmxvmd/common/vmd/{vmd_track_operations,vmd_sampler}.py` | 轨道选择与时间轴变换、显式采样 | `VmdTrackOperations`、`VmdSampler` | 纯内存动作变换、分段曲线和离散采样 | VMD 语义模型、原始记录与文档 | 顶层 API、VMD 调用方 |
+| `pypmxvmd/common/kinematics/` | 编译骨架依赖、按索引求值姿态、绑定 VMD 轨道 | `PmxSkeleton`、`PmxPoseEvaluator`、`VmdPoseBinding` | 只读骨架、FK、付与、Bone Morph、受限 CCD IK、绑定报告 | PMX 模型、VMD 文档和采样 | 顶层 API |
 | `pypmxvmd/common/expressions/` | PMX 表情目录、Tda 内置目录、配置与表情绑定 | `ExpressionProfile`、`ExpressionResolution` | Unicode 预设、离散姿态组合、跨模型映射报告 | models、PMX 文档、VMD 名称编解码 | 顶层 API、表情调用方 |
 | `pypmxvmd/common/morph/` | 将校准的眼球、眼皮、表情与口型合成一份动作编辑 | `MorphController` | 分部位控制、能力诊断、目标绑定及共享计划 | expressions、PMX 来源、VMD 编辑事务 | 顶层 API、应用层 |
 | `pypmxvmd/common/pmx/{cursor,report,validator,writer,document}.py` | PMX 边界检查、完整性证据、校验、canonical/source-backed 写出 | `PmxCursor`、`PmxDocument`、`PmxValidator`、`PmxWriter` | 严格格式层契约 | models、标准库 | 编辑、事务、换装、修复、顶层 API |
@@ -102,6 +103,8 @@
 
 ## 6. 关键不变量（最容易改错的地方）
 
+- 骨架编译复制求值字段，VMD 绑定以骨架指纹和源哈希标识来源。求值使用 PMX 原生坐标及 xyzw，按索引查询与全骨架求值应一致。生效范围为 `common/kinematics/`。
+
 - update_joint只在显式allow_free_axes=True时保留有限lower>upper的Bullet自由轴；默认/IK/新增Joint仍校验有序限位，不交换或清零 —— 违反：误锁定源物理或放宽无关API —— 生效范围：common/pmx/transaction.py。
 
 - `append_bone_morph_items` 仅向既有 Bone Morph 追加深拷贝的有序原始局部 vec3/xyzw 项；旧控制器、旧项、Group/Flip/显示枠引用保持，逐项校验后同一 atomic_batch 提交或恢复；不做坐标迁移和动作等价认证。
@@ -155,6 +158,7 @@
 
 | 日期 | commit | 改了什么 |
 | --- | --- | --- |
+| 2026-11-28 | `397f3d0` 后 | 新增只读骨架编译、FK、付与、Bone Morph、受限 CCD IK 和 VMD 绑定公开入口 |
 | 2026-11-28 | `3929d7e` 后 | 版本号提升到 2.8.2；构建脚本改用 `uv build` 按 3.11/3.12/3.13 逐个构建，构建前清理 `outputs/01_dist/` 旧产物；Release 规则明确低于最低支持版本的构建未经测试不得发布 |
 | 2026-11-28 | `587ec95` 后 | GitHub Release 要求英文说明与全矩阵 wheel；cibuildwheel 构建矩阵扩到 cp311/cp312/cp313 |
 | 2026-11-28 | `f63cd89` 后 | 版本号提升到 2.8.1；公开文档补全表情门面与分部位控制器 |
