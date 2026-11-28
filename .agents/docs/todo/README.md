@@ -4,18 +4,19 @@
 > 被要求「继续任务」时**只读这一个文件**——不要 ls 目录、不要逐个读 todo 文档（省 token）。
 > 维护一律用 `python .agents/tools/taskmgr.py`，不要手改表格。
 > 规则见 `.agents/rules/07_task_tracking.md` §2。
-> 最后更新: 2026-11-28  |  激活任务: 0003_换装API补齐实施计划
+> 最后更新: 2026-11-28  |  激活任务: 0011_通用PMX骨架求值与VMD绑定实施
 
 ## 激活中（同时最多一个）
 
 | 编号 | 任务 | 优先级 | 关联 checkpoint |
 | --- | --- | --- | --- |
-| 0003 | [0003_换装API补齐实施计划](./0003_换装API补齐实施计划.md) | 高 | checkpoint/0031_换装selected apply与纹理原子发布-handoff.md |
+| 0011 | [0011_通用PMX骨架求值与VMD绑定实施](./0011_通用PMX骨架求值与VMD绑定实施.md) | 高 | checkpoint/0035_通用PMX骨架求值与VMD绑定实施.md |
 
 ## 排队中（按 优先级 → 编号 排序）
 
 | 编号 | 任务 | 优先级 | 关联 checkpoint |
 | --- | --- | --- | --- |
+| 0003 | [0003_换装API补齐实施计划](./0003_换装API补齐实施计划.md) | 高 | checkpoint/0031_换装selected apply与纹理原子发布-handoff.md |
 | 0006 | [0006_PyPMXVMD第一阶段AI操作层路线](./0006_PyPMXVMD第一阶段AI操作层路线.md) | 高 | checkpoint/0031_换装selected apply与纹理原子发布-handoff.md |
 | 0009 | [0009_0048腿部建模底层权重与物理事务](./0009_0048腿部建模底层权重与物理事务.md) | 高 | checkpoint/0033_0048自由轴事务显式保留节点.md |
 | 0007 | [0007_Botan物理异常后续诊断](./0007_Botan物理异常后续诊断.md) | 中 | - |
