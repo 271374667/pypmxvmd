@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
 """
-PyPMXVMD Complete Coverage Tests
+PyPMXVMD 完整覆盖测试
 
-This module provides comprehensive test coverage for all API functions,
-model classes, validation logic, error handling, and edge cases.
+本模块为所有 API 函数、模型类、校验逻辑、错误处理和边界情况
+提供全面的测试覆盖。
 """
 
 import struct
-import tempfile
-from pathlib import Path
 
 import pytest
 
@@ -44,56 +42,56 @@ from pypmxvmd.common.models.vpd import VpdBonePose, VpdMorphPose, VpdPose
 from pypmxvmd.common.parsers.pmx_parser import PmxParser
 
 # ============================================================================
-# Test Fixtures
+# 测试夹具
 # ============================================================================
 
 
 @pytest.fixture
 def tmp_dir(tmp_path):
-    """Create a temporary directory for test files."""
+    """为测试文件创建临时目录。"""
     return tmp_path
 
 
 @pytest.fixture
 def sample_vmd_binary():
-    """Create a sample VMD binary data."""
+    """创建一份示例 VMD 二进制数据。"""
     data = bytearray()
 
-    # VMD header (30 bytes)
-    data.extend(b"Vocaloid Motion Data ")  # 21 bytes
-    data.extend(b"0002")  # 4 bytes version
-    data.extend(b"\x00" * 5)  # 5 bytes padding
+    # VMD 头（30 字节）
+    data.extend(b"Vocaloid Motion Data ")  # 21 字节
+    data.extend(b"0002")  # 4 字节版本号
+    data.extend(b"\x00" * 5)  # 5 字节填充
 
-    # Model name (20 bytes, shift_jis)
+    # 模型名称（20 字节，shift_jis）
     model_name = "TestModel"
     model_bytes = model_name.encode("shift_jis")
     model_bytes += b"\x00" * (20 - len(model_bytes))
     data.extend(model_bytes)
 
-    # Bone frame count = 1
+    # 骨骼帧数 = 1
     data.extend(struct.pack("<I", 1))
 
-    # Bone name (15 bytes)
+    # 骨骼名称（15 字节）
     bone_name = "Center"
     bone_bytes = bone_name.encode("shift_jis")
     bone_bytes += b"\x00" * (15 - len(bone_bytes))
     data.extend(bone_bytes)
 
-    # Frame number, position (x,y,z), rotation quaternion (x,y,z,w)
+    # 帧号、位置 (x,y,z)、旋转四元数 (x,y,z,w)
     data.extend(struct.pack("<I7f", 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0))
 
-    # Interpolation data (64 bytes)
+    # 插值数据（64 字节）
     data.extend(b"\x14\x14\x00\x00" + b"\x00" * 60)
 
-    # Other frame counts = 0
-    data.extend(struct.pack("<IIII", 0, 0, 0, 0))  # morph, camera, light, shadow
+    # 其它帧数 = 0
+    data.extend(struct.pack("<IIII", 0, 0, 0, 0))  # 表情、相机、灯光、阴影
 
     return bytes(data)
 
 
 @pytest.fixture
 def sample_vpd_content():
-    """Create sample VPD file content."""
+    """创建示例 VPD 文件内容。"""
     return """Vocaloid Pose Data file
 
 TestModel.osm;
@@ -117,15 +115,15 @@ Morph0{Smile
 
 
 # ============================================================================
-# API Load/Save Function Tests
+# API 加载/保存函数测试
 # ============================================================================
 
 
 class TestApiLoadFunctions:
-    """Test all load_* API functions."""
+    """测试所有 load_* API 函数。"""
 
     def test_load_vmd_basic(self, tmp_dir, sample_vmd_binary):
-        """Test basic VMD loading."""
+        """测试 VMD 的基本加载。"""
         vmd_file = tmp_dir / "test.vmd"
         vmd_file.write_bytes(sample_vmd_binary)
 
@@ -137,7 +135,7 @@ class TestApiLoadFunctions:
         assert len(motion.bone_frames) == 1
 
     def test_load_vmd_with_more_info(self, tmp_dir, sample_vmd_binary):
-        """Test VMD loading with more_info=True."""
+        """测试 more_info=True 时的 VMD 加载。"""
         vmd_file = tmp_dir / "test.vmd"
         vmd_file.write_bytes(sample_vmd_binary)
 
@@ -147,7 +145,7 @@ class TestApiLoadFunctions:
         assert motion.header.version == 2
 
     def test_load_vpd_basic(self, tmp_dir, sample_vpd_content):
-        """Test basic VPD loading."""
+        """测试 VPD 的基本加载。"""
         vpd_file = tmp_dir / "test.vpd"
         vpd_file.write_text(sample_vpd_content, encoding="shift_jis")
 
@@ -159,7 +157,7 @@ class TestApiLoadFunctions:
         assert len(pose.morph_poses) == 1
 
     def test_load_vpd_with_more_info(self, tmp_dir, sample_vpd_content):
-        """Test VPD loading with more_info=True."""
+        """测试 more_info=True 时的 VPD 加载。"""
         vpd_file = tmp_dir / "test.vpd"
         vpd_file.write_text(sample_vpd_content, encoding="shift_jis")
 
@@ -169,10 +167,10 @@ class TestApiLoadFunctions:
 
 
 class TestApiAutoDetection:
-    """Test auto-detection load/save functions."""
+    """测试自动检测的加载/保存函数。"""
 
     def test_load_auto_vmd(self, tmp_dir, sample_vmd_binary):
-        """Test auto-detection for VMD files."""
+        """测试 VMD 文件的自动检测。"""
         vmd_file = tmp_dir / "test.vmd"
         vmd_file.write_bytes(sample_vmd_binary)
 
@@ -181,7 +179,7 @@ class TestApiAutoDetection:
         assert isinstance(data, VmdMotion)
 
     def test_load_auto_vpd(self, tmp_dir, sample_vpd_content):
-        """Test auto-detection for VPD files."""
+        """测试 VPD 文件的自动检测。"""
         vpd_file = tmp_dir / "test.vpd"
         vpd_file.write_text(sample_vpd_content, encoding="shift_jis")
 
@@ -190,7 +188,7 @@ class TestApiAutoDetection:
         assert isinstance(data, VpdPose)
 
     def test_load_unsupported_extension_raises_error(self, tmp_dir):
-        """Test that unsupported file extension raises ValueError."""
+        """测试不支持的文件扩展名会抛出 ValueError。"""
         unsupported_file = tmp_dir / "test.xyz"
         unsupported_file.write_text("some content")
 
@@ -198,7 +196,7 @@ class TestApiAutoDetection:
             pypmxvmd.load(unsupported_file)
 
     def test_save_auto_vmd(self, tmp_dir):
-        """Test auto-save for VMD motion."""
+        """测试 VMD 动作的自动保存。"""
         motion = VmdMotion()
         motion.header = VmdHeader(version=2, model_name="Test")
 
@@ -208,7 +206,7 @@ class TestApiAutoDetection:
         assert output_file.exists()
 
     def test_save_auto_vpd(self, tmp_dir):
-        """Test auto-save for VPD pose."""
+        """测试 VPD 姿态的自动保存。"""
         pose = VpdPose(model_name="Test")
 
         output_file = tmp_dir / "output.vpd"
@@ -217,7 +215,7 @@ class TestApiAutoDetection:
         assert output_file.exists()
 
     def test_save_auto_pmx(self, tmp_dir):
-        """Test auto-save for PMX model."""
+        """测试 PMX 模型的自动保存。"""
         model = PmxModel()
         model.header = PmxHeader(version=2.0, name_jp="Test", name_en="Test")
 
@@ -229,7 +227,7 @@ class TestApiAutoDetection:
         assert loaded.header.name_jp == "Test"
 
     def test_save_unsupported_type_raises_error(self, tmp_dir):
-        """Test that unsupported data type raises ValueError."""
+        """测试不支持的数据类型会抛出 ValueError。"""
         output_file = tmp_dir / "output.bin"
 
         with pytest.raises(ValueError, match="Unsupported data type"):
@@ -237,11 +235,11 @@ class TestApiAutoDetection:
 
 
 class TestApiTextFunctions:
-    """Test text format load/save functions."""
+    """测试文本格式的加载/保存函数。"""
 
     def test_vmd_text_roundtrip(self, tmp_dir):
-        """Test VMD text export and import roundtrip."""
-        # Create VMD motion
+        """测试 VMD 文本的导出与导入往返。"""
+        # 创建 VMD 动作
         motion = VmdMotion()
         motion.header = VmdHeader(version=2, model_name="TextTest")
         motion.bone_frames = [
@@ -256,11 +254,11 @@ class TestApiTextFunctions:
             VmdMorphFrame(morph_name="Smile", frame_number=0, weight=0.5)
         ]
 
-        # Export to text
+        # 导出为文本
         text_file = tmp_dir / "motion.txt"
         pypmxvmd.save_vmd_text(motion, text_file)
 
-        # Import from text
+        # 从文本导入
         loaded = pypmxvmd.load_vmd_text(text_file)
 
         assert loaded.header.model_name == motion.header.model_name
@@ -268,8 +266,8 @@ class TestApiTextFunctions:
         assert len(loaded.morph_frames) == len(motion.morph_frames)
 
     def test_pmx_text_roundtrip(self, tmp_dir):
-        """Test PMX text export and import roundtrip."""
-        # Create PMX model with all required fields
+        """测试 PMX 文本的导出与导入往返。"""
+        # 创建包含所有必需字段的 PMX 模型
         model = PmxModel()
         model.header = PmxHeader(
             version=2.0,
@@ -284,45 +282,45 @@ class TestApiTextFunctions:
         model.faces = [[0, 0, 0]]
         model.materials = [PmxMaterial(name_jp="Mat", name_en="Mat", face_count=3)]
 
-        # Export to text
+        # 导出为文本
         text_file = tmp_dir / "model.txt"
         pypmxvmd.save_pmx_text(model, text_file)
 
-        # Import from text
+        # 从文本导入
         loaded = pypmxvmd.load_pmx_text(text_file)
 
         assert loaded.header.name_jp == model.header.name_jp
         assert len(loaded.vertices) == len(model.vertices)
 
     def test_vpd_text_roundtrip(self, tmp_dir):
-        """Test VPD text export and import roundtrip."""
-        # Create VPD pose
+        """测试 VPD 文本的导出与导入往返。"""
+        # 创建 VPD 姿态
         pose = VpdPose(
             model_name="TextTest",
             bone_poses=[VpdBonePose(bone_name="Center", position=[0.0, 10.0, 0.0])],
             morph_poses=[VpdMorphPose(morph_name="Smile", weight=0.5)],
         )
 
-        # Export to text
+        # 导出为文本
         text_file = tmp_dir / "pose.txt"
         pypmxvmd.save_vpd_text(pose, text_file)
 
-        # Import from text
+        # 从文本导入
         loaded = pypmxvmd.load_vpd_text(text_file)
 
         assert loaded.model_name == pose.model_name
         assert len(loaded.bone_poses) == len(pose.bone_poses)
 
     def test_save_text_unsupported_type_raises_error(self, tmp_dir):
-        """Test that unsupported data type raises ValueError for text save."""
+        """测试文本保存时不支持的数据类型会抛出 ValueError。"""
         output_file = tmp_dir / "output.txt"
 
         with pytest.raises(ValueError, match="Unsupported data type"):
             pypmxvmd.save_text("not a valid type", output_file)
 
     def test_load_text_auto_detection_vmd(self, tmp_dir):
-        """Test auto-detection of VMD text format."""
-        # Create VMD motion and save as text
+        """测试 VMD 文本格式的自动检测。"""
+        # 创建 VMD 动作并保存为文本
         motion = VmdMotion()
         motion.header = VmdHeader(version=2, model_name="AutoTest")
         motion.bone_frames = [VmdBoneFrame(bone_name="Center", frame_number=0)]
@@ -330,15 +328,15 @@ class TestApiTextFunctions:
         text_file = tmp_dir / "auto.txt"
         pypmxvmd.save_vmd_text(motion, text_file)
 
-        # Auto-detect and load
+        # 自动检测并加载
         loaded = pypmxvmd.load_text(text_file)
 
         assert isinstance(loaded, VmdMotion)
 
     def test_load_text_auto_detection_pmx(self, tmp_dir):
-        """Test that PMX text format is detected when content matches."""
-        # Create a simple file with PMX text format header indicators
-        # This tests the auto-detection logic branch for vertex_count detection
+        """测试内容匹配时能检测到 PMX 文本格式。"""
+        # 创建一个带有 PMX 文本格式头部标识的简单文件
+        # 这里测试基于 vertex_count 检测的自动检测逻辑分支
         content = """version: 2.0
 name_jp: TestModel
 name_en: TestModel
@@ -351,32 +349,32 @@ material_count: 0
         text_file = tmp_dir / "auto_pmx.txt"
         text_file.write_text(content, encoding="utf-8")
 
-        # This should be detected as PMX text format based on the vertex_count line
-        # The test verifies the auto-detection branching logic works
+        # 根据 vertex_count 行，这应被识别为 PMX 文本格式
+        # 该测试验证自动检测的分支逻辑有效
         try:
             loaded = pypmxvmd.load_text(text_file)
-            # If it loads successfully, it should be a PMX model
+            # 如果加载成功，结果应为 PMX 模型
             assert isinstance(loaded, PmxModel)
         except ValueError:
-            # It's acceptable if parsing fails - we're testing the detection path
-            # The important thing is the detection logic is executed
+            # 解析失败也可接受 —— 这里测试的是检测路径
+            # 关键是检测逻辑被执行到了
             pass
 
     def test_load_text_auto_detection_vpd(self, tmp_dir):
-        """Test auto-detection of VPD text format."""
-        # Create VPD pose and save as text
+        """测试 VPD 文本格式的自动检测。"""
+        # 创建 VPD 姿态并保存为文本
         pose = VpdPose(model_name="AutoVPD")
 
         text_file = tmp_dir / "auto_vpd.txt"
         pypmxvmd.save_vpd_text(pose, text_file)
 
-        # Auto-detect and load
+        # 自动检测并加载
         loaded = pypmxvmd.load_text(text_file)
 
         assert isinstance(loaded, VpdPose)
 
     def test_load_text_undetectable_format_raises_error(self, tmp_dir):
-        """Test that undetectable format raises ValueError."""
+        """测试无法识别的格式会抛出 ValueError。"""
         unknown_file = tmp_dir / "unknown.dat"
         unknown_file.write_text("random content that doesn't match any format")
 
@@ -385,29 +383,29 @@ material_count: 0
 
 
 # ============================================================================
-# VMD Model Tests
+# VMD 模型测试
 # ============================================================================
 
 
 class TestVmdHeader:
-    """Test VmdHeader class."""
+    """测试 VmdHeader 类。"""
 
     def test_header_creation_defaults(self):
-        """Test header creation with default values."""
+        """测试使用默认值创建头部。"""
         header = VmdHeader()
 
         assert header.version == 2
         assert header.model_name == ""
 
     def test_header_creation_custom(self):
-        """Test header creation with custom values."""
+        """测试使用自定义值创建头部。"""
         header = VmdHeader(version=1, model_name="CustomModel")
 
         assert header.version == 1
         assert header.model_name == "CustomModel"
 
     def test_header_to_list(self):
-        """Test header to_list method."""
+        """测试头部的 to_list 方法。"""
         header = VmdHeader(version=2, model_name="Test")
 
         result = header.to_list()
@@ -415,13 +413,13 @@ class TestVmdHeader:
         assert result == [2, "Test"]
 
     def test_header_validation_valid(self):
-        """Test header validation with valid data."""
+        """测试头部对有效数据的校验。"""
         header = VmdHeader(version=2, model_name="Valid")
 
-        header.validate()  # Should not raise
+        header.validate()  # 不应抛出异常
 
     def test_header_validation_invalid_version(self):
-        """Test header validation with invalid version."""
+        """测试头部对无效版本的校验。"""
         header = VmdHeader(version=3, model_name="Test")
 
         with pytest.raises(RuntimeError):
@@ -429,10 +427,10 @@ class TestVmdHeader:
 
 
 class TestVmdBoneFrame:
-    """Test VmdBoneFrame class."""
+    """测试 VmdBoneFrame 类。"""
 
     def test_bone_frame_creation_defaults(self):
-        """Test bone frame creation with default values."""
+        """测试使用默认值创建骨骼帧。"""
         frame = VmdBoneFrame()
 
         assert frame.bone_name == ""
@@ -442,7 +440,7 @@ class TestVmdBoneFrame:
         assert frame.physics_disabled is False
 
     def test_bone_frame_creation_custom(self):
-        """Test bone frame creation with custom values."""
+        """测试使用自定义值创建骨骼帧。"""
         frame = VmdBoneFrame(
             bone_name="Center",
             frame_number=10,
@@ -458,7 +456,7 @@ class TestVmdBoneFrame:
         assert frame.physics_disabled is True
 
     def test_bone_frame_to_list(self):
-        """Test bone frame to_list method."""
+        """测试骨骼帧的 to_list 方法。"""
         frame = VmdBoneFrame(bone_name="Test", frame_number=5)
 
         result = frame.to_list()
@@ -467,7 +465,7 @@ class TestVmdBoneFrame:
         assert result[1] == 5
 
     def test_bone_frame_validation_valid(self):
-        """Test bone frame validation with valid data."""
+        """测试骨骼帧对有效数据的校验。"""
         frame = VmdBoneFrame(
             bone_name="Test",
             frame_number=0,
@@ -475,10 +473,10 @@ class TestVmdBoneFrame:
             rotation=[0.0, 0.0, 0.0],
         )
 
-        frame.validate()  # Should not raise
+        frame.validate()  # 不应抛出异常
 
     def test_bone_frame_validation_invalid_frame_number(self):
-        """Test bone frame validation with negative frame number."""
+        """测试骨骼帧对负帧号的校验。"""
         frame = VmdBoneFrame(bone_name="Test", frame_number=-1)
 
         with pytest.raises(RuntimeError):
@@ -486,10 +484,10 @@ class TestVmdBoneFrame:
 
 
 class TestVmdMorphFrame:
-    """Test VmdMorphFrame class."""
+    """测试 VmdMorphFrame 类。"""
 
     def test_morph_frame_creation_defaults(self):
-        """Test morph frame creation with default values."""
+        """测试使用默认值创建表情帧。"""
         frame = VmdMorphFrame()
 
         assert frame.morph_name == ""
@@ -497,20 +495,20 @@ class TestVmdMorphFrame:
         assert frame.weight == 0.0
 
     def test_morph_frame_validation_valid(self):
-        """Test morph frame validation with valid data."""
+        """测试表情帧对有效数据的校验。"""
         frame = VmdMorphFrame(morph_name="Smile", frame_number=0, weight=0.5)
 
-        frame.validate()  # Should not raise
+        frame.validate()  # 不应抛出异常
 
     def test_morph_frame_validation_weight_out_of_range_high(self):
-        """Test morph frame validation with weight > 1.0."""
+        """测试表情帧对权重 > 1.0 的校验。"""
         frame = VmdMorphFrame(morph_name="Test", frame_number=0, weight=1.5)
 
         with pytest.raises(RuntimeError):
             frame.validate()
 
     def test_morph_frame_validation_weight_out_of_range_low(self):
-        """Test morph frame validation with weight < 0.0."""
+        """测试表情帧对权重 < 0.0 的校验。"""
         frame = VmdMorphFrame(morph_name="Test", frame_number=0, weight=-0.5)
 
         with pytest.raises(RuntimeError):
@@ -518,10 +516,10 @@ class TestVmdMorphFrame:
 
 
 class TestVmdCameraFrame:
-    """Test VmdCameraFrame class."""
+    """测试 VmdCameraFrame 类。"""
 
     def test_camera_frame_creation_defaults(self):
-        """Test camera frame creation with default values."""
+        """测试使用默认值创建相机帧。"""
         frame = VmdCameraFrame()
 
         assert frame.frame_number == 0
@@ -530,7 +528,7 @@ class TestVmdCameraFrame:
         assert frame.perspective is True
 
     def test_camera_frame_validation_valid(self):
-        """Test camera frame validation with valid data."""
+        """测试相机帧对有效数据的校验。"""
         frame = VmdCameraFrame(
             frame_number=0,
             distance=50.0,
@@ -540,17 +538,17 @@ class TestVmdCameraFrame:
             perspective=True,
         )
 
-        frame.validate()  # Should not raise
+        frame.validate()  # 不应抛出异常
 
     def test_camera_frame_validation_invalid_fov_low(self):
-        """Test camera frame validation with FOV < 1."""
+        """测试相机帧对 FOV < 1 的校验。"""
         frame = VmdCameraFrame(fov=0)
 
         with pytest.raises(RuntimeError):
             frame.validate()
 
     def test_camera_frame_validation_invalid_fov_high(self):
-        """Test camera frame validation with FOV > 180."""
+        """测试相机帧对 FOV > 180 的校验。"""
         frame = VmdCameraFrame(fov=181)
 
         with pytest.raises(RuntimeError):
@@ -558,10 +556,10 @@ class TestVmdCameraFrame:
 
 
 class TestVmdLightFrame:
-    """Test VmdLightFrame class."""
+    """测试 VmdLightFrame 类。"""
 
     def test_light_frame_creation_defaults(self):
-        """Test light frame creation with default values."""
+        """测试使用默认值创建灯光帧。"""
         frame = VmdLightFrame()
 
         assert frame.frame_number == 0
@@ -569,19 +567,19 @@ class TestVmdLightFrame:
         assert frame.position == [-0.5, -1.0, 0.5]
 
     def test_light_frame_validation_valid(self):
-        """Test light frame validation with valid data."""
+        """测试灯光帧对有效数据的校验。"""
         frame = VmdLightFrame(
             frame_number=0, color=[0.5, 0.5, 0.5], position=[0.0, -1.0, 0.0]
         )
 
-        frame.validate()  # Should not raise
+        frame.validate()  # 不应抛出异常
 
 
 class TestVmdShadowFrame:
-    """Test VmdShadowFrame class."""
+    """测试 VmdShadowFrame 类。"""
 
     def test_shadow_frame_creation_defaults(self):
-        """Test shadow frame creation with default values."""
+        """测试使用默认值创建阴影帧。"""
         frame = VmdShadowFrame()
 
         assert frame.frame_number == 0
@@ -589,7 +587,7 @@ class TestVmdShadowFrame:
         assert frame.distance == 8875.0
 
     def test_shadow_frame_all_modes(self):
-        """Test shadow frame with all shadow modes."""
+        """测试涵盖所有阴影模式的阴影帧。"""
         for mode in ShadowMode:
             frame = VmdShadowFrame(shadow_mode=mode)
             assert frame.shadow_mode == mode
@@ -597,17 +595,17 @@ class TestVmdShadowFrame:
 
 
 class TestVmdIkFrame:
-    """Test VmdIkFrame and VmdIkBone classes."""
+    """测试 VmdIkFrame 和 VmdIkBone 类。"""
 
     def test_ik_bone_creation(self):
-        """Test IK bone creation."""
+        """测试 IK 骨骼的创建。"""
         ik_bone = VmdIkBone(bone_name="LeftLeg", ik_enabled=True)
 
         assert ik_bone.bone_name == "LeftLeg"
         assert ik_bone.ik_enabled is True
 
     def test_ik_frame_creation_with_bones(self):
-        """Test IK frame creation with IK bones."""
+        """测试包含 IK 骨骼的 IK 帧创建。"""
         ik_bones = [
             VmdIkBone(bone_name="LeftLeg", ik_enabled=True),
             VmdIkBone(bone_name="RightLeg", ik_enabled=False),
@@ -619,18 +617,18 @@ class TestVmdIkFrame:
         assert len(frame.ik_bones) == 2
 
     def test_ik_frame_validation(self):
-        """Test IK frame validation."""
+        """测试 IK 帧的校验。"""
         ik_bones = [VmdIkBone(bone_name="Leg", ik_enabled=True)]
         frame = VmdIkFrame(frame_number=0, ik_bones=ik_bones)
 
-        frame.validate()  # Should not raise
+        frame.validate()  # 不应抛出异常
 
 
 class TestVmdMotion:
-    """Test VmdMotion class."""
+    """测试 VmdMotion 类。"""
 
     def test_motion_creation_empty(self):
-        """Test empty motion creation."""
+        """测试创建空动作。"""
         motion = VmdMotion()
 
         assert isinstance(motion.header, VmdHeader)
@@ -642,21 +640,21 @@ class TestVmdMotion:
         assert motion.ik_frames == []
 
     def test_motion_get_bone_frame_count(self):
-        """Test get_bone_frame_count method."""
+        """测试 get_bone_frame_count 方法。"""
         motion = VmdMotion()
         motion.bone_frames = [VmdBoneFrame() for _ in range(5)]
 
         assert motion.get_bone_frame_count() == 5
 
     def test_motion_get_morph_frame_count(self):
-        """Test get_morph_frame_count method."""
+        """测试 get_morph_frame_count 方法。"""
         motion = VmdMotion()
         motion.morph_frames = [VmdMorphFrame() for _ in range(3)]
 
         assert motion.get_morph_frame_count() == 3
 
     def test_motion_get_total_frame_count(self):
-        """Test get_total_frame_count method."""
+        """测试 get_total_frame_count 方法。"""
         motion = VmdMotion()
         motion.bone_frames = [VmdBoneFrame() for _ in range(5)]
         motion.morph_frames = [VmdMorphFrame() for _ in range(3)]
@@ -665,22 +663,22 @@ class TestVmdMotion:
         assert motion.get_total_frame_count() == 10
 
     def test_motion_is_camera_motion_by_name(self):
-        """Test is_camera_motion detection by model name."""
+        """测试通过模型名称检测 is_camera_motion。"""
         motion = VmdMotion()
-        # Use the Japanese name for camera/lighting
+        # 使用表示相机/灯光的日文名称
         motion.header.model_name = "カメラ・照明"
 
         assert motion.is_camera_motion() is True
 
     def test_motion_is_camera_motion_by_frames(self):
-        """Test is_camera_motion detection by camera frames."""
+        """测试通过相机帧检测 is_camera_motion。"""
         motion = VmdMotion()
         motion.camera_frames = [VmdCameraFrame()]
 
         assert motion.is_camera_motion() is True
 
     def test_motion_is_not_camera_motion(self):
-        """Test is_camera_motion returns False for regular motion."""
+        """测试普通动作时 is_camera_motion 返回 False。"""
         motion = VmdMotion()
         motion.header.model_name = "RegularModel"
         motion.bone_frames = [VmdBoneFrame()]
@@ -689,15 +687,15 @@ class TestVmdMotion:
 
 
 # ============================================================================
-# PMX Model Tests
+# PMX 模型测试
 # ============================================================================
 
 
 class TestMaterialFlags:
-    """Test MaterialFlags class."""
+    """测试 MaterialFlags 类。"""
 
     def test_material_flags_default(self):
-        """Test MaterialFlags with default values."""
+        """测试默认值的 MaterialFlags。"""
         flags = MaterialFlags()
 
         assert flags.double_sided is False
@@ -705,8 +703,8 @@ class TestMaterialFlags:
         assert flags.value == 0
 
     def test_material_flags_from_int(self):
-        """Test MaterialFlags initialization from integer."""
-        # 0b00010101 = 21 (double_sided, self_shadow_map, edge_drawing)
+        """测试从整数初始化 MaterialFlags。"""
+        # 0b00010101 = 21（double_sided、self_shadow_map、edge_drawing）
         flags = MaterialFlags(21)
 
         assert flags.double_sided is True
@@ -716,7 +714,7 @@ class TestMaterialFlags:
         assert flags.edge_drawing is True
 
     def test_material_flags_from_list(self):
-        """Test MaterialFlags initialization from list."""
+        """测试从列表初始化 MaterialFlags。"""
         flag_list = [True, False, True, False, True, False, False, False]
         flags = MaterialFlags(flag_list)
 
@@ -726,17 +724,17 @@ class TestMaterialFlags:
         assert flags.edge_drawing is True
 
     def test_material_flags_invalid_list_length_raises_error(self):
-        """Test MaterialFlags with invalid list length."""
+        """测试列表长度无效的 MaterialFlags。"""
         with pytest.raises(ValueError, match="8"):
             MaterialFlags([True, False])
 
     def test_material_flags_invalid_type_raises_error(self):
-        """Test MaterialFlags with invalid type."""
+        """测试类型无效的 MaterialFlags。"""
         with pytest.raises(TypeError):
             MaterialFlags("invalid")
 
     def test_material_flags_to_list(self):
-        """Test MaterialFlags to_list method."""
+        """测试 MaterialFlags 的 to_list 方法。"""
         flags = MaterialFlags([True, True, False, False, True, False, False, False])
 
         result = flags.to_list()
@@ -744,7 +742,7 @@ class TestMaterialFlags:
         assert result == [True, True, False, False, True, False, False, False]
 
     def test_material_flags_setters(self):
-        """Test MaterialFlags property setters."""
+        """测试 MaterialFlags 的属性设置器。"""
         flags = MaterialFlags()
 
         flags.double_sided = True
@@ -756,7 +754,7 @@ class TestMaterialFlags:
         assert flags.vertex_color is True
 
     def test_material_flags_equality(self):
-        """Test MaterialFlags equality."""
+        """测试 MaterialFlags 的相等性。"""
         flags1 = MaterialFlags([True, False, True, False, False, False, False, False])
         flags2 = MaterialFlags([True, False, True, False, False, False, False, False])
         flags3 = MaterialFlags([False, True, False, True, False, False, False, False])
@@ -767,10 +765,10 @@ class TestMaterialFlags:
 
 
 class TestPmxEnums:
-    """Test PMX enum types."""
+    """测试 PMX 枚举类型。"""
 
     def test_weight_mode_values(self):
-        """Test WeightMode enum values."""
+        """测试 WeightMode 枚举值。"""
         assert WeightMode.BDEF1 == 0
         assert WeightMode.BDEF2 == 1
         assert WeightMode.BDEF4 == 2
@@ -778,14 +776,14 @@ class TestPmxEnums:
         assert WeightMode.QDEF == 4
 
     def test_sph_mode_values(self):
-        """Test SphMode enum values."""
+        """测试 SphMode 枚举值。"""
         assert SphMode.DISABLED == 0
         assert SphMode.MULTIPLY == 1
         assert SphMode.ADDITIVE == 2
         assert SphMode.SUBTEX == 3
 
     def test_morph_type_values(self):
-        """Test MorphType enum values."""
+        """测试 MorphType 枚举值。"""
         assert MorphType.GROUP == 0
         assert MorphType.VERTEX == 1
         assert MorphType.BONE == 2
@@ -793,7 +791,7 @@ class TestPmxEnums:
         assert MorphType.MATERIAL == 8
 
     def test_morph_panel_values(self):
-        """Test MorphPanel enum values."""
+        """测试 MorphPanel 枚举值。"""
         assert MorphPanel.HIDDEN == 0
         assert MorphPanel.EYEBROW == 1
         assert MorphPanel.EYE == 2
@@ -801,19 +799,19 @@ class TestPmxEnums:
         assert MorphPanel.OTHER == 4
 
     def test_rigid_body_shape_values(self):
-        """Test RigidBodyShape enum values."""
+        """测试 RigidBodyShape 枚举值。"""
         assert RigidBodyShape.SPHERE == 0
         assert RigidBodyShape.BOX == 1
         assert RigidBodyShape.CAPSULE == 2
 
     def test_rigid_body_phys_mode_values(self):
-        """Test RigidBodyPhysMode enum values."""
+        """测试 RigidBodyPhysMode 枚举值。"""
         assert RigidBodyPhysMode.BONE == 0
         assert RigidBodyPhysMode.PHYSICS == 1
         assert RigidBodyPhysMode.PHYSICS_BONE == 2
 
     def test_joint_type_values(self):
-        """Test JointType enum values."""
+        """测试 JointType 枚举值。"""
         assert JointType.SPRING6DOF == 0
         assert JointType.SIX_DOF == 1
         assert JointType.POINT_TO_POINT == 2
@@ -823,10 +821,10 @@ class TestPmxEnums:
 
 
 class TestPmxHeader:
-    """Test PmxHeader class."""
+    """测试 PmxHeader 类。"""
 
     def test_header_creation_defaults(self):
-        """Test header creation with default values."""
+        """测试使用默认值创建头部。"""
         header = PmxHeader()
 
         assert header.version == 2.1
@@ -834,7 +832,7 @@ class TestPmxHeader:
         assert header.name_en == ""
 
     def test_header_creation_custom(self):
-        """Test header creation with custom values."""
+        """测试使用自定义值创建头部。"""
         header = PmxHeader(
             version=2.0,
             name_jp="TestModel",
@@ -849,10 +847,10 @@ class TestPmxHeader:
 
 
 class TestPmxVertex:
-    """Test PmxVertex class."""
+    """测试 PmxVertex 类。"""
 
     def test_vertex_creation_defaults(self):
-        """Test vertex creation with default values."""
+        """测试使用默认值创建顶点。"""
         vertex = PmxVertex()
 
         assert vertex.position == [0.0, 0.0, 0.0]
@@ -861,7 +859,7 @@ class TestPmxVertex:
         assert vertex.weight_mode == WeightMode.BDEF1
 
     def test_vertex_creation_custom(self):
-        """Test vertex creation with custom values."""
+        """测试使用自定义值创建顶点。"""
         vertex = PmxVertex(
             position=[1.0, 2.0, 3.0],
             normal=[0.0, 1.0, 0.0],
@@ -876,10 +874,10 @@ class TestPmxVertex:
 
 
 class TestPmxMaterial:
-    """Test PmxMaterial class."""
+    """测试 PmxMaterial 类。"""
 
     def test_material_creation_defaults(self):
-        """Test material creation with default values."""
+        """测试使用默认值创建材质。"""
         material = PmxMaterial()
 
         assert material.name_jp == ""
@@ -887,7 +885,7 @@ class TestPmxMaterial:
         assert material.sphere_mode == SphMode.DISABLED
 
     def test_material_with_all_properties(self):
-        """Test material with all properties set."""
+        """测试设置了所有属性的材质。"""
         material = PmxMaterial(
             name_jp="Material",
             name_en="Material",
@@ -912,10 +910,10 @@ class TestPmxMaterial:
 
 
 class TestPmxBone:
-    """Test PmxBone-related classes."""
+    """测试与 PmxBone 相关的类。"""
 
     def test_bone_flags_defaults(self):
-        """Test BoneFlags default values."""
+        """测试 BoneFlags 的默认值。"""
         flags = BoneFlags()
 
         assert flags.rotateable is True
@@ -924,7 +922,7 @@ class TestPmxBone:
         assert flags.ik is False
 
     def test_bone_flags_custom(self):
-        """Test BoneFlags with custom values."""
+        """测试自定义值的 BoneFlags。"""
         flags = BoneFlags(rotateable=True, translateable=True, visible=False, ik=True)
 
         assert flags.rotateable is True
@@ -934,10 +932,10 @@ class TestPmxBone:
 
 
 class TestPmxModel:
-    """Test PmxModel class."""
+    """测试 PmxModel 类。"""
 
     def test_model_creation_empty(self):
-        """Test empty model creation."""
+        """测试创建空模型。"""
         model = PmxModel()
 
         assert isinstance(model.header, PmxHeader)
@@ -946,21 +944,21 @@ class TestPmxModel:
         assert model.materials == []
 
     def test_model_get_vertex_count(self):
-        """Test get_vertex_count method."""
+        """测试 get_vertex_count 方法。"""
         model = PmxModel()
         model.vertices = [PmxVertex() for _ in range(10)]
 
         assert model.get_vertex_count() == 10
 
     def test_model_get_face_count(self):
-        """Test get_face_count method."""
+        """测试 get_face_count 方法。"""
         model = PmxModel()
         model.faces = [[0, 1, 2] for _ in range(5)]
 
         assert model.get_face_count() == 5
 
     def test_model_get_material_count(self):
-        """Test get_material_count method."""
+        """测试 get_material_count 方法。"""
         model = PmxModel()
         model.materials = [PmxMaterial() for _ in range(3)]
 
@@ -968,15 +966,15 @@ class TestPmxModel:
 
 
 # ============================================================================
-# VPD Model Tests
+# VPD 模型测试
 # ============================================================================
 
 
 class TestVpdBonePose:
-    """Test VpdBonePose class."""
+    """测试 VpdBonePose 类。"""
 
     def test_bone_pose_creation_defaults(self):
-        """Test bone pose creation with default values."""
+        """测试使用默认值创建骨骼姿态。"""
         pose = VpdBonePose()
 
         assert pose.bone_name == ""
@@ -984,7 +982,7 @@ class TestVpdBonePose:
         assert pose.rotation == [0.0, 0.0, 0.0, 1.0]
 
     def test_bone_pose_creation_custom(self):
-        """Test bone pose creation with custom values."""
+        """测试使用自定义值创建骨骼姿态。"""
         pose = VpdBonePose(
             bone_name="Center", position=[0.0, 10.0, 0.0], rotation=[0.1, 0.2, 0.3, 0.9]
         )
@@ -995,23 +993,23 @@ class TestVpdBonePose:
 
 
 class TestVpdMorphPose:
-    """Test VpdMorphPose class."""
+    """测试 VpdMorphPose 类。"""
 
     def test_morph_pose_creation_defaults(self):
-        """Test morph pose creation with default values."""
+        """测试使用默认值创建表情姿态。"""
         pose = VpdMorphPose()
 
         assert pose.morph_name == ""
         assert pose.weight == 0.0
 
     def test_morph_pose_validation_valid(self):
-        """Test morph pose validation with valid data."""
+        """测试表情姿态对有效数据的校验。"""
         pose = VpdMorphPose(morph_name="Smile", weight=0.5)
 
-        pose.validate()  # Should not raise
+        pose.validate()  # 不应抛出异常
 
     def test_morph_pose_validation_weight_out_of_range(self):
-        """Test morph pose validation with weight out of range."""
+        """测试表情姿态对超出范围的权重的校验。"""
         pose = VpdMorphPose(morph_name="Test", weight=1.5)
 
         with pytest.raises(RuntimeError):
@@ -1019,10 +1017,10 @@ class TestVpdMorphPose:
 
 
 class TestVpdPose:
-    """Test VpdPose class."""
+    """测试 VpdPose 类。"""
 
     def test_pose_creation_empty(self):
-        """Test empty pose creation."""
+        """测试创建空姿态。"""
         pose = VpdPose()
 
         assert pose.model_name == ""
@@ -1030,14 +1028,14 @@ class TestVpdPose:
         assert pose.morph_poses == []
 
     def test_pose_get_bone_count(self):
-        """Test get_bone_count method."""
+        """测试 get_bone_count 方法。"""
         pose = VpdPose()
         pose.bone_poses = [VpdBonePose() for _ in range(5)]
 
         assert pose.get_bone_count() == 5
 
     def test_pose_get_morph_count(self):
-        """Test get_morph_count method."""
+        """测试 get_morph_count 方法。"""
         pose = VpdPose()
         pose.morph_poses = [VpdMorphPose() for _ in range(3)]
 
@@ -1045,28 +1043,28 @@ class TestVpdPose:
 
 
 # ============================================================================
-# Shadow Mode Enum Tests
+# 阴影模式枚举测试
 # ============================================================================
 
 
 class TestShadowModeEnum:
-    """Test ShadowMode enum."""
+    """测试 ShadowMode 枚举。"""
 
     def test_shadow_mode_values(self):
-        """Test ShadowMode enum values."""
+        """测试 ShadowMode 枚举值。"""
         assert ShadowMode.OFF == 0
         assert ShadowMode.MODE1 == 1
         assert ShadowMode.MODE2 == 2
 
     def test_shadow_mode_from_int(self):
-        """Test ShadowMode creation from integer."""
+        """测试从整数创建 ShadowMode。"""
         assert ShadowMode(0) == ShadowMode.OFF
         assert ShadowMode(1) == ShadowMode.MODE1
         assert ShadowMode(2) == ShadowMode.MODE2
 
     @pytest.mark.parametrize("shadow_mode", list(ShadowMode))
     def test_shadow_mode_text_roundtrip(self, tmp_path, shadow_mode):
-        """Every shadow mode uses the same stable text representation."""
+        """每种阴影模式都使用同样稳定的文本表示。"""
         motion = VmdMotion()
         motion.header = VmdHeader(version=2, model_name="ShadowModeTest")
         motion.shadow_frames = [
@@ -1081,16 +1079,16 @@ class TestShadowModeEnum:
 
 
 # ============================================================================
-# Complete VMD with All Frame Types
+# 包含所有帧类型的完整 VMD
 # ============================================================================
 
 
 class TestVmdCompleteRoundtrip:
-    """Test complete VMD with all frame types."""
+    """测试包含所有帧类型的完整 VMD。"""
 
     def test_vmd_with_all_frame_types(self, tmp_dir):
-        """Test VMD containing all frame types."""
-        # Create motion with all frame types
+        """测试包含所有帧类型的 VMD。"""
+        # 创建包含所有帧类型的动作
         motion = VmdMotion()
         motion.header = VmdHeader(version=2, model_name="CompleteTest")
 
@@ -1126,14 +1124,14 @@ class TestVmdCompleteRoundtrip:
             )
         ]
 
-        # Save to text
+        # 保存为文本
         text_file = tmp_dir / "complete.txt"
         pypmxvmd.save_vmd_text(motion, text_file)
 
-        # Load back
+        # 重新加载
         loaded = pypmxvmd.load_vmd_text(text_file)
 
-        # Verify all frame types
+        # 校验所有帧类型
         assert len(loaded.bone_frames) == 2
         assert len(loaded.morph_frames) == 2
         assert len(loaded.camera_frames) == 2
@@ -1144,15 +1142,15 @@ class TestVmdCompleteRoundtrip:
 
 
 # ============================================================================
-# PMX Complete Model Test
+# PMX 完整模型测试
 # ============================================================================
 
 
 class TestPmxCompleteModel:
-    """Test complete PMX model with all components."""
+    """测试包含所有组件的完整 PMX 模型。"""
 
     def test_pmx_with_materials(self, tmp_dir):
-        """Test PMX model with materials."""
+        """测试带材质的 PMX 模型。"""
         model = PmxModel()
         model.header = PmxHeader(
             version=2.0,
@@ -1162,17 +1160,17 @@ class TestPmxCompleteModel:
             comment_en="Test",
         )
 
-        # Add vertices
+        # 添加顶点
         model.vertices = [
             PmxVertex(position=[0.0, 0.0, 0.0], weight_mode=WeightMode.BDEF1),
             PmxVertex(position=[1.0, 0.0, 0.0], weight_mode=WeightMode.BDEF1),
             PmxVertex(position=[0.5, 1.0, 0.0], weight_mode=WeightMode.BDEF1),
         ]
 
-        # Add faces
+        # 添加面
         model.faces = [[0, 1, 2]]
 
-        # Add material
+        # 添加材质
         model.materials = [
             PmxMaterial(
                 name_jp="Material",
@@ -1184,9 +1182,9 @@ class TestPmxCompleteModel:
             )
         ]
 
-        # Note: PmxBone and PmxMorph are abstract classes and cannot be instantiated directly
+        # 注意：PmxBone 和 PmxMorph 是抽象类，无法直接实例化
 
-        # Save and load
+        # 保存并加载
         pmx_file = tmp_dir / "complete.pmx"
         pypmxvmd.save_pmx(model, pmx_file)
         loaded = PmxParser().parse_file(pmx_file)
@@ -1197,15 +1195,15 @@ class TestPmxCompleteModel:
 
 
 # ============================================================================
-# Edge Cases and Error Handling
+# 边界情况与错误处理
 # ============================================================================
 
 
 class TestEdgeCases:
-    """Test edge cases and special scenarios."""
+    """测试边界情况与特殊场景。"""
 
     def test_empty_vmd_motion(self, tmp_dir):
-        """Test saving and loading empty VMD motion."""
+        """测试空 VMD 动作的保存与加载。"""
         motion = VmdMotion()
         motion.header = VmdHeader(version=2, model_name="Empty")
 
@@ -1219,7 +1217,7 @@ class TestEdgeCases:
         assert len(loaded.morph_frames) == 0
 
     def test_empty_vpd_pose(self, tmp_dir):
-        """Test saving and loading empty VPD pose."""
+        """测试空 VPD 姿态的保存与加载。"""
         pose = VpdPose(model_name="Empty")
 
         vpd_file = tmp_dir / "empty.vpd"
@@ -1232,7 +1230,7 @@ class TestEdgeCases:
         assert len(loaded.morph_poses) == 0
 
     def test_unicode_names(self, tmp_dir):
-        """Test handling of Unicode names."""
+        """测试 Unicode 名称的处理。"""
         motion = VmdMotion()
         motion.header = VmdHeader(version=2, model_name="Test")
         motion.bone_frames = [VmdBoneFrame(bone_name="Center", frame_number=0)]
@@ -1246,16 +1244,16 @@ class TestEdgeCases:
 
 
 class TestApiExports:
-    """Test that all expected items are exported from the API."""
+    """测试所有预期项都从 API 中导出。"""
 
     def test_version_info_exported(self):
-        """Test version info is exported."""
+        """测试版本信息已导出。"""
         assert hasattr(pypmxvmd, "__version__")
         assert hasattr(pypmxvmd, "__author__")
         assert hasattr(pypmxvmd, "__description__")
 
     def test_binary_functions_exported(self):
-        """Test binary format functions are exported."""
+        """测试二进制格式函数已导出。"""
         assert hasattr(pypmxvmd, "load_vmd")
         assert hasattr(pypmxvmd, "save_vmd")
         assert hasattr(pypmxvmd, "load_pmx")
@@ -1264,7 +1262,7 @@ class TestApiExports:
         assert hasattr(pypmxvmd, "save_vpd")
 
     def test_text_functions_exported(self):
-        """Test text format functions are exported."""
+        """测试文本格式函数已导出。"""
         assert hasattr(pypmxvmd, "load_vmd_text")
         assert hasattr(pypmxvmd, "save_vmd_text")
         assert hasattr(pypmxvmd, "load_pmx_text")
@@ -1273,14 +1271,14 @@ class TestApiExports:
         assert hasattr(pypmxvmd, "save_vpd_text")
 
     def test_auto_detection_functions_exported(self):
-        """Test auto-detection functions are exported."""
+        """测试自动检测函数已导出。"""
         assert hasattr(pypmxvmd, "load")
         assert hasattr(pypmxvmd, "save")
         assert hasattr(pypmxvmd, "load_text")
         assert hasattr(pypmxvmd, "save_text")
 
     def test_model_classes_exported(self):
-        """Test model classes are exported."""
+        """测试模型类已导出。"""
         assert hasattr(pypmxvmd, "VmdMotion")
         assert hasattr(pypmxvmd, "PmxModel")
         assert hasattr(pypmxvmd, "VpdPose")

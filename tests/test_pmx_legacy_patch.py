@@ -1,4 +1,4 @@
-"""W10 legacy fixed-width patch bridge and dual-write contracts."""
+"""W10 旧版固定宽度补丁桥接与双写契约。"""
 
 import struct
 from dataclasses import dataclass
@@ -15,7 +15,7 @@ from tests.test_pmx_sections_reader import _pmx20_all_sections
 
 @dataclass(slots=True)
 class _RebuilderPatchRecord:
-    """Mirror the dependency-free PatchRecord contract used by Rebuilder."""
+    """镜像 Rebuilder 使用的无依赖 PatchRecord 契约。"""
 
     offset: int
     before: bytes
@@ -32,12 +32,11 @@ class _RebuilderPatchRecord:
 
 
 def _document(tmp_path: Path, *, index_size: int = 1):
-    """Build a complete source with the requested signed index width.
+    """构建具有指定有符号索引位宽的完整源文件。
 
-    ``PmxWriter`` intentionally chooses the smallest canonical width, so a
-    model header requesting 2/4-byte indexes is not sufficient to exercise
-    the legacy adapter.  Start from the binary all-sections fixture and add a
-    child bone directly, preserving the fixture's explicit width flags.
+    ``PmxWriter`` 有意选择最小的规范位宽，因此仅在模型头中请求 2/4 字节索引
+    不足以检验旧版适配器。这里从二进制全段夹具出发，直接添加一个子骨骼，
+    并保留夹具中显式的位宽标志。
     """
     source = tmp_path / "source.pmx"
     payload, _ = _pmx20_all_sections(index_size)
@@ -286,7 +285,7 @@ def test_legacy_record_provider_must_return_a_mapping(tmp_path):
 @pytest.mark.slow
 @pytest.mark.parametrize("pmx_path", corpus_cases("test_models", "pmx"))
 def test_real_corpus_parent_patch_dual_write_is_in_memory_only(pmx_path):
-    """Exercise the bridge against each authorized local PMX source snapshot."""
+    """针对每个获准的本地 PMX 源快照检验该桥接层。"""
     document = pypmxvmd.load_pmx_document(pmx_path)
     if document.model.header.version != 2.0:
         pytest.skip("legacy bridge is intentionally limited to PMX 2.0")

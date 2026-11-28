@@ -1,4 +1,4 @@
-"""Complete PMX 2.0 semantic validator behavior."""
+"""PMX 2.0 语义校验器的完整行为。"""
 
 import math
 import subprocess

@@ -1,4 +1,4 @@
-"""Transactional W11c editing of existing PMX 2.0 Joint records."""
+"""对已有 PMX 2.0 Joint 记录进行事务性 W11c 编辑。"""
 
 import hashlib
 import struct
@@ -82,8 +82,9 @@ def test_variable_names_and_rigid_body_sentinels_replace_only_one_record(
     assert patch.offset == original.start_offset
     assert len(patch.after) > len(patch.before)
     assert result.output_bytes[: patch.offset] == document.source_bytes[: patch.offset]
-    assert result.output_bytes[patch.offset + len(patch.after) :] == (
-        document.source_bytes[original.end_offset :]
+    assert (
+        result.output_bytes[patch.offset + len(patch.after) :]
+        == (document.source_bytes[original.end_offset :])
     )
     assert joint.name_jp == "長いジョイント名"
     assert joint.name_en == "Long Joint name"
@@ -257,8 +258,9 @@ def test_real_corpus_joint_edit_writes_only_to_tmp_and_preserves_source(
     assert result.changed_record_count == 1
     assert len(patch.after) > len(patch.before)
     assert result.output_bytes[: patch.offset] == document.source_bytes[: patch.offset]
-    assert result.output_bytes[patch.offset + len(patch.after) :] == (
-        document.source_bytes[original_span.end_offset :]
+    assert (
+        result.output_bytes[patch.offset + len(patch.after) :]
+        == (document.source_bytes[original_span.end_offset :])
     )
     assert reparsed.joints[0].name_en == edited_name_en
     assert reparsed.is_complete

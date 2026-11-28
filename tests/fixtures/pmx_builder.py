@@ -1,7 +1,7 @@
-"""Independent PMX 2.1 byte builders.
+"""独立的 PMX 2.1 字节构造器。
 
-These helpers intentionally use only :mod:`struct`; they do not import the
-production model, reader, validator, or writer.
+这些辅助函数刻意只使用 :mod:`struct`；它们不导入生产环境的模型、
+读取器、校验器或写入器。
 """
 
 from __future__ import annotations
@@ -48,11 +48,11 @@ def build_pmx21_fixture(
     include_anchor: bool = True,
     include_pin: bool = True,
 ) -> tuple[bytes, dict[str, int]]:
-    """Build a complete PMX 2.1 with every new record family."""
+    """构造一个包含所有新增记录类型的完整 PMX 2.1。"""
     data = _header(2.1, encoding, index_size)
     offsets: dict[str, int] = {}
 
-    # One QDEF vertex referencing one bone four times.
+    # 一个 QDEF 顶点，四次引用同一根骨骼。
     data.extend(struct.pack("<i", 1))
     data.extend(struct.pack("<3f3f2f", 1.0, 2.0, 3.0, 0.0, 1.0, 0.0, 0.25, 0.75))
     offsets["vertex_weight_mode"] = len(data)
@@ -62,10 +62,10 @@ def build_pmx21_fixture(
     data.extend(struct.pack("<4f", 0.25, 0.25, 0.25, 0.25))
     data.extend(struct.pack("<f", 1.0))
 
-    data.extend(struct.pack("<i", 0))  # Surface vertex-index count.
-    data.extend(struct.pack("<i", 0))  # Texture count.
+    data.extend(struct.pack("<i", 0))  # 表面顶点索引数量。
+    data.extend(struct.pack("<i", 0))  # 纹理数量。
 
-    # One PMX 2.1 material using vertex-colour, point and line flags.
+    # 一个使用顶点色、点和线标志的 PMX 2.1 材质。
     data.extend(struct.pack("<i", 1))
     data.extend(_string("材質", encoding))
     data.extend(_string("Material", encoding))
@@ -79,7 +79,7 @@ def build_pmx21_fixture(
     data.extend(_string("", encoding))
     data.extend(struct.pack("<i", 0))
 
-    # One offset-tail bone.
+    # 一根使用偏移尾部的骨骼。
     data.extend(struct.pack("<i", 1))
     data.extend(_string("骨", encoding))
     data.extend(_string("Bone", encoding))
@@ -87,7 +87,7 @@ def build_pmx21_fixture(
     data.extend(pack_index(-1, index_size))
     data.extend(struct.pack("<iH3f", 0, 0x001A, 0.0, 1.0, 0.0))
 
-    # Vertex, Flip and Impulse Morphs.
+    # Vertex、Flip 和 Impulse 表情。
     data.extend(struct.pack("<i", 3))
     data.extend(_string("頂点", encoding) + _string("Vertex", encoding))
     data.extend(struct.pack("<BBi", 4, 1, 1))
@@ -109,9 +109,9 @@ def build_pmx21_fixture(
     offsets["impulse_local"] = len(data)
     data.extend(struct.pack("<B3f3f", impulse_local, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0))
 
-    data.extend(struct.pack("<i", 0))  # Display frame count.
+    data.extend(struct.pack("<i", 0))  # 显示帧数量。
 
-    # One dynamic rigid body.
+    # 一个动态刚体。
     data.extend(struct.pack("<i", 1))
     data.extend(_string("剛体", encoding) + _string("Rigid body", encoding))
     data.extend(pack_index(0, index_size))
@@ -119,7 +119,7 @@ def build_pmx21_fixture(
     data.extend(struct.pack("<B", 0))
     data.extend(struct.pack("<3f3f3f5fB", *([1.0] * 14), 1))
 
-    # All six Joint types use the same PMX record layout.
+    # 全部六种 Joint 类型使用相同的 PMX 记录布局。
     data.extend(struct.pack("<i", 6))
     for joint_type in range(6):
         data.extend(_string(f"Joint {joint_type}", encoding) * 2)
@@ -182,7 +182,7 @@ def build_pmx21_fixture(
 
 
 def build_pmx20_qdef_fixture(*, index_size: int = 1) -> tuple[bytes, int]:
-    """Build a structurally complete PMX 2.0 containing one illegal QDEF."""
+    """构造一个结构完整但含有一个非法 QDEF 的 PMX 2.0。"""
     data = _header(2.0, 1, index_size)
     data.extend(struct.pack("<i", 1))
     data.extend(struct.pack("<3f3f2f", *([0.0] * 8)))
@@ -190,7 +190,7 @@ def build_pmx20_qdef_fixture(*, index_size: int = 1) -> tuple[bytes, int]:
     data.extend(struct.pack("<B", 4))
     data.extend(pack_index(0, index_size) * 4)
     data.extend(struct.pack("<4ff", 0.25, 0.25, 0.25, 0.25, 1.0))
-    data.extend(struct.pack("<iii", 0, 0, 0))  # Faces, textures, materials.
+    data.extend(struct.pack("<iii", 0, 0, 0))  # 面、纹理、材质。
     data.extend(struct.pack("<i", 1))
     data.extend(_string("骨", 1) + _string("Bone", 1))
     data.extend(struct.pack("<3f", 0.0, 0.0, 0.0))

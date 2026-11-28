@@ -1,9 +1,8 @@
-"""Round-trip tests for the public structured-text API."""
+"""公共结构化文本 API 的往返测试。"""
 
 import pytest
 
 import pypmxvmd
-
 
 TEXT_FUNCTIONS = (
     "load_vmd_text",

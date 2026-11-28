@@ -293,19 +293,29 @@ def test_complete_weight_batch_round_trips_all_modes(tmp_path):
     model.bones.append(PmxBone(name_jp="第二骨"))
     target = tmp_path / "batch-weights.pmx"
     edits = [
-        pypmxvmd.PmxWeightEdit(2, WeightMode.QDEF,
-                               ((0, 0.6), (1, 0.4), (-1, 0.0), (-1, 0.0))),
-        pypmxvmd.PmxWeightEdit(0, WeightMode.BDEF4,
-                               ((0, 0.7), (1, 0.3), (-1, 0.0), (-1, 0.0))),
-        pypmxvmd.PmxWeightEdit(1, WeightMode.SDEF, ((0, 0.25), (1, 0.75)),
-                               (0.1, 0.2, 0.3), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)),
+        pypmxvmd.PmxWeightEdit(
+            2, WeightMode.QDEF, ((0, 0.6), (1, 0.4), (-1, 0.0), (-1, 0.0))
+        ),
+        pypmxvmd.PmxWeightEdit(
+            0, WeightMode.BDEF4, ((0, 0.7), (1, 0.3), (-1, 0.0), (-1, 0.0))
+        ),
+        pypmxvmd.PmxWeightEdit(
+            1,
+            WeightMode.SDEF,
+            ((0, 0.25), (1, 0.75)),
+            (0.1, 0.2, 0.3),
+            (1.0, 0.0, 0.0),
+            (0.0, 1.0, 0.0),
+        ),
     ]
     with pypmxvmd.edit_pmx(model, output_path=target) as transaction:
         transaction.set_weight_batch(edits)
 
     reparsed = pypmxvmd.load_pmx(target)
     assert [v.weight_mode for v in reparsed.vertices] == [
-        WeightMode.BDEF4, WeightMode.SDEF, WeightMode.QDEF
+        WeightMode.BDEF4,
+        WeightMode.SDEF,
+        WeightMode.QDEF,
     ]
     assert reparsed.vertices[0].weight[0][0] == 0
     assert reparsed.vertices[0].weight[0][1] == pytest.approx(0.7)
@@ -323,12 +333,12 @@ def test_complete_weight_batch_restores_vertices_after_failure():
         transaction.add_bone(name_jp="第二骨")
         transaction.set_weight(2, WeightMode.BDEF2, ((0, 0.5), (1, 0.5)))
         with pytest.raises(pypmxvmd.PmxTransactionError, match="SDEF requires"):
-            transaction.set_weight_batch([
-                pypmxvmd.PmxWeightEdit(0, WeightMode.BDEF2,
-                                       ((0, 0.2), (1, 0.8))),
-                pypmxvmd.PmxWeightEdit(1, WeightMode.SDEF,
-                                       ((0, 0.2), (1, 0.8))),
-            ])
+            transaction.set_weight_batch(
+                [
+                    pypmxvmd.PmxWeightEdit(0, WeightMode.BDEF2, ((0, 0.2), (1, 0.8))),
+                    pypmxvmd.PmxWeightEdit(1, WeightMode.SDEF, ((0, 0.2), (1, 0.8))),
+                ]
+            )
         assert transaction.model.vertices[0].weight == [[0, 1.0]]
         assert transaction.model.vertices[1].weight == [[0, 1.0]]
         assert transaction.model.vertices[2].weight_mode is WeightMode.BDEF2
@@ -340,15 +350,20 @@ def test_complete_weight_batch_rejects_duplicate_and_pmx20_qdef(tmp_path):
     target = tmp_path / "never-written.pmx"
     with pypmxvmd.edit_pmx(model, output_path=target) as transaction:
         with pytest.raises(pypmxvmd.PmxTransactionError, match="duplicate"):
-            transaction.set_weight_batch([
-                pypmxvmd.PmxWeightEdit(0, WeightMode.BDEF1, ((0, 1.0),)),
-                pypmxvmd.PmxWeightEdit(0, WeightMode.BDEF1, ((0, 1.0),)),
-            ])
+            transaction.set_weight_batch(
+                [
+                    pypmxvmd.PmxWeightEdit(0, WeightMode.BDEF1, ((0, 1.0),)),
+                    pypmxvmd.PmxWeightEdit(0, WeightMode.BDEF1, ((0, 1.0),)),
+                ]
+            )
         with pytest.raises(pypmxvmd.PmxTransactionError, match=r"PMX 2\.1"):
-            transaction.set_weight_batch([
-                pypmxvmd.PmxWeightEdit(0, WeightMode.QDEF,
-                                       ((0, 1.0), (-1, 0.0), (-1, 0.0), (-1, 0.0))),
-            ])
+            transaction.set_weight_batch(
+                [
+                    pypmxvmd.PmxWeightEdit(
+                        0, WeightMode.QDEF, ((0, 1.0), (-1, 0.0), (-1, 0.0), (-1, 0.0))
+                    ),
+                ]
+            )
         assert transaction.model.vertices[0].weight_mode is WeightMode.BDEF1
         assert not target.exists()
     assert target.exists()
@@ -357,11 +372,13 @@ def test_complete_weight_batch_rejects_duplicate_and_pmx20_qdef(tmp_path):
 def test_complete_weight_batch_rejects_non_normalized_bdef4():
     with pypmxvmd.edit_pmx(_model("normalization")) as transaction:
         with pytest.raises(pypmxvmd.PmxTransactionError, match="sum to 1.0"):
-            transaction.set_weight_batch([
-                pypmxvmd.PmxWeightEdit(0, WeightMode.BDEF4,
-                                       ((0, 0.8), (-1, 0.0),
-                                        (-1, 0.0), (-1, 0.0))),
-            ])
+            transaction.set_weight_batch(
+                [
+                    pypmxvmd.PmxWeightEdit(
+                        0, WeightMode.BDEF4, ((0, 0.8), (-1, 0.0), (-1, 0.0), (-1, 0.0))
+                    ),
+                ]
+            )
         assert transaction.model.vertices[0].weight == [[0, 1.0]]
 
 

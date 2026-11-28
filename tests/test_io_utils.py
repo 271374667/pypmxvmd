@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""I/O utils and helpers coverage tests."""
+"""I/O 工具与辅助函数的覆盖率测试。"""
 
 from pathlib import Path
 

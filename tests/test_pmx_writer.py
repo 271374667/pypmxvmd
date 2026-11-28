@@ -1,4 +1,4 @@
-"""Correctness tests for the PMX writer."""
+"""PMX 写入器的正确性测试。"""
 
 import struct
 

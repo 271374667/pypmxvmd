@@ -1,4 +1,4 @@
-"""Regression tests for little-endian VMD struct layouts."""
+"""VMD 小端结构体布局的回归测试。"""
 
 import struct
 

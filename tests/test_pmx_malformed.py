@@ -1,11 +1,11 @@
-"""Malformed PMX bytes remain bounded and never produce output artifacts."""
+"""畸形 PMX 字节始终受限，且绝不产生输出产物。"""
 
 import struct
 
 import pytest
 
-from pypmxvmd.common.pmx import PmxFormatError, PmxLimits
 from pypmxvmd.common.parsers.pmx_parser import PmxParser
+from pypmxvmd.common.pmx import PmxFormatError, PmxLimits
 
 
 def _pmx_string(value: str) -> bytes:

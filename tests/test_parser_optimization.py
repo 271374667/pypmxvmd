@@ -1,4 +1,4 @@
-"""Field-level parity tests for standard, fast, and Cython parsers."""
+"""标准、fast 与 Cython 解析器之间的字段级一致性测试。"""
 
 from pathlib import Path
 

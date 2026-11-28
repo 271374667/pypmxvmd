@@ -1,4 +1,4 @@
-"""Field contracts for the PMX semantic model compatibility layer."""
+"""PMX 语义模型兼容层的字段契约。"""
 
 import copy
 
@@ -82,7 +82,7 @@ def test_material_preserves_indices_toon_layout_and_face_alias():
 
 
 def test_bone_flags_roundtrip_known_and_unknown_bits():
-    original = 0x4047  # Unknown bit 14 plus tail, rotation and translation.
+    original = 0x4047  # 未知位 14 加上尾端、旋转和平移位。
     flags = BoneFlags(value=original)
 
     assert flags.tail_usebonelink

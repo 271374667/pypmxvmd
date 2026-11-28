@@ -1,4 +1,4 @@
-"""Verify ordered control extension and actual canonical transaction rollback."""
+"""验证有序控制扩展以及真实的规范事务回滚。"""
 
 from collections.abc import Sequence
 from copy import deepcopy
@@ -27,7 +27,7 @@ from pypmxvmd.common.pmx.transaction import PmxEditTransaction
 
 
 class TestPmxBoneMorphItems:
-    """Use complete PMX 2.0/2.1 inputs and full canonical byte comparisons."""
+    """使用完整的 PMX 2.0/2.1 输入以及完整的规范字节比对。"""
 
     @staticmethod
     def model(version: float = 2.0) -> PmxModel:

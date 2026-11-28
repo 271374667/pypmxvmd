@@ -1,4 +1,4 @@
-"""Canonical PMX 2.0/2.1 writer layout and safety tests."""
+"""PMX 2.0/2.1 规范写入器布局与安全性测试。"""
 
 from pathlib import Path
 from types import SimpleNamespace

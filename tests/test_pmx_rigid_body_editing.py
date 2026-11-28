@@ -1,4 +1,4 @@
-"""Transactional W11b editing of existing PMX Rigid Body records."""
+"""对已有 PMX Rigid Body 记录进行事务性 W11b 编辑。"""
 
 import hashlib
 
@@ -77,8 +77,9 @@ def test_variable_names_and_bone_index_sentinel_replace_only_one_record(
     assert patch.offset == original.start_offset
     assert len(patch.after) > len(patch.before)
     assert result.output_bytes[: patch.offset] == document.source_bytes[: patch.offset]
-    assert result.output_bytes[patch.offset + len(patch.after) :] == (
-        document.source_bytes[original.end_offset :]
+    assert (
+        result.output_bytes[patch.offset + len(patch.after) :]
+        == (document.source_bytes[original.end_offset :])
     )
     assert body.name_jp == "長い剛体名"
     assert body.name_en == "Long rigid body name"
@@ -244,9 +245,9 @@ def test_real_corpus_rigid_body_edit_writes_only_to_tmp_and_preserves_source(
 ):
     before_hash = _sha256(pmx_path)
     document = pypmxvmd.load_pmx_document(pmx_path)
-    assert (
-        document.model.rigidbodies
-    ), f"required Rigid Body corpus is empty: {pmx_path}"
+    assert document.model.rigidbodies, (
+        f"required Rigid Body corpus is empty: {pmx_path}"
+    )
     original_name_en = document.model.rigidbodies[0].name_en
     edited_name_en = f"{original_name_en} W11b"
     editor = document.edit_rigid_bodies()
@@ -261,8 +262,9 @@ def test_real_corpus_rigid_body_edit_writes_only_to_tmp_and_preserves_source(
     assert result.changed_record_count == 1
     assert len(patch.after) > len(patch.before)
     assert result.output_bytes[: patch.offset] == document.source_bytes[: patch.offset]
-    assert result.output_bytes[patch.offset + len(patch.after) :] == (
-        document.source_bytes[original_span.end_offset :]
+    assert (
+        result.output_bytes[patch.offset + len(patch.after) :]
+        == (document.source_bytes[original_span.end_offset :])
     )
     assert reparsed.rigidbodies[0].name_en == edited_name_en
     assert reparsed.is_complete

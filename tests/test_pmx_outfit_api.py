@@ -999,8 +999,8 @@ def test_operation_preflight_rejects_different_source_target_texture_content(
     )
     (source_dir / "shared.png").write_bytes(b"source")
     (target_dir / "shared.png").write_bytes(b"target")
-    # Keep PMX parents distinct from the explicit asset roots to exercise the
-    # real external-assets layout without copying any source files.
+    # 让 PMX 父目录与显式资源根目录保持不同，以在不复制任何源文件的情况下
+    # 检验真实的外部资源布局。
     workspace = PmxWorkspace(tmp_path / "workspace")
     plan = _asset_plan(
         source_path,
@@ -1813,8 +1813,8 @@ def test_safe_removal_keeps_shared_bones_rigid_bodies_and_joints():
     assert result.report["removal_report"]["removed_bones"] == (1,)
     assert result.report["removal_report"]["removed_rigid_bodies"] == (0,)
     assert result.report["removal_report"]["removed_joints"] == (0,)
-    # The replacement part legitimately reintroduces its clothing bone; the
-    # removal report proves the target's exclusive bone was deleted first.
+    # 替换部件合理地重新引入了它自己的服装骨骼；移除报告证明目标独有的骨骼
+    # 已被先删除。
     assert [bone.name_jp for bone in result.model.bones] == ["中心", "共享骨", "服装骨"]
     assert [body.name_jp for body in result.model.rigidbodies] == ["共享刚体"]
     assert [joint.name_jp for joint in result.model.joints] == ["共享关节"]

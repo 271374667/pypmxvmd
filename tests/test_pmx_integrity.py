@@ -1,4 +1,4 @@
-"""PMX completeness reports and fail-closed public read behavior."""
+"""PMX 完整性报告与失败关闭式公共读取行为。"""
 
 import struct
 
@@ -19,15 +19,15 @@ def _pmx_string(value: str) -> bytes:
 
 
 def _minimal_complete_pmx20_bytes() -> bytes:
-    """Build a structurally complete PMX 2.0 with every section empty."""
+    """构建一个结构上完整、各段均为空的 PMX 2.0。"""
     data = bytearray(b"PMX ")
     data.extend(struct.pack("<f", 2.0))
     data.extend(bytes((8, 1, 0, 1, 1, 1, 1, 1, 1)))
     for value in ("最小", "Minimal", "", ""):
         data.extend(_pmx_string(value))
 
-    # Vertices, face indices, textures, materials, bones, morphs,
-    # display frames, rigid bodies and joints.
+    # 顶点、面索引、纹理、材质、骨骼、表情、
+    # 显示帧、刚体和关节。
     for _ in range(9):
         data.extend(struct.pack("<I", 0))
     return bytes(data)
@@ -36,7 +36,7 @@ def _minimal_complete_pmx20_bytes() -> bytes:
 def _minimal_complete_pmx21_bytes() -> bytes:
     data = bytearray(_minimal_complete_pmx20_bytes())
     data[4:8] = struct.pack("<f", 2.1)
-    data.extend(struct.pack("<i", 0))  # Soft Body count.
+    data.extend(struct.pack("<i", 0))  # Soft Body 数量。
     return bytes(data)
 
 
@@ -160,7 +160,7 @@ def test_negative_and_excessive_section_counts_fail_before_iteration(tmp_path):
 
 def test_invalid_header_index_width_has_exact_offset(tmp_path):
     source = bytearray(_minimal_complete_pmx20_bytes())
-    source[11] = 3  # Vertex index byte width.
+    source[11] = 3  # 顶点索引字节宽度。
     path = tmp_path / "invalid-index-width.pmx"
     path.write_bytes(source)
 

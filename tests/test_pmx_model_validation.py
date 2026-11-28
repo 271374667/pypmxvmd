@@ -1,4 +1,4 @@
-"""Actionable validation failures for priority PMX model records."""
+"""针对重点 PMX 模型记录的可操作校验失败信息。"""
 
 import pytest
 

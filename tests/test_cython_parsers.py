@@ -1,4 +1,4 @@
-"""Correctness, integrity, and trend tests for native Cython modules."""
+"""原生 Cython 模块的正确性、完整性与趋势测试。"""
 
 import time
 from pathlib import Path
@@ -19,7 +19,6 @@ except ImportError:
 
 from pypmxvmd.common.parsers.pmx_parser import PmxParser
 from pypmxvmd.common.parsers.vmd_parser import VmdParser
-
 
 pytestmark = [
     pytest.mark.cython,
@@ -121,18 +120,14 @@ class TestFastBinaryReader:
             reader.read_index(size)
 
 
-def test_synthetic_vmd_matches_standard(
-    sample_vmd_file, assert_model_equal
-):
+def test_synthetic_vmd_matches_standard(sample_vmd_file, assert_model_equal):
     standard = VmdParser()._parse_file_python(sample_vmd_file)
     cython = parse_vmd_cython(sample_vmd_file.read_bytes(), False)
 
     assert_model_equal(cython, standard, "vmd")
 
 
-def test_synthetic_pmx_matches_standard(
-    sample_pmx_file, assert_model_equal
-):
+def test_synthetic_pmx_matches_standard(sample_pmx_file, assert_model_equal):
     standard = PmxParser()._parse_file_python(sample_pmx_file)
     cython = parse_pmx_cython(sample_pmx_file.read_bytes(), False)
 

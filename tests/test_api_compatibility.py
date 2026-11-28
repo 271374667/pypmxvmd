@@ -1,4 +1,4 @@
-"""Compatibility and fail-closed mode tests for the PMX public API."""
+"""PMX 公共 API 的兼容性与失败关闭模式测试。"""
 
 import inspect
 

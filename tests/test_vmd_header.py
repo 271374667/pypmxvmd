@@ -1,4 +1,4 @@
-"""VMD header parsing tests."""
+"""VMD 头部解析测试。"""
 
 import pytest
 
@@ -22,9 +22,7 @@ def create_header(version_marker, model_name, name_length):
         (b"file", "Legacy", 10, 1),
     ],
 )
-def test_vmd_header_parsing(
-    version_marker, model_name, name_length, expected_version
-):
+def test_vmd_header_parsing(version_marker, model_name, name_length, expected_version):
     header = VmdParser()._parse_header(
         create_header(version_marker, model_name, name_length),
         False,

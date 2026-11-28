@@ -1,4 +1,4 @@
-"""Parse a hand-encoded VMD containing bone and morph sections."""
+"""解析手工编码的 VMD，包含骨骼段与表情段。"""
 
 import struct
 

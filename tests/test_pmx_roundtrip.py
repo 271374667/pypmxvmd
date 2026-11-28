@@ -1,4 +1,4 @@
-"""Semantic and real-corpus PMX 2.0 canonical round-trip tests."""
+"""PMX 2.0 规范往返的语义与真实语料库测试。"""
 
 import hashlib
 

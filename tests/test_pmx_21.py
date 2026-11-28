@@ -1,4 +1,4 @@
-"""PMX 2.1 fixed-byte, semantic, malformed-input, and round-trip tests."""
+"""PMX 2.1 固定字节、语义、畸形输入与往返测试。"""
 
 from __future__ import annotations
 

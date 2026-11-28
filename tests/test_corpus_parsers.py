@@ -1,4 +1,4 @@
-"""Smoke tests for the local real-world PMX and VMD corpus."""
+"""针对本地真实 PMX 与 VMD 语料库的冒烟测试。"""
 
 from pathlib import Path
 
@@ -7,12 +7,11 @@ import pytest
 from pypmxvmd.common.parsers.pmx_parser import PmxParser
 from pypmxvmd.common.parsers.vmd_parser import VmdParser
 
-
 DATA_DIR = Path(__file__).parent / "data"
 
 
 def corpus_cases(directory: str, suffix: str):
-    """Return stable parameters, or one explicit skip when corpus is absent."""
+    """返回稳定的参数；语料库不存在时返回一个显式跳过项。"""
     files = sorted((DATA_DIR / directory).rglob(f"*.{suffix}"))
     if not files:
         return [
@@ -31,7 +30,7 @@ def corpus_cases(directory: str, suffix: str):
 @pytest.mark.slow
 @pytest.mark.parametrize("pmx_path", corpus_cases("test_models", "pmx"))
 def test_pmx20_corpus_parses_completely(pmx_path):
-    """Every available PMX 2.0 model must parse through Joint to EOF."""
+    """每个可用的 PMX 2.0 模型都必须从 Joint 一直解析到 EOF。"""
     parser = PmxParser()
     result = parser.parse_file_partial(pmx_path)
     model = parser.parse_file(pmx_path)
@@ -56,7 +55,7 @@ def test_pmx20_corpus_parses_completely(pmx_path):
 @pytest.mark.slow
 @pytest.mark.parametrize("vmd_path", corpus_cases("test_vmds", "vmd"))
 def test_vmd_corpus_parses_through_public_path(vmd_path):
-    """Every available VMD motion must parse through the default path."""
+    """每个可用的 VMD 动作都必须通过默认路径解析成功。"""
     motion = VmdParser().parse_file(vmd_path)
     frame_count = sum(
         len(frames)

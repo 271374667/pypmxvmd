@@ -1,4 +1,4 @@
-"""Guards against native alignment in active PMX fixed records."""
+"""防止生效中的 PMX 固定记录出现原生字节对齐的防护测试。"""
 
 import ast
 import struct
@@ -17,12 +17,12 @@ def _pmx_string(value: str) -> bytes:
 def _pmx20_with_one_material(toon_flag: int, toon_payload: bytes) -> bytes:
     data = bytearray(b"PMX ")
     data.extend(struct.pack("<f", 2.0))
-    # UTF-8, no extra UV, 1-byte vertex indices, 2-byte other indices.
+    # UTF-8、无附加 UV、顶点索引 1 字节，其余索引 2 字节。
     data.extend(bytes((8, 1, 0, 1, 2, 2, 2, 2, 2)))
     for value in ("模型", "Model", "", ""):
         data.extend(_pmx_string(value))
 
-    data.extend(struct.pack("<iii", 0, 0, 1))  # vertices, indices, textures
+    data.extend(struct.pack("<iii", 0, 0, 1))  # 顶点数、面索引数、纹理数
     data.extend(_pmx_string("toon/custom.bmp"))
     data.extend(struct.pack("<i", 1))
     data.extend(_pmx_string("材质"))
@@ -35,7 +35,7 @@ def _pmx20_with_one_material(toon_flag: int, toon_payload: bytes) -> bytes:
     data.extend(_pmx_string(""))
     data.extend(struct.pack("<i", 0))
 
-    # Bones, morphs, display frames, rigid bodies and joints.
+    # 骨骼、表情、显示帧、刚体和关节。
     data.extend(struct.pack("<5i", 0, 0, 0, 0, 0))
     return bytes(data)
 

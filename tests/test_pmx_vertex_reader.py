@@ -1,11 +1,11 @@
-"""Lossless PMX additional-UV and SDEF vertex reader coverage."""
+"""PMX 附加 UV 与 SDEF 顶点无损读取器覆盖率测试。"""
 
 import struct
 
 import pytest
 
 from pypmxvmd.common.models.pmx import WeightMode
-from pypmxvmd.common.parsers.pmx_parser import PmxParser, _CYTHON_AVAILABLE
+from pypmxvmd.common.parsers.pmx_parser import _CYTHON_AVAILABLE, PmxParser
 
 
 def _pmx_string(value: str) -> bytes:
@@ -38,10 +38,10 @@ def _pmx20_sdef_vertex(additional_uv_count: int, bone_index_size: int) -> bytes:
     data.extend(struct.pack("<3f", 7.0, 8.0, 9.0))
     data.extend(struct.pack("<f", 1.5))
 
-    # Faces, textures and materials.
+    # 面、纹理和材质。
     data.extend(struct.pack("<3i", 0, 0, 0))
 
-    # One bone referenced by the SDEF weights.
+    # SDEF 权重引用的一根骨骼。
     data.extend(struct.pack("<i", 1))
     data.extend(_pmx_string("センター"))
     data.extend(_pmx_string("Center"))
@@ -49,7 +49,7 @@ def _pmx20_sdef_vertex(additional_uv_count: int, bone_index_size: int) -> bytes:
     data.extend(_bone_index(-1, bone_index_size))
     data.extend(struct.pack("<iH3f", 0, 0x001A, 0.0, 1.0, 0.0))
 
-    # Morphs, display frames, rigid bodies and joints.
+    # 表情、显示帧、刚体和关节。
     data.extend(struct.pack("<4i", 0, 0, 0, 0))
     return bytes(data)
 

@@ -1,4 +1,4 @@
-"""Synthetic contracts for read-only PMX/VMD motion diagnostics."""
+"""只读 PMX/VMD 动作诊断的合成契约。"""
 
 import hashlib
 import json

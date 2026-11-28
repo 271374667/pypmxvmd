@@ -1,1 +1,1 @@
-"""Independent binary fixtures used by PMX protocol tests."""
+"""供 PMX 协议测试使用的独立二进制夹具。"""

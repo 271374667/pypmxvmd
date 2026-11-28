@@ -1,4 +1,4 @@
-"""PMX writer checks for index-width transitions."""
+"""针对索引位宽转换的 PMX 写入器检查。"""
 
 import pytest
 
@@ -7,7 +7,7 @@ from pypmxvmd.common.parsers.pmx_parser import PmxParser
 
 
 def create_large_pmx_model(grid_size=20):
-    """Create enough vertices to require indexes greater than 255."""
+    """创建足够多的顶点，使索引超过 255。"""
     model = PmxModel()
     model.header = PmxHeader(
         version=2.0,
@@ -46,9 +46,7 @@ def test_large_vertex_indexes_roundtrip(tmp_path):
     path = tmp_path / "large.pmx"
 
     PmxParser().write_file_partial(model, path)
-    loaded = PmxParser().parse_file_partial(
-        path, implementation="fast"
-    ).model
+    loaded = PmxParser().parse_file_partial(path, implementation="fast").model
 
     assert len(model.vertices) == 400
     assert max(index for face in model.faces for index in face) > 255

@@ -1,4 +1,4 @@
-"""Contracts for read-only PMX/VMD motion repair candidates."""
+"""只读 PMX/VMD 动作修复候选方案的契约。"""
 
 import hashlib
 import json
@@ -193,7 +193,7 @@ def _replace_plan_candidates(
 
 
 def _assert_parent_runtime_order(model: PmxModel, bone_index: int) -> None:
-    """Assert that a Bone's parent is evaluated before the child."""
+    """断言 Bone 的父级先于子级参与求值。"""
     bone = model.bones[bone_index]
     if bone.parent_index < 0:
         return
@@ -811,11 +811,13 @@ def test_apply_preserves_existing_group_nested_morph_outside_bone_section(
         "Invalid PMX field morphs[2].items[0].morph_index: "
         "expected non-group morph target, actual=1",
     )
-    assert output_document.source_bytes[: source_section.start_offset] == (
-        source_document.source_bytes[: source_section.start_offset]
+    assert (
+        output_document.source_bytes[: source_section.start_offset]
+        == (source_document.source_bytes[: source_section.start_offset])
     )
-    assert output_document.source_bytes[output_section.end_offset :] == (
-        source_document.source_bytes[source_section.end_offset :]
+    assert (
+        output_document.source_bytes[output_section.end_offset :]
+        == (source_document.source_bytes[source_section.end_offset :])
     )
     assert output_document.model.morphs == source_document.model.morphs
     assert (

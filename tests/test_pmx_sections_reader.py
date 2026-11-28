@@ -1,4 +1,4 @@
-"""PMX 2.0 Morph, Display Frame and physics reader coverage."""
+"""PMX 2.0 Morph、显示帧与物理段读取器覆盖率测试。"""
 
 import struct
 
@@ -50,24 +50,24 @@ def _morph_header(name: str, panel: int, morph_type: int) -> bytes:
 
 
 def _pmx20_all_sections(index_size: int = 2) -> tuple[bytes, dict[str, int]]:
-    """Build every PMX 2.0 Morph type, a frame, three bodies and a joint."""
+    """构建全部 PMX 2.0 Morph 类型、一个显示帧、三个刚体和一个关节。"""
     data = bytearray(b"PMX ")
     data.extend(struct.pack("<f", 2.0))
     data.extend(bytes((8, 1, 0, *([index_size] * 6))))
     for value in ("全区块", "All sections", "", ""):
         data.extend(_pmx_string(value))
 
-    # One BDEF1 vertex.
+    # 一个 BDEF1 顶点。
     data.extend(struct.pack("<i", 1))
     data.extend(struct.pack("<3f3f2f", 0.0, 1.0, 2.0, 0.0, 1.0, 0.0, 0.25, 0.75))
     data.extend(struct.pack("<B", 0))
     data.extend(_index(0, index_size))
     data.extend(struct.pack("<f", 1.0))
 
-    data.extend(struct.pack("<i", 0))  # Face vertex-index count.
-    data.extend(struct.pack("<i", 0))  # Texture count.
+    data.extend(struct.pack("<i", 0))  # 面顶点索引数量。
+    data.extend(struct.pack("<i", 0))  # 纹理数量。
 
-    # One material with no texture references and zero assigned faces.
+    # 一个不引用纹理、分配面数为零的材质。
     data.extend(struct.pack("<i", 1))
     data.extend(_pmx_string("材質"))
     data.extend(_pmx_string("Material"))
@@ -76,11 +76,11 @@ def _pmx20_all_sections(index_size: int = 2) -> tuple[bytes, dict[str, int]]:
     data.extend(struct.pack("<B4ff", 0, 0.0, 0.0, 0.0, 1.0, 1.0))
     data.extend(_index(-1, index_size))
     data.extend(_index(-1, index_size))
-    data.extend(struct.pack("<BBB", 0, 1, 0))  # Sphere mode, shared Toon, toon01.
+    data.extend(struct.pack("<BBB", 0, 1, 0))  # 球面模式、共享 Toon、toon01。
     data.extend(_pmx_string(""))
     data.extend(struct.pack("<i", 0))
 
-    # One offset-tail bone.
+    # 一根偏移尾端骨骼。
     data.extend(struct.pack("<i", 1))
     data.extend(_pmx_string("センター"))
     data.extend(_pmx_string("Center"))
@@ -88,7 +88,7 @@ def _pmx20_all_sections(index_size: int = 2) -> tuple[bytes, dict[str, int]]:
     data.extend(_index(-1, index_size))
     data.extend(struct.pack("<iH3f", 0, 0x001A, 0.0, 1.0, 0.0))
 
-    # Nine PMX 2.0 morphs: Vertex, Bone, UV, UV1..4, Material, Group.
+    # 九种 PMX 2.0 morph：Vertex、Bone、UV、UV1..4、Material、Group。
     data.extend(struct.pack("<i", 9))
 
     data.extend(_morph_header("Vertex", 1, 1))
@@ -132,7 +132,7 @@ def _pmx20_all_sections(index_size: int = 2) -> tuple[bytes, dict[str, int]]:
     data.extend(_index(0, index_size))
     data.extend(struct.pack("<f", 0.75))
 
-    # One special display frame with one Bone and one Morph item.
+    # 一个特殊显示帧，含一个 Bone 项和一个 Morph 项。
     data.extend(struct.pack("<i", 1))
     data.extend(_pmx_string("Root"))
     data.extend(_pmx_string("Root"))
@@ -143,7 +143,7 @@ def _pmx20_all_sections(index_size: int = 2) -> tuple[bytes, dict[str, int]]:
     data.extend(struct.pack("<B", 1))
     data.extend(_index(0, index_size))
 
-    # Sphere/static, box/dynamic and capsule/dynamic+bone bodies.
+    # 球体/静态、盒体/动态、胶囊体/动态+骨骼的刚体。
     data.extend(struct.pack("<i", 3))
     for body_index, (shape, mode, bone_index, group, mask) in enumerate(
         (
@@ -169,7 +169,7 @@ def _pmx20_all_sections(index_size: int = 2) -> tuple[bytes, dict[str, int]]:
             offsets["rigid_mode"] = len(data)
         data.extend(struct.pack("<B", mode))
 
-    # One Spring 6DOF joint with eight distinct vec3 fields.
+    # 一个含有八个不同 vec3 字段的 Spring 6DOF 关节。
     data.extend(struct.pack("<i", 1))
     data.extend(_pmx_string("Joint"))
     data.extend(_pmx_string("Joint"))

@@ -1,4 +1,4 @@
-"""Cross-project transaction contract for explicit 0047 IK plans."""
+"""显式 0047 IK 方案的跨项目事务契约。"""
 
 import hashlib
 from dataclasses import dataclass

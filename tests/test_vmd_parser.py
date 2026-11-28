@@ -1,4 +1,4 @@
-"""Synthetic tests for VMD binary and text parser entry points."""
+"""VMD 二进制与文本解析器入口的合成测试。"""
 
 import pytest
 

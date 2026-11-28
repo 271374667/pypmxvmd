@@ -1,8 +1,8 @@
-"""Synthetic PMX models used by the high-level outfit API tests.
+"""供高层换装 API 测试使用的合成 PMX 模型。
 
-The fixture deliberately contains more cross-section references than the tiny
-models used by the basic API tests.  It is not a sample model and must remain
-safe to regenerate in memory only.
+该夹具刻意比基础 API 测试中使用的小型模型
+包含更多的交叉引用。它不是示例模型，
+必须保持只能在内存中安全重建。
 """
 
 from __future__ import annotations
@@ -41,11 +41,11 @@ def build_outfit_fixture(
     include_physics: bool = True,
     cloth_name: str = "服装",
 ) -> PmxModel:
-    """Return a validated PMX 2.0 model with a three-material part layout.
+    """返回一个采用三材质部件布局且已通过校验的 PMX 2.0 模型。
 
-    Material 0 is body, Material 1 is the removable clothing part, and
-    Material 2 is a retained accessory.  Bone 1 and rigid body 0 are clothing
-    exclusive; bone 0/body 1 are shared by retained faces and physics.
+    材质 0 是身体，材质 1 是可脱卸的服装部件，
+    材质 2 是保留的配饰。骨骼 1 和刚体 0 为服装专用；
+    骨骼 0 / 刚体 1 由保留的面和物理模拟共享。
     """
     if index_size not in {1, 2, 4}:
         raise ValueError("index_size must be 1, 2, or 4")

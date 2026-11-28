@@ -1,4 +1,4 @@
-"""Unit tests for the bounds-checked PMX binary cursor."""
+"""带边界检查的 PMX 二进制游标单元测试。"""
 
 import struct
 

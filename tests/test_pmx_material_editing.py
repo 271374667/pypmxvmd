@@ -1,4 +1,4 @@
-"""Transactional W11d editing of existing PMX 2.0 Material records."""
+"""对已有 PMX 2.0 Material 记录进行事务性 W11d 编辑。"""
 
 import hashlib
 import struct
@@ -110,10 +110,10 @@ def _pmx20_with_two_materials(index_size=2):
     data.extend(_index(-1, index_size))
     data.extend(struct.pack("<iH3f", 0, 0x001A, 0.0, 1.0, 0.0))
 
-    data.extend(struct.pack("<i", 0))  # Morphs.
-    data.extend(struct.pack("<i", 0))  # Display frames.
-    data.extend(struct.pack("<i", 0))  # Rigid bodies.
-    data.extend(struct.pack("<i", 0))  # Joints.
+    data.extend(struct.pack("<i", 0))  # 表情。
+    data.extend(struct.pack("<i", 0))  # 显示帧。
+    data.extend(struct.pack("<i", 0))  # 刚体。
+    data.extend(struct.pack("<i", 0))  # 关节。
     return bytes(data)
 
 
@@ -184,8 +184,9 @@ def test_variable_strings_and_texture_indices_replace_only_one_record(
     assert patch.offset == original.start_offset
     assert len(patch.after) > len(patch.before)
     assert result.output_bytes[: patch.offset] == document.source_bytes[: patch.offset]
-    assert result.output_bytes[patch.offset + len(patch.after) :] == (
-        document.source_bytes[original.end_offset :]
+    assert (
+        result.output_bytes[patch.offset + len(patch.after) :]
+        == (document.source_bytes[original.end_offset :])
     )
     assert material.name_jp == "長い材質名"
     assert material.comment == "long material comment"
@@ -434,8 +435,9 @@ def test_real_corpus_material_edit_writes_only_to_tmp_and_preserves_source(
     assert result.changed_record_count == 1
     assert len(patch.after) > len(patch.before)
     assert result.output_bytes[: patch.offset] == document.source_bytes[: patch.offset]
-    assert result.output_bytes[patch.offset + len(patch.after) :] == (
-        document.source_bytes[original_span.end_offset :]
+    assert (
+        result.output_bytes[patch.offset + len(patch.after) :]
+        == (document.source_bytes[original_span.end_offset :])
     )
     assert reparsed.materials[0].name_en == f"{original_name_en} W11d"
     assert reparsed.materials[0].comment == f"{original_comment} W11d"

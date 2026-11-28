@@ -1,4 +1,4 @@
-"""PMX 2.x Bone-section reader coverage."""
+"""PMX 2.x Bone 段读取器覆盖率测试。"""
 
 import struct
 
@@ -18,20 +18,20 @@ def _bone_index(value: int, size: int) -> bytes:
 
 
 def _pmx20_with_bones(bone_index_size: int) -> tuple[bytes, dict[str, int]]:
-    """Build a small valid IK chain covering every conditional Bone field."""
+    """构建一条覆盖所有条件性 Bone 字段的小型合法 IK 链。"""
     data = bytearray(b"PMX ")
     data.extend(struct.pack("<f", 2.0))
     data.extend(bytes((8, 1, 0, 1, 1, 1, bone_index_size, 1, 1)))
     for value in ("骨骼测试", "Bone test", "", ""):
         data.extend(_pmx_string(value))
 
-    # Vertices, face indices, textures and materials.
+    # 顶点、面索引、纹理和材质。
     data.extend(struct.pack("<4i", 0, 0, 0, 0))
 
     offsets = {"bone_count": len(data)}
     data.extend(struct.pack("<i", 4))
 
-    # An offset-tail root bone verifies the PMXEditor “relative” tail mode.
+    # 使用偏移尾端的根骨骼验证 PMXEditor 的 “relative” 尾端模式。
     data.extend(_pmx_string("センター"))
     data.extend(_pmx_string("Center"))
     data.extend(struct.pack("<3f", 0.0, 9.0, 0.0))
@@ -39,14 +39,14 @@ def _pmx20_with_bones(bone_index_size: int) -> tuple[bytes, dict[str, int]]:
     data.extend(struct.pack("<iH", 2, 0x001A))
     data.extend(struct.pack("<3f", 0.0, 1.0, 0.0))
 
-    # All defined flags, including local append (0x0080), plus two IK links.
+    # 所有已定义的标志（包括 local append（0x0080）），外加两条 IK 链接。
     all_flags = 0x3FBF
     data.extend(_pmx_string("足ＩＫ"))
     data.extend(_pmx_string("Leg IK"))
     data.extend(struct.pack("<3f", 1.0, 2.0, 3.0))
     data.extend(_bone_index(0, bone_index_size))
     data.extend(struct.pack("<iH", 4, all_flags))
-    data.extend(_bone_index(0, bone_index_size))  # Bone-link tail mode.
+    data.extend(_bone_index(0, bone_index_size))  # 骨骼链接尾端模式。
     data.extend(_bone_index(0, bone_index_size))
     data.extend(struct.pack("<f", 0.5))
     data.extend(struct.pack("<3f", 1.0, 0.0, 0.0))
@@ -71,7 +71,7 @@ def _pmx20_with_bones(bone_index_size: int) -> tuple[bytes, dict[str, int]]:
     data.extend(struct.pack("<3f", -0.5, -0.25, -0.125))
     data.extend(struct.pack("<3f", 0.5, 0.25, 0.125))
 
-    # The target is a separate root; its child supplies the second unique link.
+    # 目标是独立的根节点；其子骨骼提供第二条唯一链接。
     data.extend(_pmx_string("ＩＫターゲット"))
     data.extend(_pmx_string("IK Target"))
     data.extend(struct.pack("<3f", 1.0, 0.0, 0.0))
@@ -87,7 +87,7 @@ def _pmx20_with_bones(bone_index_size: int) -> tuple[bytes, dict[str, int]]:
     data.extend(struct.pack("<iH", 0, 0x001A))
     data.extend(struct.pack("<3f", 0.0, 1.0, 0.0))
 
-    # Morphs, display frames, rigid bodies and joints remain for later stages.
+    # 表情、显示帧、刚体和关节留待后续阶段处理。
     data.extend(struct.pack("<4i", 0, 0, 0, 0))
     return bytes(data), offsets
 

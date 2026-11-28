@@ -1,4 +1,4 @@
-"""VPD parser and model validation tests."""
+"""VPD 解析器与模型校验测试。"""
 
 import pytest
 

@@ -1,4 +1,4 @@
-"""Focused smoke tests for public API dispatch errors."""
+"""针对公共 API 分发错误的聚焦冒烟测试。"""
 
 import pytest
 

@@ -1,4 +1,4 @@
-"""Source-backed PMX document loading and no-op preservation tests."""
+"""基于源文件的 PMX 文档加载与空操作保持测试。"""
 
 import hashlib
 from copy import deepcopy

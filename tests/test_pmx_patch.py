@@ -1,4 +1,4 @@
-"""Fixed-width PMX lossless patch safety and semantic whitelist tests."""
+"""固定宽度 PMX 无损补丁安全性与语义白名单测试。"""
 
 from copy import deepcopy
 

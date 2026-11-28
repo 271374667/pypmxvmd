@@ -1,4 +1,4 @@
-"""Shared pytest fixtures for deterministic synthetic PMX/VMD/VPD data."""
+"""用于确定性合成 PMX/VMD/VPD 数据的共享 pytest 夹具。"""
 
 from enum import Enum
 from pathlib import Path
@@ -17,31 +17,30 @@ from pypmxvmd.common.models.vpd import VpdBonePose, VpdMorphPose, VpdPose
 from pypmxvmd.common.parsers.pmx_parser import PmxParser
 from pypmxvmd.common.parsers.vmd_parser import VmdParser
 
-
 TEST_DATA_DIR = Path(__file__).parent / "data"
 
 
 @pytest.fixture
 def test_data_dir():
-    """Return the root for optional local test data."""
+    """返回可选的本地测试数据的根目录。"""
     return TEST_DATA_DIR
 
 
 @pytest.fixture(scope="session")
 def test_models_dir():
-    """Return the local real-world PMX corpus directory."""
+    """返回本地真实 PMX 语料库目录。"""
     return TEST_DATA_DIR / "test_models"
 
 
 @pytest.fixture(scope="session")
 def test_vmds_dir():
-    """Return the local real-world VMD corpus directory."""
+    """返回本地真实 VMD 语料库目录。"""
     return TEST_DATA_DIR / "test_vmds"
 
 
 @pytest.fixture
 def sample_pmx_model():
-    """Build a minimal PMX 2.0 model with one material and one face."""
+    """构建一个包含一个材质和一个面的最小 PMX 2.0 模型。"""
     model = PmxModel()
     model.header = PmxHeader(
         version=2.0,
@@ -72,7 +71,7 @@ def sample_pmx_model():
 
 @pytest.fixture
 def sample_pmx_file(tmp_path, sample_pmx_model):
-    """Write the synthetic PMX model to an isolated path."""
+    """将合成 PMX 模型写入隔离路径。"""
     path = tmp_path / "sample.pmx"
     PmxParser().write_file_partial(sample_pmx_model, path)
     return path
@@ -80,7 +79,7 @@ def sample_pmx_file(tmp_path, sample_pmx_model):
 
 @pytest.fixture
 def sample_vmd_file(tmp_path, sample_vmd_motion):
-    """Write the synthetic VMD motion to an isolated path."""
+    """将合成 VMD 动作写入隔离路径。"""
     path = tmp_path / "sample.vmd"
     VmdParser().write_file(sample_vmd_motion, path)
     return path
@@ -88,7 +87,7 @@ def sample_vmd_file(tmp_path, sample_vmd_motion):
 
 @pytest.fixture
 def sample_vmd_motion():
-    """Build a small VMD motion with bone and morph sections."""
+    """构建一个包含骨骼和表情段的小型 VMD 动作。"""
     motion = VmdMotion()
     motion.header = VmdHeader(version=2, model_name="TestModel")
     motion.bone_frames = [
@@ -107,7 +106,7 @@ def sample_vmd_motion():
 
 @pytest.fixture
 def sample_vpd_pose():
-    """Build a small VPD pose with Japanese bone and morph names."""
+    """构建一个使用日文骨骼和表情名称的小型 VPD 姿态。"""
     return VpdPose(
         model_name="TestModel",
         bone_poses=[
@@ -122,14 +121,16 @@ def sample_vpd_pose():
 
 
 def _assert_semantic_equal(actual, expected, path="root"):
-    """Recursively compare every model field with an actionable failure path."""
+    """递归比较每个模型字段，并在失败时给出可定位的路径。"""
     if isinstance(expected, Enum):
         assert actual == expected, f"{path}: {actual!r} != {expected!r}"
         assert type(actual) is type(expected), f"{path}: enum types differ"
         return
 
     if isinstance(expected, bool):
-        assert type(actual) is bool, f"{path}: expected bool, got {type(actual).__name__}"
+        assert type(actual) is bool, (
+            f"{path}: expected bool, got {type(actual).__name__}"
+        )
         assert actual is expected, f"{path}: {actual!r} != {expected!r}"
         return
 
@@ -153,8 +154,7 @@ def _assert_semantic_equal(actual, expected, path="root"):
 
     if isinstance(expected, (list, tuple)):
         assert type(actual) is type(expected), (
-            f"{path}: expected {type(expected).__name__}, "
-            f"got {type(actual).__name__}"
+            f"{path}: expected {type(expected).__name__}, got {type(actual).__name__}"
         )
         assert len(actual) == len(expected), (
             f"{path}: length {len(actual)} != {len(expected)}"
@@ -201,5 +201,5 @@ def _assert_semantic_equal(actual, expected, path="root"):
 
 @pytest.fixture
 def assert_model_equal():
-    """Return the centralized field-level model comparator."""
+    """返回集中化的字段级模型比较器。"""
     return _assert_semantic_equal

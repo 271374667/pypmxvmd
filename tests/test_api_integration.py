@@ -1,4 +1,4 @@
-"""Integration tests for the public binary API."""
+"""公共二进制 API 的集成测试。"""
 
 import pytest
 

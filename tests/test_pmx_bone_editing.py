@@ -1,4 +1,4 @@
-"""Transactional W11a editing of existing PMX Bone records."""
+"""对已有 PMX Bone 记录进行事务性 W11a 编辑。"""
 
 import hashlib
 
@@ -77,8 +77,9 @@ def test_name_position_deform_layer_and_basic_flags_replace_only_one_record(
     assert patch.offset == original.start_offset
     assert len(patch.after) != len(patch.before)
     assert result.output_bytes[: patch.offset] == document.source_bytes[: patch.offset]
-    assert result.output_bytes[patch.offset + len(patch.after) :] == (
-        document.source_bytes[original.end_offset :]
+    assert (
+        result.output_bytes[patch.offset + len(patch.after) :]
+        == (document.source_bytes[original.end_offset :])
     )
     assert bone.name_jp == "新しいセンター"
     assert bone.name_en == "New Center"
@@ -331,8 +332,9 @@ def test_real_corpus_bone_edit_writes_only_to_tmp_and_preserves_source(
     assert result.changed_record_count == 1
     assert len(patch.after) > len(patch.before)
     assert result.output_bytes[: patch.offset] == document.source_bytes[: patch.offset]
-    assert result.output_bytes[patch.offset + len(patch.after) :] == (
-        document.source_bytes[original_span.end_offset :]
+    assert (
+        result.output_bytes[patch.offset + len(patch.after) :]
+        == (document.source_bytes[original_span.end_offset :])
     )
     assert reparsed.bones[0].name_en == edited_name_en
     assert reparsed.bones[0].deform_layer == original_layer + 1

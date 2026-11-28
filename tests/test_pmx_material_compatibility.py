@@ -1,4 +1,4 @@
-"""Material-local vertex limit detection and repair contracts."""
+"""材质局部顶点上限检测与修复契约。"""
 
 from __future__ import annotations
 
