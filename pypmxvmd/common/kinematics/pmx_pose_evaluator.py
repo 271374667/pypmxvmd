@@ -61,6 +61,7 @@ class PmxPoseInput:
     source_sha256: str | None = None
     display_enabled: bool | None = None
     ik_sources: Mapping[int, str] = field(default_factory=dict, kw_only=True)
+    binding_diagnostics: tuple[PmxPoseDiagnostic, ...] = field(default=(), kw_only=True)
 
     def __post_init__(self) -> None:
         """复制并验证输入映射以避免调用方后续修改姿态。"""
@@ -100,6 +101,7 @@ class PmxPoseInput:
         ):
             raise PmxKinematicsError("IK 开关来源需要对应的布尔状态")
         object.__setattr__(self, "ik_sources", MappingProxyType(sources))
+        object.__setattr__(self, "binding_diagnostics", tuple(self.binding_diagnostics))
 
 
 @dataclass(frozen=True, slots=True)
@@ -275,6 +277,8 @@ class _PoseFrame:
         self._dirty: dict[int, tuple[int, ...]] = {}
         self._identity = PmxTransform()
         self._after_physics = False
+        for issue in pose.binding_diagnostics:
+            self._diagnostics.setdefault(issue.bone_path[0], []).append(issue)
 
     def compute(self) -> tuple[PmxIkResult, ...]:
         """执行 Morph、变形、物理前后的 IK 与外部姿态组合。"""
@@ -432,7 +436,8 @@ class _PoseFrame:
         source = bone.inherit_parent_index
         assert source is not None
         grant = self.bones[source]
-        if bone.inherit_local:
+        if not bone.inherit_local:
+            # 普通付与使用局部增量。父节点旋转会在 FK 时另行应用。
             transform = grant.local_transform
             assert transform is not None
             displacement = Math.subtract(transform.translation, grant.rest_offset)

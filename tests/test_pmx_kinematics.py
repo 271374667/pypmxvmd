@@ -289,7 +289,7 @@ def _ik_model(
         ),
         PmxBone(
             "付与",
-            bone_flags=BoneFlags(inherit_rot=True, inherit_local=True),
+            bone_flags=BoneFlags(inherit_rot=True),
             inherit_parent_index=0,
             inherit_ratio=1.0,
         ),
@@ -382,7 +382,7 @@ def test_fk_combines_group_morph_and_append_in_source_index_order() -> None:
         PmxBone("根"),
         PmxBone("局部", position=[1, 0, 0], parent_index=0),
         PmxBone(
-            "全局付与",
+            "普通付与",
             bone_flags=BoneFlags(inherit_trans=True, inherit_rot=True),
             inherit_parent_index=1,
             inherit_ratio=1.0,
@@ -430,8 +430,8 @@ def test_fk_combines_group_morph_and_append_in_source_index_order() -> None:
         (sin(pi / 8) * qz, cos(pi / 8) * qz, sin(pi / 8) * qz, cos(pi / 8) * qz)
     )
     assert child.translation == (1, 1, 1)
-    assert global_append.translation == pytest.approx((-2, 1, 1))
-    assert local_append.translation == (0, -2, -2)
+    assert global_append.translation == (0, 1, 1)
+    assert local_append.translation == pytest.approx((4, -2, -2))
 
 
 def test_external_and_physics_inputs_propagate_only_to_dependents() -> None:

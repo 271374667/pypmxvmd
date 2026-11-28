@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -18,7 +19,8 @@ from ..vmd.vmd_frame_codec import VmdBoneKey, VmdFrameCodec, VmdIkKey
 from ..vmd.vmd_record_index import VmdRecordIndex
 from ..vmd.vmd_sampler import VmdSampler
 from ..vmd.vmd_track_operations import VmdSelection
-from .pmx_pose_evaluator import PmxPoseInput, PmxTransform
+from .pmx_morph_dependencies import PmxMorphDependencies
+from .pmx_pose_evaluator import PmxPoseDiagnostic, PmxPoseInput, PmxTransform
 from .pmx_skeleton import PmxKinematicsError, PmxSkeleton
 
 _TrackKind = Literal["bone", "morph", "ik"]
@@ -32,6 +34,8 @@ class VmdPoseBindingOptions:
     morph_tracks: Mapping[str, int] = field(default_factory=dict)
     ik_tracks: Mapping[str, int] = field(default_factory=dict)
     ik_default_enabled: bool = True
+    ik_before_first: Literal["default", "first_key"] = "default"
+    bone_curve: Literal["right", "left"] = field(default="right", kw_only=True)
 
     def __post_init__(self) -> None:
         """复制映射并拒绝无效轨道名称或索引。"""
@@ -47,6 +51,10 @@ class VmdPoseBindingOptions:
             object.__setattr__(self, field_name, MappingProxyType(copied))
         if type(self.ik_default_enabled) is not bool:
             raise PmxKinematicsError("ik_default_enabled 必须是 bool")
+        if self.ik_before_first not in ("default", "first_key"):
+            raise PmxKinematicsError("ik_before_first 必须是 default 或 first_key")
+        if self.bone_curve not in ("right", "left"):
+            raise PmxKinematicsError("bone_curve 必须是 right 或 left")
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +82,8 @@ class VmdBindingReport:
     unbound_ik: tuple[str, ...]
     diagnostics: tuple[VmdBindingDiagnostic, ...]
     ik_default_enabled: bool
+    ik_before_first: Literal["default", "first_key"]
+    bone_curve: Literal["right", "left"]
 
     def __post_init__(self) -> None:
         """封存映射以避免绑定报告被外部调用方修改。"""
@@ -93,7 +103,7 @@ class VmdPoseBinding:
         report: VmdBindingReport,
         bone_sampler: VmdSampler | None,
         morph_sampler: VmdSampler | None,
-        ik_sampler: VmdSampler | None,
+        ik_keys: tuple[VmdIkKey, ...],
     ) -> None:
         """绑定不可变骨架、VMD 来源快照、报告和分段采样器。"""
         self._skeleton = skeleton
@@ -101,7 +111,8 @@ class VmdPoseBinding:
         self.report = report
         self._bone_sampler = bone_sampler
         self._morph_sampler = morph_sampler
-        self._ik_sampler = ik_sampler
+        self._ik_timeline = _IkTimeline(ik_keys, report, skeleton.ik_order)
+        self._pose_diagnostics = self._binding_diagnostics(skeleton, report)
 
     @classmethod
     def bind(
@@ -141,7 +152,7 @@ class VmdPoseBinding:
         morph_raw = cls._fixed_name_issues(
             document, VmdSection.MORPH, VmdCodec.morph.size, morph_names
         )
-        ik_raw = cls._ik_name_issues(document)
+        ik_raw = cls._ik_name_issues(document) if ik_frames else {}
         bone_map = cls._map_tracks(
             skeleton,
             bone_names,
@@ -185,14 +196,16 @@ class VmdPoseBinding:
             tuple(name for name in ik_names if name not in ik_map),
             tuple(diagnostics),
             settings.ik_default_enabled,
+            settings.ik_before_first,
+            settings.bone_curve,
         )
         return cls(
             skeleton,
             document,
             report,
-            cls._make_sampler(document, VmdSection.BONE, bone_map),
+            cls._make_sampler(document, VmdSection.BONE, bone_map, settings.bone_curve),
             cls._make_sampler(document, VmdSection.MORPH, morph_map),
-            cls._make_sampler(document, VmdSection.IK, ik_map),
+            ik_frames,
         )
 
     def sample(self, source_frame: float) -> PmxPoseInput:
@@ -228,11 +241,6 @@ class VmdPoseBinding:
             if self._morph_sampler is None
             else self._morph_sampler.sample(source_frame, output_frame=output_frame)
         )
-        ik_sample = (
-            None
-            if self._ik_sampler is None
-            else self._ik_sampler.sample(source_frame, output_frame=output_frame)
-        )
         bone_deltas = {
             self.report.bone_tracks[key.bone_name]: PmxTransform(
                 key.position, key.rotation_xyzw
@@ -243,16 +251,7 @@ class VmdPoseBinding:
             self.report.morph_tracks[key.morph_name]: float(key.weight)
             for key in (() if morph_sample is None else morph_sample.morphs)
         }
-        ik_enabled = dict.fromkeys(
-            self.report.ik_tracks.values(), self.report.ik_default_enabled
-        )
-        sampled_ik = None if ik_sample is None else ik_sample.ik
-        display_enabled = None if sampled_ik is None else bool(sampled_ik.display)
-        if sampled_ik is not None:
-            for toggle in sampled_ik.toggles:
-                target = self.report.ik_tracks.get(toggle.bone_name)
-                if target is not None:
-                    ik_enabled[target] = bool(toggle.enabled)
+        ik_enabled, sources, display_enabled = self._ik_timeline.sample(source_frame)
         return PmxPoseInput(
             bone_deltas=bone_deltas,
             morph_weights=morph_weights,
@@ -260,7 +259,42 @@ class VmdPoseBinding:
             skeleton_fingerprint=self._skeleton.fingerprint,
             source_sha256=self._document.source_sha256,
             display_enabled=display_enabled,
+            ik_sources=sources,
+            binding_diagnostics=self._pose_diagnostics,
         )
+
+    @staticmethod
+    def _binding_diagnostics(
+        skeleton: PmxSkeleton, report: VmdBindingReport
+    ) -> tuple[PmxPoseDiagnostic, ...]:
+        """把已知的目标冲突投影到受影响的骨骼或链接。"""
+        graph = PmxMorphDependencies(skeleton)
+        issues: list[PmxPoseDiagnostic] = []
+        for issue in report.diagnostics:
+            code = f"vmd_{issue.code}"
+            indices = issue.candidate_indices
+            if issue.code == "section_decode_failed":
+                if issue.section is VmdSection.MORPH:
+                    indices = tuple(range(len(skeleton.morphs)))
+                elif issue.section is VmdSection.IK:
+                    indices = skeleton.ik_order
+                else:
+                    indices = tuple(range(len(skeleton.bones)))
+            if issue.section is VmdSection.BONE:
+                issues.extend(PmxPoseDiagnostic(code, (i,)) for i in indices)
+            elif issue.section is VmdSection.MORPH:
+                for index in indices:
+                    issues.extend(
+                        PmxPoseDiagnostic(code, (i,), morph_path=(index,))
+                        for i in graph.query((index,)).affected_bones
+                    )
+            elif issue.section is VmdSection.IK:
+                for index in indices:
+                    issues.extend(
+                        PmxPoseDiagnostic(code, (link.bone_index,), ik_controller=index)
+                        for link in skeleton.bones[index].ik_links
+                    )
+        return tuple(dict.fromkeys(issues))
 
     @staticmethod
     def _read_bones(
@@ -328,13 +362,6 @@ class VmdPoseBinding:
             for explicit_name in explicit.keys() - known_names
         )
         for name in names:
-            if name in raw_issues:
-                diagnostics.append(
-                    VmdBindingDiagnostic(
-                        raw_issues[name], section, name, (), "来源记录冲突; 轨道已阻断"
-                    )
-                )
-                continue
             if kind == "bone":
                 candidates = skeleton.name_indices(name)
             elif kind == "morph":
@@ -357,6 +384,17 @@ class VmdPoseBinding:
                         f"显式 IK 轨道 {name!r} 未指向 IK 控制骨 {target}"
                     )
                 candidates = (target,)
+            if name in raw_issues:
+                diagnostics.append(
+                    VmdBindingDiagnostic(
+                        raw_issues[name],
+                        section,
+                        name,
+                        candidates,
+                        "来源记录互相冲突。",
+                    )
+                )
+                continue
             if not candidates:
                 diagnostics.append(
                     VmdBindingDiagnostic(
@@ -477,6 +515,7 @@ class VmdPoseBinding:
         document: VmdDocument,
         section: VmdSection,
         tracks: Mapping[str, int],
+        bone_curve: Literal["right", "left"] = "right",
     ) -> VmdSampler | None:
         names = tuple(tracks)
         if not names:
@@ -484,4 +523,59 @@ class VmdPoseBinding:
         return VmdSampler(
             document,
             selection=VmdSelection(sections=(section,), names=names),
+            bone_curve=bone_curve,
         )
+
+
+class _IkTimeline:
+    """预编译独立的 IK 持值轨道及显示时间线。"""
+
+    def __init__(
+        self,
+        keys: tuple[VmdIkKey, ...],
+        report: VmdBindingReport,
+        controllers: tuple[int, ...],
+    ) -> None:
+        self._report = report
+        self._controllers = controllers
+        times: dict[int, list[int]] = defaultdict(list)
+        values: dict[int, list[bool]] = defaultdict(list)
+        ordered = sorted(keys, key=lambda key: key.frame_number)
+        self._display_times = tuple(key.frame_number for key in ordered)
+        self._display = (
+            tuple(bool(key.display) for key in ordered)
+            if len(set(self._display_times)) == len(ordered)
+            else ()
+        )
+        for key in ordered:
+            for toggle in key.toggles:
+                index = report.ik_tracks.get(toggle.bone_name)
+                if index is None:
+                    continue
+                times[index].append(key.frame_number)
+                values[index].append(bool(toggle.enabled))
+        self._times = {index: tuple(row) for index, row in times.items()}
+        self._values = {index: tuple(row) for index, row in values.items()}
+
+    def sample(
+        self, frame: float
+    ) -> tuple[dict[int, bool], dict[int, str], bool | None]:
+        """区分已生效键、首键前策略和无轨默认值。"""
+        states = dict.fromkeys(self._controllers, self._report.ik_default_enabled)
+        sources = dict.fromkeys(self._controllers, "vmd_no_track")
+        for index, frames in self._times.items():
+            key = bisect_right(frames, frame)
+            if key:
+                states[index] = self._values[index][key - 1]
+                sources[index] = "vmd_key"
+            elif self._report.ik_before_first == "first_key":
+                states[index] = self._values[index][0]
+                sources[index] = "vmd_first_key"
+            else:
+                sources[index] = "vmd_before_first"
+        display = (
+            self._display[max(0, bisect_right(self._display_times, frame) - 1)]
+            if self._display
+            else None
+        )
+        return states, sources, display

@@ -1,7 +1,7 @@
 # PyPMXVMD · 架构总览
 
 > 类型: 活文档（原地更新，不编号、不归档）  |  最后更新: 2026-11-28
-> 基线 commit: `397f3d0` 后的骨架求值节点  |  适用版本: `2.8.2` 开发分支
+> 基线 commit: `e7aa6b3` 后的相机与绑定节点  |  适用版本: `2.8.2` 开发分支
 > 维护: AI 在四个关键节点更新（见 `.agents/rules/15_architecture_doc.md` §4）
 
 ## 1. 这个项目是干什么的
@@ -37,6 +37,7 @@
 | `pypmxvmd/common/vmd/` | VMD 0002 来源快照、分段编辑、新路径发布 | `VmdDocument`、`VmdEditTransaction` | 段边界、原始骨骼与相机等记录、`VmdEditPlan`、`apply_vmd_edit` | models、io/vmd_codec、标准库 | 顶层 API、VMD 调用方 |
 | `pypmxvmd/common/vmd/{vmd_track_operations,vmd_sampler}.py` | 轨道选择与时间轴变换、显式采样 | `VmdTrackOperations`、`VmdSampler` | 纯内存动作变换、分段曲线和离散采样 | VMD 语义模型、原始记录与文档 | 顶层 API、VMD 调用方 |
 | `pypmxvmd/common/kinematics/` | 编译骨架依赖、按索引求值姿态、绑定 VMD 轨道 | `PmxSkeleton`、`PmxPoseEvaluator`、`VmdPoseBinding` | 只读骨架、FK、付与、Bone Morph、受限 CCD IK、绑定报告 | PMX 模型、VMD 文档和采样 | 顶层 API |
+| `pypmxvmd/common/kinematics/vmd_camera_sampler.py` | 将镜头关键帧映射为空间位姿 | `VmdCameraSampler`、`VmdCameraPose` | 相机位置、朝向、关注点和投影状态 | VMD 采样、刚性变换 | 顶层 API |
 | `pypmxvmd/common/expressions/` | PMX 表情目录、Tda 内置目录、配置与表情绑定 | `ExpressionProfile`、`ExpressionResolution` | Unicode 预设、离散姿态组合、跨模型映射报告 | models、PMX 文档、VMD 名称编解码 | 顶层 API、表情调用方 |
 | `pypmxvmd/common/morph/` | 将校准的眼球、眼皮、表情与口型合成一份动作编辑 | `MorphController` | 分部位控制、能力诊断、目标绑定及共享计划 | expressions、PMX 来源、VMD 编辑事务 | 顶层 API、应用层 |
 | `pypmxvmd/common/pmx/{cursor,report,validator,writer,document}.py` | PMX 边界检查、完整性证据、校验、canonical/source-backed 写出 | `PmxCursor`、`PmxDocument`、`PmxValidator`、`PmxWriter` | 严格格式层契约 | models、标准库 | 编辑、事务、换装、修复、顶层 API |
@@ -158,6 +159,7 @@
 
 | 日期 | commit | 改了什么 |
 | --- | --- | --- |
+| 2026-11-28 | `e7aa6b3` 后 | 增加独立相机位姿、骨骼曲线端点与 IK 首键策略，绑定冲突沿骨骼依赖报告 |
 | 2026-11-28 | `397f3d0` 后 | 新增只读骨架编译、FK、付与、Bone Morph、受限 CCD IK 和 VMD 绑定公开入口 |
 | 2026-11-28 | `3929d7e` 后 | 版本号提升到 2.8.2；构建脚本改用 `uv build` 按 3.11/3.12/3.13 逐个构建，构建前清理 `outputs/01_dist/` 旧产物；Release 规则明确低于最低支持版本的构建未经测试不得发布 |
 | 2026-11-28 | `587ec95` 后 | GitHub Release 要求英文说明与全矩阵 wheel；cibuildwheel 构建矩阵扩到 cp311/cp312/cp313 |

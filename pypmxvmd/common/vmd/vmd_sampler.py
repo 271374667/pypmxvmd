@@ -6,7 +6,7 @@ from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
-from typing import Generic, TypeVar
+from typing import Generic, Literal, TypeVar
 
 from ..io.vmd_codec import VmdCodec, VmdEncodingError
 from ..io.vmd_layout import VmdSection
@@ -83,13 +83,21 @@ class VmdSampler:
     """从原始 VMD 记录采样并烘焙调用者明确给定的时间点。
 
     Note:
-        Bone 与 Camera 使用后一个关键帧的 Bézier 控制点。
+        Bone 默认使用后一个键的 Bézier 控制点。可显式选择前一个键。
+        Camera 使用后一个键的控制点。
         Morph、灯光及同模式阴影按数值线性插值。模式和 IK 为离散值。
     """
 
     def __init__(
-        self, document: VmdDocument, *, selection: VmdSelection | None = None
+        self,
+        document: VmdDocument,
+        *,
+        selection: VmdSelection | None = None,
+        bone_curve: Literal["right", "left"] = "right",
     ) -> None:
+        if bone_curve not in ("right", "left"):
+            raise VmdEncodingError(f"未知骨骼曲线端点: {bone_curve!r}")
+        self._bone_curve = bone_curve
         self._source: VmdDocument = document
         select = selection or VmdSelection()
         self._selection: VmdSelection = select
@@ -230,24 +238,23 @@ class VmdSampler:
         )
         return VmdIkKey(output, display, states)
 
-    @classmethod
     def _bone_blend(
-        cls, left: VmdBoneKey, right: VmdBoneKey, ratio: float, output: int
+        self, left: VmdBoneKey, right: VmdBoneKey, ratio: float, output: int
     ) -> VmdBoneKey:
         if left is right:
             return replace(left, frame_number=output)
-        block = right.interpolation
+        block = (right if self._bone_curve == "right" else left).interpolation
         curves = (
             (block[x], block[4 + i], block[8 + i], block[12 + i])
             for i, x in enumerate((0, 1, 17, 18))
         )
-        x, y, z, rotation = (cls._bezier(ratio, *points) for points in curves)
+        x, y, z, rotation = (self._bezier(ratio, *points) for points in curves)
         return VmdBoneKey(
             left.bone_name,
             output,
-            cls._vector(left.position, right.position, (x, y, z)),
+            self._vector(left.position, right.position, (x, y, z)),
             VmdRotation.slerp(left.rotation_xyzw, right.rotation_xyzw, rotation),
-            cls._linear_bone(left),
+            self._linear_bone(left),
         )
 
     @staticmethod

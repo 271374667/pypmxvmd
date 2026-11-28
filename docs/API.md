@@ -144,6 +144,48 @@ hard links. Unselected source bytes, including Bone interpolation and physics ma
 copied directly. `replace_vmd_morphs(source, frames, output, model_name=None)` replaces the whole
 Morph segment.
 
+### PMX pose evaluation and VMD binding
+
+The 2.8.2 development branch exposes read-only, index-based pose evaluation.
+Compile the skeleton and bind the motion once, then sample frames in any order.
+
+```python
+from pypmxvmd import (
+    PmxPoseEvaluator, PmxSkeleton, VmdCameraSampler, VmdPoseBinding,
+    load_pmx, load_vmd_document,
+)
+
+skeleton = PmxSkeleton.compile(load_pmx("model.pmx"))
+motion = load_vmd_document("motion.vmd")
+binding = VmdPoseBinding.bind(skeleton, motion)
+result = PmxPoseEvaluator(skeleton).evaluate(binding.sample(12.5), bone_indices=(0, 4))
+root = result.bone(0).model_transform
+camera = VmdCameraSampler(motion).sample(12.5)
+```
+
+`PmxPoseInput` also accepts manual bone deltas, morph weights, and IK switches.
+The evaluator returns effective local, model, and optional scene transforms in native
+PMX coordinates with xyzw quaternions. It evaluates FK, append transforms, fixed-axis
+twist, Bone and Group Morphs, and constrained CCD IK. Inspect `ik_results` for
+convergence, residuals, switch sources, and stop reasons.
+
+`binding.report` identifies unresolved names, encoding conflicts, and duplicate
+keys. Provide explicit mappings in `VmdPoseBindingOptions` to resolve aliases or
+ambiguous model names. VMD binding enables IK by default when no switch applies.
+Use `ik_before_first="first_key"` for backward hold and `bone_curve="left"` for
+left-key Bézier curves. The visibility flag is sampled independently.
+
+`PmxPoseOptions` accepts a scene root transform, external parent transforms keyed
+by PMX external parent ID, and post-physics model transforms keyed by bone index.
+Unavailable dependencies are reported on affected bones. The evaluator receives
+physics results as inputs. `PmxMorphDependencies` exposes Group paths, weights,
+and overlaps. Flip and Impulse limitations are reported explicitly.
+
+`VmdCameraSampler` works with embedded or standalone camera tracks. It exposes
+position, focus, orientation, projection mode and field of view, with optional
+time mapping and a scene transform. Adjacent keys cut by default. Use the VMD
+edit transaction to write exact track, key, or field edits.
+
 ### VMD timeline and sampling
 
 `VmdSelection` specifies segments, exact track names and a half-open frame interval.

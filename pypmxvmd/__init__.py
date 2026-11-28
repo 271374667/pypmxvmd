@@ -70,6 +70,8 @@ from .common.kinematics import (
     PmxTransform,
     VmdBindingDiagnostic,
     VmdBindingReport,
+    VmdCameraPose,
+    VmdCameraSampler,
     VmdPoseBinding,
     VmdPoseBindingOptions,
 )
@@ -939,6 +941,8 @@ __all__ = [
     "PmxTransform",
     "VmdBindingDiagnostic",
     "VmdBindingReport",
+    "VmdCameraPose",
+    "VmdCameraSampler",
     "VmdPoseBinding",
     "VmdPoseBindingOptions",
     # 二进制文件函数

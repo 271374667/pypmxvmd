@@ -22,6 +22,7 @@ from .pmx_skeleton import (
     PmxKinematicsError,
     PmxSkeleton,
 )
+from .vmd_camera_sampler import VmdCameraPose, VmdCameraSampler
 from .vmd_pose_binding import (
     VmdBindingDiagnostic,
     VmdBindingReport,
@@ -48,6 +49,8 @@ __all__ = [
     "PmxTransform",
     "VmdBindingDiagnostic",
     "VmdBindingReport",
+    "VmdCameraPose",
+    "VmdCameraSampler",
     "VmdPoseBinding",
     "VmdPoseBindingOptions",
 ]

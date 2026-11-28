@@ -162,6 +162,46 @@ result = apply_vmd_edit(plan, "dance-edited.vmd")
 `retime_vmd()` 接收显式的帧映射与取整策略。`VmdSampler(document).sample(source_frame, output_frame=...)`
 按各段的规则计算姿态。`resample({输出帧号: 来源时间, ...})` 将明确选定的采样点烘焙到新文档。
 
+### PMX 骨架求值与 VMD 绑定
+
+适用于 2.8.2 开发分支的骨架求值 API。编译一次骨架和动作绑定后，可按任意顺序查询整数帧或子帧。
+
+```python
+from pypmxvmd import (
+    PmxPoseEvaluator, PmxPoseInput, PmxSkeleton, PmxTransform,
+    VmdCameraSampler, VmdPoseBinding, load_pmx, load_vmd_document,
+)
+
+skeleton = PmxSkeleton.compile(load_pmx("model.pmx"))
+motion = load_vmd_document("motion.vmd")
+binding = VmdPoseBinding.bind(skeleton, motion)
+evaluator = PmxPoseEvaluator(skeleton)
+frame = evaluator.evaluate(binding.sample(12.5), bone_indices=(0, 4))
+root = frame.bone(0).model_transform
+manual = evaluator.evaluate(PmxPoseInput(bone_deltas={0: PmxTransform((1, 0, 0))}))
+camera = VmdCameraSampler(motion).sample(12.5)
+```
+
+- `PmxSkeleton.compile` 保存原始 PMX 骨骼和 Morph 索引。重新编辑模型后需重新编译和绑定。
+- `dependencies(indices)` 给出前置节点、受影响节点、IK 控制骨和 Morph。姿态使用 PMX 原生坐标
+  和 xyzw 四元数。省略 `bone_indices` 返回整骨架。提供 `scene_root` 才返回场景空间变换。
+- `PmxPoseInput` 按索引接受 Bone 增量、Morph 权重和 IK 开关。手工输入默认关闭 IK。VMD 默认
+  启用无开关轨的链，首键前使用同一默认值。用 `VmdPoseBindingOptions(ik_before_first="first_key",
+  bone_curve="left")` 可选择首个开关键向前持值和左端曲线。显示标志独立于 IK。
+- 绑定按唯一可编码的日文原名匹配。可提供按段的显式映射。查看 `binding.report` 获取重名、
+  编码冲突和重复键等诊断。已绑定的输入只可用于匹配的骨架快照。
+- 求值计算 FK、付与、固定轴扭转、Bone/Group Morph 和受限 CCD。普通付与读取来源骨的有效局部
+  增量。AppendLocal 使用来源骨模型变换表达在接收骨父级坐标中。IK 结果记录开关来源、迭代数、
+  残差及停机原因。多个链按阶段、变形层和索引依次执行。
+- `PmxPoseOptions` 可提供按外部父级键编号的变换，以及按骨骼索引的物理后模型变换。缺少必要
+  输入或遇到未支持的依赖时，受影响骨骼的变换为 `None`，并带依赖路径。库不执行物理模拟。
+- `PmxMorphDependencies(skeleton).query(indices)` 查询 Group 路径、乘积权重和跨树重叠。
+  Flip 选择和 Impulse 物理效果通过诊断报告。
+- `VmdCameraSampler` 可从嵌入或独立的相机轨读取相机位置、关注点、前向、上向和投影模式。
+  默认在相邻键之间保持前一镜头。可显式提供时间映射和场景根变换，空轨返回 `None`。
+
+详细的播放器对照范围见开发验收记录。编辑动作继续通过 VMD 编辑事务精确指定轨道、关键帧和字段。
+
 ### 表情目录与面部控制
 
 `get_expression_profile("tda_miku_v4x@1.00")` 可直接取得 69 个内置控制项。
