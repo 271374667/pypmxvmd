@@ -1,4 +1,4 @@
-"""Canonical enum values used by PMX 2.0 and 2.1 records."""
+"""PMX 2.0 与 2.1 记录使用的规范枚举值。"""
 
 from __future__ import annotations
 
@@ -83,7 +83,7 @@ class JointType(enum.IntEnum):
     SLIDER = 4
     HINGE = 5
 
-    # Common specification/tool spellings retained as aliases.
+    # 保留的常见规范/工具拼写作为别名。
     DOF6 = SIX_DOF
     P2P = POINT_TO_POINT
     CONETWIST = CONE_TWIST

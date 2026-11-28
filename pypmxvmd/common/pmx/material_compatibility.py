@@ -1,4 +1,4 @@
-"""Detect and repair per-material vertex batches for 16-bit game renderers."""
+"""为 16 位游戏渲染器检测并修复按 Material 划分的顶点批次。"""
 
 from __future__ import annotations
 
@@ -18,12 +18,12 @@ DEFAULT_MATERIAL_BATCH_TARGET = 60_000
 
 
 class MaterialVertexPreconditionError(ValueError):
-    """The current PMX material usage no longer matches an approved repair."""
+    """当前 PMX Material 使用情况与已批准的修复不再匹配。"""
 
 
 @dataclass(frozen=True, slots=True)
 class MaterialVertexUsage:
-    """Unique vertex usage for one contiguous PMX Material face range."""
+    """一段连续 PMX Material 面区间内的唯一顶点使用情况。"""
 
     material_index: int
     name_jp: str
@@ -57,7 +57,7 @@ class MaterialVertexUsage:
 
 @dataclass(frozen=True, slots=True)
 class MaterialVertexLimitReport:
-    """Read-only material batch compatibility report."""
+    """只读的 Material 批次兼容性报告。"""
 
     vertex_limit: int
     materials: tuple[MaterialVertexUsage, ...]
@@ -86,7 +86,7 @@ class MaterialVertexLimitReport:
 
 @dataclass(frozen=True, slots=True)
 class MaterialVertexBatch:
-    """One output batch created from an oversized source Material."""
+    """由一个超大源 Material 生成的单个输出批次。"""
 
     material_index: int
     name_jp: str
@@ -108,7 +108,7 @@ class MaterialVertexBatch:
 
 @dataclass(frozen=True, slots=True)
 class MaterialVertexSplit:
-    """Mapping from one oversized source Material to safe output batches."""
+    """从一个超大源 Material 到安全输出批次的映射。"""
 
     source_material_index: int
     source_name_jp: str
@@ -128,7 +128,7 @@ class MaterialVertexSplit:
 
 @dataclass(frozen=True, slots=True)
 class MaterialVertexLimitRepairResult:
-    """Verified result of a protected material batch repair."""
+    """受保护的 Material 批次修复的已验证结果。"""
 
     source_path: str
     output_path: str
@@ -217,7 +217,7 @@ def detect_material_vertex_limit_issues(
     *,
     vertex_limit: int = UINT16_VERTEX_LIMIT,
 ) -> MaterialVertexLimitReport:
-    """Report Materials whose face ranges exceed a local vertex index limit."""
+    """报告面区间超出局部顶点索引限制的 Material。"""
     selected_limit = _validated_vertex_limit(vertex_limit, "vertex_limit")
     model = _load_model(model_or_path)
     usages: list[MaterialVertexUsage] = []
@@ -289,7 +289,7 @@ def _update_fingerprint(
 
 
 def _protected_semantic_fingerprint(model: PmxModel) -> str:
-    """Hash canonical encodings of sections a Material split cannot change."""
+    """对 Material 拆分不应改变的区段编码计算哈希。"""
     writer = PmxWriter()
     layout = writer.layout_for(model)
     digest = hashlib.sha256()
@@ -334,11 +334,10 @@ def repair_material_vertex_limits(
     batch_target: int = DEFAULT_MATERIAL_BATCH_TARGET,
     expected_issues: Sequence[MaterialVertexUsage] | None = None,
 ) -> MaterialVertexLimitRepairResult:
-    """Split oversized Material face ranges and write a verified new PMX file.
+    """拆分超大的 Material 面区间，并写入经过验证的新 PMX 文件。
 
-    ``expected_issues`` binds an approved repair plan to the source model without
-    retaining or trusting a mutable ``PmxModel`` across calls. The precondition is
-    checked against the same strict parse used for the repair.
+    ``expected_issues`` 将已批准的修复计划绑定到源模型，而无需在多次调用之间
+    保留或信任可变的 ``PmxModel``。前置条件依据与修复相同的严格解析进行检查。
     """
     if not isinstance(source_path, (str, Path)):
         raise TypeError("source_path must be a path")

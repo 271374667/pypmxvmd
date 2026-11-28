@@ -1,9 +1,9 @@
-"""Model-level PMX transactions for safe composition of editing operations.
+"""用于安全组合编辑操作的模型级 PMX 事务。
 
-The existing record editors intentionally operate on one source-backed document at
-a time.  This module provides the higher-level operation needed by applications:
-one isolated model copy can combine a part, add bones, paint weights, and add
-morphs before one final validation and canonical write.
+现有的记录编辑器有意一次只处理一个基于源文件的文档。
+本模块提供应用所需的高层操作：在一个隔离的模型副本中，
+可以合并部件、添加 Bone、绘制权重并添加 Morph，
+最后只做一次校验与规范化写入。
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ from pypmxvmd.common.pmx.validator import validate_pmx_model
 
 @dataclass(frozen=True, slots=True)
 class TemporaryRef:
-    """A transaction-local reference that is resolved at commit time."""
+    """在提交时解析的事务内部引用。"""
 
     kind: str
     token: str
@@ -68,7 +68,7 @@ class TemporaryRef:
 
 @dataclass(frozen=True, slots=True)
 class ExistingIndex:
-    """Explicit wrapper for an index that already exists in the model."""
+    """对模型中已存在索引的显式包装。"""
 
     index: int
 
@@ -82,20 +82,20 @@ class ExistingIndex:
         return self.index
 
 
-# PMX-prefixed spelling keeps the type discoverable beside ``PmxTemporaryRef``.
+# 带 PMX 前缀的拼写使该类型在 ``PmxTemporaryRef`` 旁边更容易被找到。
 PmxExistingIndex = ExistingIndex
 
 
-# The longer spelling is useful to callers that want an explicitly PMX-named type.
+# 较长的拼写适合希望使用显式 PMX 命名类型的调用方。
 PmxTemporaryRef = TemporaryRef
 
 
 @dataclass(frozen=True, slots=True)
 class PmxWeightEdit:
-    """One complete vertex weight replacement in a batch transaction.
+    """批量事务中一次完整的顶点权重替换。
 
-    The caller supplies every influence, including zero-weight PMX slots. SDEF
-    geometry is explicit so a batch cannot silently discard its deformation data.
+    调用方需提供全部影响，包括权重为零的 PMX 槽位。SDEF 几何信息必须显式给出，
+    以免批处理静默丢弃其形变数据。
     """
 
     vertex_index: int
@@ -108,7 +108,7 @@ class PmxWeightEdit:
 
 @dataclass
 class AddedRigidBodyRef:
-    """Reference returned by :meth:`PmxEditTransaction.add_rigid_body`."""
+    """:meth:`PmxEditTransaction.add_rigid_body` 返回的引用。"""
 
     temporary_ref: TemporaryRef
     final_index: int | None
@@ -119,7 +119,7 @@ class AddedRigidBodyRef:
 
 @dataclass
 class AddedBoneRef:
-    """Reference to a bone added as part of a physics component."""
+    """作为物理组件一部分添加的 Bone 的引用。"""
 
     temporary_ref: TemporaryRef
     final_index: int | None
@@ -130,7 +130,7 @@ class AddedBoneRef:
 
 @dataclass
 class AddedJointRef:
-    """Reference returned by :meth:`PmxEditTransaction.add_spring6dof_joint`."""
+    """:meth:`PmxEditTransaction.add_spring6dof_joint` 返回的引用。"""
 
     temporary_ref: TemporaryRef
     final_index: int | None
@@ -141,7 +141,7 @@ class AddedJointRef:
 
 @dataclass(frozen=True, slots=True)
 class PmxIndexMap:
-    """Old-to-new collection indexes produced by a model transaction."""
+    """模型事务产生的集合索引新旧映射。"""
 
     vertices: Mapping[int, int]
     materials: Mapping[int, int]
@@ -154,8 +154,8 @@ class PmxIndexMap:
     stable_ids: Mapping[str, int] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        # Make mappings immutable-by-convention and prevent accidental mutation of
-        # a result after commit.  ``dict`` remains convenient for JSON adapters.
+        # 按约定使映射不可变，并防止提交后结果被意外修改。
+        # ``dict`` 仍然便于 JSON 适配器使用。
         for name in (
             "vertices",
             "materials",
@@ -173,7 +173,7 @@ class PmxIndexMap:
 
     @property
     def display_frames_map(self) -> Mapping[int, int]:
-        """Compatibility alias for consumers using the PMX section name."""
+        """为使用 PMX 区段名称的调用方提供的兼容性别名。"""
         return self.display_frames
 
     def index_for(self, stable_id: str) -> int:
@@ -185,7 +185,7 @@ class PmxIndexMap:
 
 @dataclass(frozen=True, slots=True)
 class PhysicsBodySpec:
-    """Declarative body description accepted by ``PhysicsComponentSpec``."""
+    """``PhysicsComponentSpec`` 接受的声明式刚体描述。"""
 
     body: PmxRigidBody | None = None
     name_jp: str = ""
@@ -209,7 +209,7 @@ class PhysicsBodySpec:
 
 @dataclass(frozen=True, slots=True)
 class PhysicsJointSpec:
-    """Declarative Spring 6DOF Joint description."""
+    """声明式 Spring 6DOF Joint 描述。"""
 
     joint: PmxJoint | None = None
     name_jp: str = ""
@@ -230,7 +230,7 @@ class PhysicsJointSpec:
 
 @dataclass(frozen=True, slots=True)
 class PhysicsBoneRequest:
-    """Optional bone request used by a component before its physics records."""
+    """组件在创建物理记录前可选使用的 Bone 请求。"""
 
     bone: PmxBone | None = None
     stable_id: str | None = None
@@ -240,7 +240,7 @@ class PhysicsBoneRequest:
 
 @dataclass(frozen=True, slots=True)
 class PhysicsWeightOperation:
-    """Declarative vertex-weight operation for a physics component."""
+    """物理组件的声明式顶点权重操作。"""
 
     vertex_ref: object
     weight_mode: WeightMode | int
@@ -252,7 +252,7 @@ class PhysicsWeightOperation:
 
 @dataclass(frozen=True, slots=True)
 class PhysicsComponentSpec:
-    """A complete, auditable physics component recipe."""
+    """完整且可审计的物理组件配方。"""
 
     anchor_bodies: Sequence[object] = ()
     dynamic_bodies: Sequence[object] = ()
@@ -265,7 +265,7 @@ class PhysicsComponentSpec:
 
 @dataclass(frozen=True, slots=True)
 class PhysicsComponentResult:
-    """Audited references and metadata returned for a committed component."""
+    """已提交组件返回的经审计引用与元数据。"""
 
     stable_id: str
     region: str
@@ -283,7 +283,7 @@ class PhysicsComponentResult:
 
 @dataclass(frozen=True, slots=True)
 class PmxTransactionResult:
-    """The verified model and bytes produced by a committed transaction."""
+    """已提交事务产生的经校验模型与字节。"""
 
     output_bytes: bytes
     model: PmxModel
@@ -366,7 +366,7 @@ def _require_rigid_body_size(
     shape: RigidBodyShape,
     field: str = "rigid_body.size",
 ) -> list[float]:
-    """Validate only the PMX dimensions consumed by the selected body shape."""
+    """只校验所选刚体形状实际使用的 PMX 尺寸。"""
     result = _require_vec3(value, field)
     required_axes = {
         RigidBodyShape.SPHERE: (0,),
@@ -428,7 +428,7 @@ def _part_model(value: PmxModel | PmxDocument | str | Path) -> PmxModel:
 def _transaction_mismatch(
     actual: Any, expected: Any, path: str = "model"
 ) -> str | None:
-    """Compare canonical output while allowing list/tuple and int/float aliases."""
+    """比较规范化输出，同时允许 list/tuple 与 int/float 形式的等价表示。"""
     from enum import Enum
 
     if isinstance(expected, Enum):
@@ -476,7 +476,7 @@ def _transaction_mismatch(
 
 
 def _name_match(targets: Sequence[Any], item: Any) -> int | None:
-    """Match a record by a non-empty Japanese or English name."""
+    """按非空的日文或英文名称匹配记录。"""
     for name_field in ("name_jp", "name_en"):
         name = getattr(item, name_field, "")
         if not name:
@@ -543,11 +543,11 @@ def _remap_morph_record(
 
 
 class PmxEditTransaction:
-    """Compose PMX edits in an isolated copy and commit them as one unit.
+    """在隔离副本中组合 PMX 编辑，并作为一个整体提交。
 
-    ``source`` may be a model, a source-backed document, or a PMX path.  A path
-    input is retained so committing to the same path is rejected; callers should
-    always choose a separate output path for source assets.
+    ``source`` 可以是模型、基于源文件的文档或 PMX 路径。
+    路径输入会被保留，以便拒绝提交回同一路径；
+    对于源资产，调用方应始终选择独立的输出路径。
     """
 
     def __init__(
@@ -600,7 +600,7 @@ class PmxEditTransaction:
 
     @property
     def result(self) -> PmxTransactionResult | None:
-        """Verified result after commit, or ``None`` while the transaction is open."""
+        """提交后的已校验结果；事务未关闭时为 ``None``。"""
         return self._result
 
     @property
@@ -637,7 +637,7 @@ class PmxEditTransaction:
 
     @contextmanager
     def atomic_batch(self) -> Iterable[PmxEditTransaction]:
-        """Apply several edits with one model validation and rollback point."""
+        """以一次模型校验和一个回滚点应用多项编辑。"""
         self._ensure_open()
         outermost = self._batch_depth == 0
         if outermost:
@@ -666,7 +666,7 @@ class PmxEditTransaction:
                     raise
 
     def rollback(self) -> None:
-        """Close the transaction without writing any output."""
+        """关闭事务且不写入任何输出。"""
         if self._closed:
             return
         self.model = deepcopy(self._baseline_model)
@@ -707,7 +707,7 @@ class PmxEditTransaction:
         }
 
     def commit(self) -> PmxTransactionResult:
-        """Validate, strict-reparse, and atomically write the transaction result."""
+        """校验、严格重解析并原子写入事务结果。"""
         self._ensure_open()
         if self._source_path is not None and self.output_path is not None:
             if self.output_path.resolve() == self._source_path:
@@ -790,8 +790,8 @@ class PmxEditTransaction:
                 if temporary_path is not None:
                     temporary_path.unlink(missing_ok=True)
 
-        # Use the reparsed model as the expected side so source models that use
-        # integer literals for float fields still compare equal to float32 output.
+        # 以重解析后的模型作为期望侧，这样对浮点字段使用整型字面量的源模型
+        # 仍能与 float32 输出比较相等。
         mismatch = _transaction_mismatch(candidate, reparsed)
         if mismatch is not None:
             raise PmxTransactionError(
@@ -893,7 +893,7 @@ class PmxEditTransaction:
         stable_id: str | None = None,
         metadata: Mapping[str, object] | None = None,
     ) -> AddedRigidBodyRef:
-        """Append one validated PMX Rigid Body and return a stable reference."""
+        """追加一条已校验的 PMX Rigid Body 并返回稳定引用。"""
         self._ensure_open()
         self._require_physics_extension_contract()
         if body is not None:
@@ -1037,7 +1037,7 @@ class PmxEditTransaction:
         stable_id: str | None = None,
         metadata: Mapping[str, object] | None = None,
     ) -> AddedJointRef:
-        """Append one PMX 2.0-compatible Spring 6DOF Joint."""
+        """追加一条兼容 PMX 2.0 的 Spring 6DOF Joint。"""
         self._ensure_open()
         self._require_physics_extension_contract()
         if joint is not None:
@@ -1142,7 +1142,7 @@ class PmxEditTransaction:
     append_spring6dof_joint = add_spring6dof_joint
 
     def update_rigid_body(self, ref: object, **updates: object) -> "PmxEditTransaction":
-        """Update an existing or newly-added Rigid Body with shared validation."""
+        """使用统一校验更新现有或新增的 Rigid Body。"""
         self._ensure_open()
         self._require_physics_extension_contract()
         allowed = {
@@ -1236,23 +1236,23 @@ class PmxEditTransaction:
     def update_joint(
         self, ref: object, *, allow_free_axes: bool = False, **updates: object
     ) -> "PmxEditTransaction":
-        """Update one Spring 6DOF Joint using shared reference/limit checks.
+        """使用统一的引用/上下限检查更新一条 Spring 6DOF Joint。
 
         Args:
-            ref: Existing or transaction-created Joint reference.
-            allow_free_axes: Explicitly accept finite lower > upper bounds as
-                Bullet free axes. Defaults to the existing ordered-limit guard.
-            **updates: Explicit supported Joint fields.
+            ref: 现有或由事务创建的 Joint 引用。
+            allow_free_axes: 显式接受有限的下限大于上限，作为 Bullet 自由轴。
+                默认沿用既有的上下限有序性保护。
+            **updates: 显式支持的 Joint 字段。
 
         Returns:
-            This transaction, with normal atomic rollback and strict reparse.
+            本事务，仍按常规进行原子回滚与严格重解析。
 
         Raises:
-            PmxTransactionError: Invalid option, reference or field value.
+            PmxTransactionError: 选项、引用或字段值无效。
 
         Note:
-            The option preserves the supplied bounds; it does not swap, clamp
-            or lock them. It does not change IK or Joint creation validation.
+            该选项会原样保留传入的边界，不会交换、钳制或锁定它们，也不会改变
+            IK 或 Joint 创建时的校验。
         """
         self._ensure_open()
         self._require_physics_extension_contract()
@@ -1341,23 +1341,23 @@ class PmxEditTransaction:
         return self
 
     def update_bone(self, ref: object, **updates: object) -> "PmxEditTransaction":
-        """Update explicit fields of an existing Bone atomically.
+        """原子更新现有 Bone 的显式字段。
 
         Args:
-            ref: Existing Bone index or transaction reference.
-            **updates: Supported fields include parent/inherit values, flags,
-                IK target/loop/angle, and a complete IK link sequence.
+            ref: 现有 Bone 索引或事务引用。
+            **updates: 支持的字段包括父级/继承值、标志位、IK 目标/循环次数/角度，
+                以及完整的 IK 链接序列。
 
         Returns:
-            This open transaction.
+            仍处于打开状态的事务。
 
         Raises:
-            PmxTransactionError: An unknown field, invalid reference, invalid
-                conditional layout, or dependency cycle is supplied.
+            PmxTransactionError: 提供了未知字段、无效引用、无效的条件布局，
+                或依赖环。
 
         Note:
-            IK intent must be supplied by the caller. This method validates and
-            serializes explicit fields but never infers a repair from topology.
+            IK 意图必须由调用方提供。本方法只校验并序列化显式字段，绝不会从
+            拓扑结构推断修复方案。
         """
         self._ensure_open()
         allowed = {
@@ -1467,18 +1467,20 @@ class PmxEditTransaction:
     def clear_self_inherit_batch(
         self, bone_indices: Iterable[int]
     ) -> "PmxEditTransaction":
-        """Clear self-referencing rotation/translation inheritance atomically.
+        """原子清除自引用的旋转/平移继承。
 
-        Some legacy PMX files contain an invalid bone whose append parent points
-        to itself.  This repair is explicit and limited to the requested bones;
-        all changes are validated once after the complete batch is applied so a
-        partially repaired model cannot be observed by another transaction step.
+        一些旧 PMX 文件中存在无效的 Bone，其追加父级指向自身。
+        该修复是显式的，且仅限于指定的 Bone；
+        完整批次应用后会统一校验所有变更，
+        因此后续事务步骤不会观察到只修复了一部分的模型。
         """
         self._ensure_open()
-        ordered = sorted(set(
-            _require_index(index, len(self.model.bones), "bone_index")
-            for index in bone_indices
-        ))
+        ordered = sorted(
+            set(
+                _require_index(index, len(self.model.bones), "bone_index")
+                for index in bone_indices
+            )
+        )
         baseline = None if self._batch_depth else deepcopy(self.model)
         try:
             for index in ordered:
@@ -1546,7 +1548,7 @@ class PmxEditTransaction:
     def update_material_texture(
         self, ref: int, **updates: object
     ) -> "PmxEditTransaction":
-        """Update Material texture references and sphere mode in this transaction."""
+        """在当前事务中更新 Material 的纹理引用与球形模式。"""
         self._ensure_open()
         index = _require_index(ref, len(self.model.materials), "material_index")
         allowed = {"texture_index", "sphere_texture_index", "sphere_mode"}
@@ -1591,21 +1593,21 @@ class PmxEditTransaction:
             raise
 
     def add_texture(self, path: str) -> int:
-        """Append one explicit PMX texture-table path.
+        """追加一条显式的 PMX 纹理表路径。
 
         Args:
-            path: Non-empty texture path stored in the PMX texture table.
+            path: 存入 PMX 纹理表的非空纹理路径。
 
         Returns:
-            The appended texture index.
+            追加后的纹理索引。
 
         Raises:
-            PmxTransactionError: The path is not a non-empty string or the
-                resulting model is invalid.
+            PmxTransactionError: 路径不是非空字符串，
+                或得到的模型无效。
 
         Note:
-            This operation changes only the PMX texture table. It does not
-            copy a resource file, normalize the path, or update Materials.
+            本操作只修改 PMX 纹理表，不会复制资源文件、
+            也不会规范化路径或更新 Material。
         """
         self._ensure_open()
         if not isinstance(path, str) or not path:
@@ -1632,7 +1634,7 @@ class PmxEditTransaction:
         confidence: str,
         source_template: str | None = None,
     ) -> PhysicsComponentResult:
-        """Append a complete physics component as one rollback-safe operation."""
+        """以一个可安全回滚的操作追加完整的物理组件。"""
         self._ensure_open()
         self._require_physics_extension_contract()
         if not all(
@@ -1966,7 +1968,7 @@ class PmxEditTransaction:
         metadata: Mapping[str, object] | None = None,
         **kwargs: Any,
     ) -> int:
-        """Append a bone and return its new global index."""
+        """追加一根 Bone 并返回其新的全局索引。"""
         self._ensure_open()
         if bone is not None and (
             kwargs or name_jp or name_en or position is not None or parent_index != -1
@@ -2003,7 +2005,7 @@ class PmxEditTransaction:
     append_bone = add_bone
 
     def bone(self, bone_index: int) -> PmxBone:
-        """Return a transaction-local Bone for inspection or modification."""
+        """返回事务内部的 Bone 以供检查或修改。"""
         self._ensure_open()
         return self.model.bones[
             _require_index(bone_index, len(self.model.bones), "bone_index")
@@ -2019,7 +2021,7 @@ class PmxEditTransaction:
         sdef_r0: Sequence[float] | None = None,
         sdef_r1: Sequence[float] | None = None,
     ) -> "PmxEditTransaction":
-        """Set one vertex using an explicit PMX weight layout."""
+        """使用显式的 PMX 权重布局设置一个顶点。"""
         self._ensure_open()
         vertex_index = _require_index(
             vertex_index, len(self.model.vertices), "vertex_index"
@@ -2078,12 +2080,18 @@ class PmxEditTransaction:
             if sdef_c is None or sdef_r0 is None or sdef_r1 is None:
                 raise PmxTransactionError("SDEF requires C, R0, and R1 vectors")
             vectors = (sdef_c, sdef_r0, sdef_r1)
-            for name, value in zip(("sdef_c", "sdef_r0", "sdef_r1"), vectors, strict=True):
-                if not isinstance(value, Sequence) or len(value) != 3 or any(
-                    isinstance(component, bool)
-                    or not isinstance(component, (int, float))
-                    or not math.isfinite(float(component))
-                    for component in value
+            for name, value in zip(
+                ("sdef_c", "sdef_r0", "sdef_r1"), vectors, strict=True
+            ):
+                if (
+                    not isinstance(value, Sequence)
+                    or len(value) != 3
+                    or any(
+                        isinstance(component, bool)
+                        or not isinstance(component, (int, float))
+                        or not math.isfinite(float(component))
+                        for component in value
+                    )
                 ):
                     raise PmxTransactionError(f"{name} must be a finite vec3")
                 checked_vectors.append([float(component) for component in value])
@@ -2100,12 +2108,12 @@ class PmxEditTransaction:
         return self
 
     def set_weight_batch(self, edits: Iterable[PmxWeightEdit]) -> "PmxEditTransaction":
-        """Replace complete weight records atomically within this transaction.
+        """在当前事务内原子替换完整的权重记录。
 
-        Input order has no effect on output. Any invalid record restores all
-        vertices touched by this call, while leaving earlier transaction edits.
-        The enclosing transaction still commits through strict reparse and an
-        atomic file write.
+        输入顺序不影响输出。任何无效记录都会恢复本次调用触及的所有顶点，
+        但保留此前的事务编辑。
+        外层事务仍通过严格重解析
+        和原子文件写入提交。
         """
         self._ensure_open()
         ordered = list(edits)
@@ -2128,8 +2136,11 @@ class PmxEditTransaction:
                 seen.add(index)
                 before[index] = deepcopy(self.model.vertices[index])
                 self.set_weight(
-                    index, edit.weight_mode, edit.weights,
-                    sdef_c=edit.sdef_c, sdef_r0=edit.sdef_r0,
+                    index,
+                    edit.weight_mode,
+                    edit.weights,
+                    sdef_c=edit.sdef_c,
+                    sdef_r0=edit.sdef_r0,
                     sdef_r1=edit.sdef_r1,
                 )
         except BaseException:
@@ -2147,10 +2158,10 @@ class PmxEditTransaction:
         preserve_existing: bool = True,
         mode: WeightMode | int | None = None,
     ) -> "PmxEditTransaction":
-        """Set or paint one bone influence over a vertex collection.
+        """在一组顶点上设置或绘制单个 Bone 的影响。
 
-        The default uses BDEF2 with the strongest previous influence receiving the
-        remaining weight.  ``preserve_existing=False`` paints a clean BDEF1.
+        默认使用 BDEF2，剩余权重交给此前影响最强的那个 Bone。
+        ``preserve_existing=False`` 会绘制干净的 BDEF1。
         """
         self._ensure_open()
         bone_index = _require_index(bone_index, len(self.model.bones), "bone_index")
@@ -2201,23 +2212,23 @@ class PmxEditTransaction:
         morph_index: int,
         items: Sequence[PmxMorphItemBone],
     ) -> Self:
-        """Append explicit Bone Morph items without replacing existing controls.
+        """追加显式的 Bone Morph 项目，不替换已有控制项。
 
         Args:
-            morph_index: Existing Bone Morph index; names and controller indices stay.
-            items: Complete ordered items, copied into this isolated transaction.
+            morph_index: 现有 Bone Morph 索引；名称和控制索引保持不变。
+            items: 完整的有序项目，会复制到本独立事务中。
 
         Returns:
-            This open transaction.
+            仍处于打开状态的事务。
 
         Raises:
-            PmxTransactionError: An index, type or item sequence is invalid.
-            PmxValidationError: Complete model validation rejects an item payload.
+            PmxTransactionError: 索引、类型或项目序列无效。
+            PmxValidationError: 完整模型校验拒绝了项目数据。
 
         Note:
-            Duplicate influences and raw xyzw quaternions retain their order.
-            This operation never infers bone mappings or evaluates a Morph pose.
-            An enclosing atomic batch supplies the shared rollback boundary.
+            重复的影响和原始 xyzw 四元数会保留其顺序。
+            本操作不会推断 Bone 映射，也不会计算 Morph 姿态。
+            共享的回滚边界由外层原子批次提供。
         """
         self._ensure_open()
         index = _require_index(morph_index, len(self.model.morphs), "morph_index")
@@ -2248,7 +2259,7 @@ class PmxEditTransaction:
         *,
         display_frame_index: int | None = None,
     ) -> int:
-        """Append a morph and optionally add it to a Display Frame."""
+        """追加一个 Morph，并可选地将其加入 Display Frame。"""
         self._ensure_open()
         if not isinstance(morph, PmxMorph):
             raise PmxTransactionError("morph must be a PmxMorph")
@@ -2273,7 +2284,7 @@ class PmxEditTransaction:
         panel: MorphPanel | int = MorphPanel.OTHER,
         display_frame_index: int | None = None,
     ) -> int:
-        """Create a vertex morph from ``vertex_index -> vec3`` offsets."""
+        """根据 ``vertex_index -> vec3`` 偏移量创建一个顶点 Morph。"""
         self._ensure_open()
         if isinstance(offsets, Mapping):
             items = [
@@ -2309,13 +2320,13 @@ class PmxEditTransaction:
         material_names: Iterable[str] | None = None,
         compact_vertices: bool = False,
     ) -> dict[str, dict[int, int]]:
-        """Remove a material-defined part without silently dropping references.
+        """移除由 Material 定义的部件，且不静默丢弃引用。
 
-        PMX has no explicit part boundary, so this strategy uses contiguous
-        Material face ranges as the boundary.  By default orphan vertices,
-        bones, and textures are retained; ``compact_vertices=True`` removes only
-        vertices used exclusively by removed faces and rejects live Morph or Soft
-        Body references to them.
+        PMX 没有显式的部件边界，
+        因此本策略以连续的 Material 面范围作为边界。
+        默认保留孤立的顶点、Bone 和纹理；
+        ``compact_vertices=True`` 只移除仅被已删除面使用的顶点，
+        并拒绝仍引用它们的 Morph 或 Soft Body。
         """
         self._ensure_open()
         baseline_model = deepcopy(self.model)
@@ -2507,7 +2518,7 @@ class PmxEditTransaction:
         include_frames: bool = True,
         compact_vertices: bool = False,
     ) -> dict[str, Any]:
-        """Remove a Material-defined part, then merge its replacement atomically."""
+        """移除由 Material 定义的部件，然后原子合并其替换项。"""
         self._ensure_open()
         baseline_model = deepcopy(self.model)
         baseline_maps = deepcopy(self._index_maps)
@@ -2532,7 +2543,7 @@ class PmxEditTransaction:
         *,
         include_frames: bool = True,
     ) -> dict[str, dict[int, int]]:
-        """Merge a PMX part atomically into the transaction-local model."""
+        """将 PMX 部件原子合并到事务内部的模型中。"""
         self._ensure_open()
         baseline_model = deepcopy(self.model)
         baseline_maps = deepcopy(self._index_maps)
@@ -2549,11 +2560,11 @@ class PmxEditTransaction:
         *,
         include_frames: bool,
     ) -> dict[str, dict[int, int]]:
-        """Merge a complete PMX part and return every applied index mapping.
+        """合并完整的 PMX 部件，并返回所有实际应用的索引映射。
 
-        Bones are matched by Japanese/English name; all other source records are
-        appended.  ``include_frames=False`` is an explicit opt-out and refuses a
-        part that contains frames rather than silently discarding them.
+        Bone 按日文/英文名称匹配；其它源记录一律追加。
+        ``include_frames=False`` 是显式退出选项，
+        遇到含帧的部件会直接拒绝，而不是静默丢弃这些帧。
         """
         self._ensure_open()
         source = _part_model(part)
@@ -2753,7 +2764,7 @@ def edit_pmx(
     *,
     output_path: str | Path | None = None,
 ) -> PmxEditTransaction:
-    """Create a composable ``with`` transaction for PMX model editing."""
+    """创建一个可组合的 PMX 模型编辑 ``with`` 事务。"""
     return PmxEditTransaction(source, output_path=output_path)
 
 
@@ -2763,11 +2774,11 @@ def validate_physics_component(
     *,
     limits: Any | None = None,
 ) -> tuple[Any, ...]:
-    """Return structural diagnostics for one physics component.
+    """返回某个物理组件的结构诊断信息。
 
-    This deliberately performs no Bullet/runtime simulation.  A non-empty result
-    means the candidate needs attention before it can be treated as structurally
-    safe; callers remain responsible for runtime and visual validation.
+    这里刻意不执行 Bullet/运行时模拟。
+    非空结果表示候选在被认定为结构安全之前还需要关注；
+    运行时与视觉校验仍由调用方负责。
     """
     from pypmxvmd.common.pmx.outfit import PmxDiagnostic, PmxInspectionLimits
 
@@ -2849,9 +2860,9 @@ def validate_physics_component(
             else:
                 joint_indices.add(reference.final_index)
     else:
-        # A declarative spec has no final indexes yet.  Validate every descriptor
-        # and reference instead of returning after the first body pass; this gives
-        # Rebuilder a complete fail-closed report before it opens a transaction.
+        # 声明式规格此时还没有最终索引。应校验每个描述符和引用，
+        # 而不是在第一轮处理刚体后就返回；这样 Rebuilder 能在开启事务前
+        # 拿到完整的保守失败报告。
         body_descriptors = list(component.anchor_bodies) + list(
             component.dynamic_bodies
         )

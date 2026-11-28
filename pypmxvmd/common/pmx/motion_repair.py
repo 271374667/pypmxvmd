@@ -1,8 +1,7 @@
-"""Auditable repair candidates and protected PMX apply operations.
+"""可审计的修复候选项与受保护的 PMX 应用操作。
 
-The module turns deterministic diagnostic evidence into auditable dry-run
-candidates. Selection remains read-only; apply is path-backed, transactional,
-and can publish only a new PMX output while leaving PMX/VMD sources unchanged.
+本模块将确定性的诊断证据转换为可审计的试运行候选项。选择过程保持只读；
+应用过程基于路径、具备事务性，且只能发布新的 PMX 输出，PMX/VMD 源保持不变。
 """
 
 from __future__ import annotations
@@ -63,7 +62,7 @@ _BONE_REFERENCE = re.compile(r"^bones\[(\d+)\]$")
 
 
 def _json_value(value: object) -> JsonValue:
-    """Convert supported immutable repair values to deterministic JSON data."""
+    """将受支持的不可变修复值转换为确定性的 JSON 数据。"""
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     if isinstance(value, Path):
@@ -83,10 +82,10 @@ def _json_value(value: object) -> JsonValue:
 
 
 class _RepairValue:
-    """Provide deterministic JSON conversion for immutable repair values."""
+    """为不可变的修复值提供确定性的 JSON 转换。"""
 
     def to_dict(self) -> dict[str, JsonValue]:
-        """Return a JSON-compatible representation of this value."""
+        """返回此值的 JSON 兼容表示。"""
         result = _json_value(self)
         if not isinstance(result, dict):
             raise TypeError("repair value must serialize to an object")
@@ -95,16 +94,16 @@ class _RepairValue:
 
 @dataclass(frozen=True, slots=True)
 class PmxMotionRepairConfig(_RepairValue):
-    """Configure the standard root-chain shape used by candidate inference.
+    """配置候选项推断所使用的标准根节点链形态。
 
     Attributes:
-        center_name: Exact PMX/VMD name for the center control.
-        groove_name: Exact PMX name for the groove control.
-        global_parent_name: Exact PMX name for the global parent control.
-        body_anchor_names: Ordered names used to locate a body-root descendant.
+        center_name: center 控制项的精确 PMX/VMD 名称。
+        groove_name: groove 控制项的精确 PMX 名称。
+        global_parent_name: global parent 控制项的精确 PMX 名称。
+        body_anchor_names: 用于定位身体根节点后代的有序名称。
 
     Note:
-        These names define candidate evidence only. They never create aliases.
+        这些名称仅用于定义候选项证据，绝不会创建别名。
     """
 
     center_name: str = "センター"
@@ -132,7 +131,7 @@ class PmxMotionRepairConfig(_RepairValue):
 
 @dataclass(frozen=True, slots=True)
 class PmxMotionRepairSourceGuard(_RepairValue):
-    """Protect one diagnostic source by its recorded identity and hash."""
+    """通过记录的标识与哈希保护一个诊断源。"""
 
     file_format: Literal["pmx", "vmd"]
     origin: Literal["path", "memory"]
@@ -142,7 +141,7 @@ class PmxMotionRepairSourceGuard(_RepairValue):
 
 @dataclass(frozen=True, slots=True)
 class PmxMotionRepairPrecondition(_RepairValue):
-    """Describe one field value that must still hold before a future apply."""
+    """描述在未来应用之前必须仍然成立的字段值。"""
 
     field_path: str
     expected: RepairValue
@@ -151,7 +150,7 @@ class PmxMotionRepairPrecondition(_RepairValue):
 
 @dataclass(frozen=True, slots=True)
 class PmxMotionRepairEdit(_RepairValue):
-    """Describe one caller-editable dry-run field operation."""
+    """描述一项可由调用方编辑的试运行字段操作。"""
 
     operation: RepairOperation
     field_path: str
@@ -162,11 +161,11 @@ class PmxMotionRepairEdit(_RepairValue):
 
 @dataclass(frozen=True, slots=True)
 class PmxMotionRepairEditOverride(_RepairValue):
-    """Replace one candidate edit's ``after`` value by exact field path.
+    """按精确字段路径替换某个候选项编辑的 ``after`` 值。
 
     Attributes:
-        field_path: Existing candidate edit path to replace.
-        after: New immutable JSON-compatible field value.
+        field_path: 要替换的现有候选项编辑路径。
+        after: 新的不可变 JSON 兼容字段值。
     """
 
     field_path: str
@@ -175,7 +174,7 @@ class PmxMotionRepairEditOverride(_RepairValue):
 
 @dataclass(frozen=True, slots=True)
 class PmxMotionRepairEvidence(_RepairValue):
-    """Link one candidate to diagnostic facts and their field context."""
+    """将候选项与诊断事实及其字段上下文关联起来。"""
 
     code: str
     field_path: str | None
@@ -184,25 +183,25 @@ class PmxMotionRepairEvidence(_RepairValue):
 
 @dataclass(frozen=True, slots=True)
 class PmxMotionRepairCandidate(_RepairValue):
-    """Represent one independent, immutable dry-run repair candidate.
+    """表示一个独立、不可变的试运行修复候选项。
 
     Attributes:
-        candidate_id: Stable semantic identifier, independent of list ordering.
-        category: Root-chain, explicit name-mapping, or foot-IK candidate family.
-        status: Whether the candidate is proposed, blocked, or not repairable here.
-        confidence: Qualitative evidence level without implying calibration.
-        source_guards: PMX/VMD identities and hashes recorded by diagnosis.
-        preconditions: Existing field facts required by a future apply stage.
-        edits: Proposed caller-editable field operations; never applied here.
-        evidence: Diagnostic facts supporting or blocking the proposal.
-        dependencies: Candidate IDs that would have to be selected with this one.
-        conflicts: Candidate IDs that must not be applied together with this one.
-        blocked_reason: Decision or evidence still required from the caller.
-        unrepairable_reason: Reason this protocol cannot safely form a repair.
+        candidate_id: 与列表顺序无关的稳定语义标识符。
+        category: 根节点链、显式名称映射或足部 IK 候选项类别。
+        status: 候选项处于已提出、被阻止，还是此处不可修复。
+        confidence: 定性证据等级，不表示经过校准。
+        source_guards: 诊断时记录的 PMX/VMD 标识与哈希。
+        preconditions: 未来应用阶段所要求的现有字段事实。
+        edits: 提议的、可由调用方编辑的字段操作；此处绝不应用。
+        evidence: 支持或阻止该提议的诊断事实。
+        dependencies: 必须与此候选项一同选定的候选项 ID。
+        conflicts: 不得与此候选项一同应用的候选项 ID。
+        blocked_reason: 仍需调用方提供的决策或证据。
+        unrepairable_reason: 此协议无法安全形成修复的原因。
 
     Note:
-        Use :func:`edit_pmx_motion_repair_candidate` for protected copy-on-write
-        overrides. A candidate is never approval until explicitly selected.
+        请使用 :func:`edit_pmx_motion_repair_candidate` 进行受保护的写时复制覆盖。
+        候选项在显式选定之前绝不代表已获批准。
     """
 
     candidate_id: str
@@ -231,18 +230,18 @@ class PmxMotionRepairCandidate(_RepairValue):
 
 @dataclass(frozen=True, slots=True)
 class PmxMotionRepairPlan(_RepairValue):
-    """Collect deterministic, read-only candidates for one diagnostic report.
+    """为一份诊断报告收集确定性的只读候选项。
 
     Attributes:
-        plan_id: Content-derived stable identity for stale-plan checks.
-        diagnostic_schema_version: Schema of the source diagnostic report.
-        diagnostic_fingerprint: SHA-256 of the source diagnostic report.
-        model_source: Diagnosed PMX source identity.
-        motion_source: Diagnosed VMD source identity.
-        config: Exact inference names embedded in this plan.
-        candidates: Ordered independent dry-run candidates.
-        dry_run: Always true for generated plans.
-        schema_version: Repair-plan JSON schema identifier.
+        plan_id: 由内容派生的稳定标识，用于检查计划是否过期。
+        diagnostic_schema_version: 源诊断报告的 schema。
+        diagnostic_fingerprint: 源诊断报告的 SHA-256。
+        model_source: 受诊断 PMX 源的标识。
+        motion_source: 受诊断 VMD 源的标识。
+        config: 此计划内嵌的精确推断名称。
+        candidates: 按序排列的独立试运行候选项。
+        dry_run: 生成的计划始终为 true。
+        schema_version: 修复计划的 JSON schema 标识符。
     """
 
     plan_id: str
@@ -258,12 +257,12 @@ class PmxMotionRepairPlan(_RepairValue):
 
 @dataclass(frozen=True, slots=True)
 class PmxMotionRepairSelectionRequest(_RepairValue):
-    """Declare caller-edited candidates selected from one exact dry-run plan.
+    """声明从某份精确试运行计划中选定的、经调用方编辑的候选项。
 
     Attributes:
-        plan_id: Exact source plan identity.
-        diagnostic_fingerprint: Exact source diagnostic fingerprint.
-        selected_candidates: Immutable candidate copies explicitly selected.
+        plan_id: 精确的源计划标识。
+        diagnostic_fingerprint: 精确的源诊断指纹。
+        selected_candidates: 显式选定的不可变候选项副本。
     """
 
     plan_id: str
@@ -282,15 +281,15 @@ class PmxMotionRepairSelectionRequest(_RepairValue):
 
 @dataclass(frozen=True, slots=True)
 class PmxMotionRepairSelection(_RepairValue):
-    """Record candidates that passed source, conflict, and semantic validation.
+    """记录通过源校验、冲突校验与语义校验的候选项。
 
     Attributes:
-        selection_id: Content-derived stable selection identity.
-        plan_id: Exact source plan identity.
-        diagnostic_fingerprint: Exact source diagnostic fingerprint.
-        source_guards: PMX/VMD path and hash guards retained for future apply.
-        selected_candidates: Validated candidates in source-plan order.
-        schema_version: Selection JSON schema identifier.
+        selection_id: 由内容派生的稳定选定标识。
+        plan_id: 精确的源计划标识。
+        diagnostic_fingerprint: 精确的源诊断指纹。
+        source_guards: 为未来应用保留的 PMX/VMD 路径与哈希守卫。
+        selected_candidates: 按源计划顺序排列的已验证候选项。
+        schema_version: 选定结果的 JSON schema 标识符。
     """
 
     selection_id: str
@@ -302,20 +301,20 @@ class PmxMotionRepairSelection(_RepairValue):
 
     @property
     def candidate_ids(self) -> tuple[str, ...]:
-        """Return selected stable IDs in deterministic request order."""
+        """按确定性的请求顺序返回已选定的稳定 ID。"""
         return tuple(item.candidate_id for item in self.selected_candidates)
 
 
 @dataclass(frozen=True, slots=True)
 class PmxMotionRepairApplyRequest(_RepairValue):
-    """Bind one validated selection to a new PMX output path.
+    """将一份已验证的选定结果绑定到新的 PMX 输出路径。
 
     Attributes:
-        selection_id: Exact validated selection identity.
-        plan_id: Exact source plan identity.
-        diagnostic_fingerprint: Exact source diagnostic fingerprint.
-        output_path: New ``.pmx`` path that must not already exist.
-        schema_version: Apply-request JSON schema identifier.
+        selection_id: 精确的已验证选定标识。
+        plan_id: 精确的源计划标识。
+        diagnostic_fingerprint: 精确的源诊断指纹。
+        output_path: 新的 ``.pmx`` 路径，必须尚不存在。
+        schema_version: 应用请求的 JSON schema 标识符。
     """
 
     selection_id: str
@@ -338,15 +337,15 @@ class PmxMotionRepairApplyRequest(_RepairValue):
 
 @dataclass(frozen=True, slots=True)
 class PmxMotionRepairAppliedEdit(_RepairValue):
-    """Record one concrete PMX field change produced by a selected candidate.
+    """记录由已选候选项产生的一项具体 PMX 字段变更。
 
     Attributes:
-        candidate_id: Stable candidate that authorized the change.
-        operation: Candidate operation that produced the change.
-        planned_field_path: Symbolic field path from the dry-run candidate.
-        output_field_path: Concrete field path in the written PMX.
-        before: Value required before apply.
-        after: Concrete value present after apply.
+        candidate_id: 授权该变更的稳定候选项。
+        operation: 产生该变更的候选项操作。
+        planned_field_path: 来自试运行候选项的符号字段路径。
+        output_field_path: 写入 PMX 中的具体字段路径。
+        before: 应用前所需的值。
+        after: 应用后的具体值。
     """
 
     candidate_id: str
@@ -359,16 +358,15 @@ class PmxMotionRepairAppliedEdit(_RepairValue):
 
 @dataclass(frozen=True, slots=True)
 class PmxMotionRepairNameMapping(_RepairValue):
-    """Expose one selected runtime VMD-to-PMX Bone name mapping.
+    """暴露一项选定的运行时 VMD 到 PMX Bone 名称映射。
 
     Attributes:
-        candidate_id: Stable mapping candidate identity.
-        motion_bone_name: Exact VMD Bone track name.
-        model_bone_name: Explicit caller-selected PMX Bone name.
+        candidate_id: 稳定的映射候选项标识。
+        motion_bone_name: 精确的 VMD Bone 轨道名称。
+        model_bone_name: 调用方显式选定的 PMX Bone 名称。
 
     Note:
-        The mapping is returned as operation-layer data. It is not embedded in
-        the PMX and this protocol never rewrites the source VMD.
+        该映射作为操作层数据返回，不会嵌入 PMX，且此协议绝不改写源 VMD。
     """
 
     candidate_id: str
@@ -378,26 +376,26 @@ class PmxMotionRepairNameMapping(_RepairValue):
 
 @dataclass(frozen=True, slots=True)
 class PmxMotionRepairApplyResult(_RepairValue):
-    """Describe a verified PMX output and its structured changes.
+    """描述经过验证的 PMX 输出及其结构化变更。
 
     Attributes:
-        selection_id: Exact selection that authorized the operation.
-        plan_id: Exact source plan identity.
-        diagnostic_fingerprint: Exact diagnostic identity.
-        selected_candidate_ids: Candidate IDs retained in plan order.
-        source_pmx_sha256: Hash of the unchanged source PMX snapshot.
-        source_vmd_sha256: Hash of the unchanged source VMD snapshot.
-        output_path: Resolved path of the newly created PMX.
-        output_sha256: SHA-256 of the verified output bytes.
-        output_size: Output size in bytes.
-        pmx_edits: Concrete PMX field changes applied transactionally.
-        runtime_name_mappings: Explicit mappings returned without VMD writes.
-        preserved_source_validation_issues: Existing non-Bone validation issues
-            retained byte-for-byte in a source-preserved output.
-        write_mode: Canonical or source-preserved Bone-section encoding mode.
-        strict_reparse: Whether the exact output bytes passed strict reparse.
-        source_hashes_verified: Whether both path source hashes were rechecked.
-        schema_version: Apply-result JSON schema identifier.
+        selection_id: 授权该操作的精确选定标识。
+        plan_id: 精确的源计划标识。
+        diagnostic_fingerprint: 精确的诊断标识。
+        selected_candidate_ids: 按计划顺序保留的候选项 ID。
+        source_pmx_sha256: 未更改的源 PMX 快照的哈希。
+        source_vmd_sha256: 未更改的源 VMD 快照的哈希。
+        output_path: 新建 PMX 的解析后路径。
+        output_sha256: 已验证输出字节的 SHA-256。
+        output_size: 输出字节数。
+        pmx_edits: 以事务方式应用的具体 PMX 字段变更。
+        runtime_name_mappings: 在不写入 VMD 的情况下返回的显式映射。
+        preserved_source_validation_issues: 在保留源的输出中逐字节保留的
+            既有非 Bone 校验问题。
+        write_mode: 规范模式或保留源 Bone 区段编码模式。
+        strict_reparse: 精确的输出字节是否通过严格重解析。
+        source_hashes_verified: 两个路径源哈希是否都已重新校验。
+        schema_version: 应用结果的 JSON schema 标识符。
     """
 
     selection_id: str
@@ -542,7 +540,7 @@ def _branch_below_parent(
 
 
 def _descendant_indices(model: PmxModel, parent_index: int) -> tuple[int, ...]:
-    """Return all transitive children in stable Bone-index order."""
+    """按稳定的 Bone 索引顺序返回所有传递子代。"""
     children: dict[int, list[int]] = defaultdict(list)
     for index, bone in enumerate(model.bones):
         if 0 <= bone.parent_index < len(model.bones):
@@ -980,23 +978,22 @@ def edit_pmx_motion_repair_candidate(
     candidate: PmxMotionRepairCandidate,
     overrides: tuple[PmxMotionRepairEditOverride, ...],
 ) -> PmxMotionRepairCandidate:
-    """Create an immutable candidate copy with explicit ``after`` overrides.
+    """创建带有显式 ``after`` 覆盖的不可变候选项副本。
 
     Args:
-        candidate: Candidate returned by :func:`propose_pmx_motion_repairs`.
-        overrides: Exact field paths and replacement ``after`` values.
+        candidate: 由 :func:`propose_pmx_motion_repairs` 返回的候选项。
+        overrides: 精确的字段路径与替换用的 ``after`` 值。
 
     Returns:
-        A new candidate with protected metadata and ``before`` values preserved.
+        保留受保护元数据与 ``before`` 值的新候选项。
 
     Raises:
-        TypeError: Inputs do not use the public immutable value types.
-        ValueError: An override path is missing, duplicated, or has an invalid value.
+        TypeError: 输入未使用公开的不可变值类型。
+        ValueError: 覆盖路径缺失、重复或值无效。
 
     Note:
-        Candidate status and confidence are not caller-editable. A blocked explicit
-        mapping is resolved only by :func:`select_pmx_motion_repairs` after checking
-        the target Bone against the diagnosed model.
+        候选项的状态与可信度不可由调用方编辑。被阻止的显式映射只有在
+        :func:`select_pmx_motion_repairs` 对照受诊断模型检查目标 Bone 后才会解析。
     """
     if not isinstance(candidate, PmxMotionRepairCandidate):
         raise TypeError("candidate must be PmxMotionRepairCandidate")
@@ -1278,7 +1275,7 @@ def _validate_root_selection(
         )
     for edit in layer_edits:
         match = _BONE_DEFORM_LAYER_PATH.fullmatch(edit.field_path)
-        if match is None:  # pragma: no cover - filtered above
+        if match is None:  # pragma: no cover - 已在上方过滤
             raise PmxPlanError("root-chain deform-layer path is invalid")
         bone_index = int(match.group(1))
         if not 0 <= bone_index < len(model.bones):
@@ -1419,25 +1416,24 @@ def propose_pmx_motion_repairs(
     diagnostic: PmxMotionDiagnosticReport,
     config: PmxMotionRepairConfig | None = None,
 ) -> PmxMotionRepairPlan:
-    """Propose independent dry-run candidates from a motion diagnostic report.
+    """根据动作诊断报告提出独立的试运行候选项。
 
     Args:
-        model_or_path: The diagnosed PMX model or its unchanged read-only path.
-        diagnostic: A report returned by :func:`diagnose_pmx_motion`.
-        config: Optional exact names used for standard root-chain inference.
+        model_or_path: 受诊断的 PMX 模型，或其未更改的只读路径。
+        diagnostic: 由 :func:`diagnose_pmx_motion` 返回的报告。
+        config: 用于标准根节点链推断的可选精确名称。
 
     Returns:
-        An immutable, JSON-serializable plan containing independent candidates.
+        包含独立候选项的不可变、可 JSON 序列化计划。
 
     Raises:
-        FileNotFoundError: A path input does not exist.
-        TypeError: ``diagnostic`` or ``config`` has the wrong type.
-        ValueError: A path hash changed or configuration is invalid.
+        FileNotFoundError: 路径输入不存在。
+        TypeError: ``diagnostic`` 或 ``config`` 类型错误。
+        ValueError: 路径哈希发生变化或配置无效。
 
     Note:
-        The function never mutates the input, calls a writer, selects a candidate,
-        or maps ``センター`` to ``全ての親``. Explicit name mapping remains blocked
-        until the caller supplies and reviews a target.
+        本函数绝不修改输入、调用写入器、选定候选项，也绝不把 ``センター``
+        映射到 ``全ての親``。在调用方提供并审查目标之前，显式名称映射始终保持阻止状态。
     """
     if not isinstance(diagnostic, PmxMotionDiagnosticReport):
         raise TypeError("diagnostic must be PmxMotionDiagnosticReport")
@@ -1469,25 +1465,24 @@ def select_pmx_motion_repairs(
     plan: PmxMotionRepairPlan,
     request: PmxMotionRepairSelectionRequest,
 ) -> PmxMotionRepairSelection:
-    """Validate caller-edited candidates and record an explicit selection.
+    """校验经调用方编辑的候选项并记录显式选定结果。
 
     Args:
-        model_or_path: The unchanged PMX model or path used to build ``plan``.
-        plan: Exact dry-run plan returned by :func:`propose_pmx_motion_repairs`.
-        request: Caller-edited candidate copies selected from that plan.
+        model_or_path: 用于构建 ``plan`` 的未更改 PMX 模型或路径。
+        plan: 由 :func:`propose_pmx_motion_repairs` 返回的精确试运行计划。
+        request: 从该计划中选定的、经调用方编辑的候选项副本。
 
     Returns:
-        An immutable, JSON-serializable validated selection.
+        不可变且可 JSON 序列化的已验证选定结果。
 
     Raises:
-        TypeError: ``plan`` or ``request`` has the wrong public type.
-        PmxPlanStaleError: Source hashes, plan identity, or field values changed.
-        PmxPlanError: A candidate is invalid, blocked, conflicting, or incomplete.
+        TypeError: ``plan`` 或 ``request`` 的公开类型错误。
+        PmxPlanStaleError: 源哈希、计划标识或字段值发生了变化。
+        PmxPlanError: 候选项无效、被阻止、存在冲突或不完整。
 
     Note:
-        This function remains read-only and has no apply behavior. Protected
-        candidate metadata cannot be edited. A name mapping is resolved only after
-        its explicit target passes topology checks.
+        本函数保持只读，不具备应用行为。受保护的候选项元数据不可编辑。
+        名称映射只有在其显式目标通过拓扑检查后才会解析。
     """
     if not isinstance(plan, PmxMotionRepairPlan):
         raise TypeError("plan must be PmxMotionRepairPlan")
@@ -1889,7 +1884,7 @@ def _publish_new_pmx(target: Path, data: bytes) -> None:
 
 
 def _preservable_group_morph_issues(model: PmxModel) -> tuple[str, ...]:
-    """Return source Group Morph violations only when no other issue remains."""
+    """仅当不存在其他问题时，返回源 Group Morph 的违规项。"""
     try:
         validate_pmx_model(model)
     except PmxValidationError as exc:
@@ -1952,7 +1947,7 @@ def _encode_source_preserved_bones(
     document: PmxDocument,
     model: PmxModel,
 ) -> bytes:
-    """Rebuild only the Bone section and preserve every other source byte."""
+    """仅重建 Bone 区段，并保留其余所有源字节。"""
     baseline = document.model
     if len(model.bones) < len(baseline.bones):
         raise PmxTransactionError(
@@ -2053,28 +2048,27 @@ def apply_pmx_motion_repairs(
     selection: PmxMotionRepairSelection,
     request: PmxMotionRepairApplyRequest,
 ) -> PmxMotionRepairApplyResult:
-    """Apply one validated selection to a new verified PMX output.
+    """将一份已验证的选定结果应用到新的、经过验证的 PMX 输出。
 
     Args:
-        model_path: Unchanged path-backed PMX source used by diagnosis.
-        plan: Exact dry-run repair plan used by selection.
-        selection: Exact result returned by :func:`select_pmx_motion_repairs`.
-        request: Selection identities and a new non-existing PMX output path.
+        model_path: 诊断时使用的未更改的、基于路径的 PMX 源。
+        plan: 选定时使用的精确试运行修复计划。
+        selection: 由 :func:`select_pmx_motion_repairs` 返回的精确结果。
+        request: 选定标识以及一个新的、尚不存在的 PMX 输出路径。
 
     Returns:
-        Immutable JSON-serializable output hashes, concrete PMX diffs,
-        preserved source issues, and explicit runtime name mappings.
+        不可变且可 JSON 序列化的输出哈希、具体 PMX 差异、保留的源问题，
+        以及显式的运行时名称映射。
 
     Raises:
-        TypeError: Public values or ``model_path`` have the wrong type.
-        PmxPlanStaleError: Plan, selection, source hashes, or preconditions changed.
-        PmxPlanError: The output path or selected operation cannot be applied safely.
-        PmxTransactionError: PMX validation or strict reparse fails.
+        TypeError: 公开值或 ``model_path`` 的类型错误。
+        PmxPlanStaleError: 计划、选定结果、源哈希或前置条件发生了变化。
+        PmxPlanError: 输出路径或选定操作无法安全应用。
+        PmxTransactionError: PMX 校验或严格重解析失败。
 
     Note:
-        The function requires hash-guarded path PMX/VMD sources, never overwrites
-        an existing path, and never writes VMD. Name mappings are returned for an
-        operation-layer consumer and are not embedded in the PMX output.
+        本函数要求 PMX/VMD 源为带哈希守卫的路径，绝不覆盖已有路径，也绝不写入 VMD。
+        名称映射返回给操作层调用方，不会嵌入 PMX 输出。
     """
     if not isinstance(model_path, (str, Path)):
         raise TypeError("model_path must be a path-backed PMX source")

@@ -112,17 +112,17 @@ class PmxParser:
 
     @property
     def last_parse_report(self) -> Optional[PmxParseReport]:
-        """Return the most recent parse report produced by this parser."""
+        """返回本解析器最近一次生成的解析报告。"""
         return self._last_parse_report
 
     @property
     def last_field_spans(self) -> tuple[BinarySpan, ...]:
-        """Return fixed-width field spans from the most recent tracked parse."""
+        """返回最近一次跟踪解析中的定宽字段 span。"""
         return self._last_field_spans
 
     @property
     def last_record_spans(self) -> tuple[PmxByteSpan, ...]:
-        """Return variable-width record spans from the most recent tracked parse."""
+        """返回最近一次跟踪解析中的变长记录 span。"""
         return self._last_record_spans
 
     def parse_file(
@@ -134,10 +134,10 @@ class PmxParser:
         strict_eof: bool = True,
         track_spans: bool = False,
     ) -> PmxModel:
-        """Parse a complete PMX file or fail closed.
+        """解析完整的 PMX 文件，否则严格失败。
 
-        PMX 2.0 is consumed through Joint; PMX 2.1 additionally consumes the
-        Soft Body section. Both versions must end exactly at EOF.
+        PMX 2.0 读取至 Joint；PMX 2.1 还额外读取 Soft Body section。
+        两个版本都必须在 EOF 处精确结束。
 
         Args:
             file_path: PMX文件路径
@@ -181,11 +181,10 @@ class PmxParser:
         *,
         track_spans: bool = False,
     ) -> PmxParseResult:
-        """Explicitly parse the sections supported by a selected implementation.
+        """显式解析所选实现支持的 section。
 
-        The returned report makes the loaded sections, final byte offset and
-        missing mandatory sections observable.  A partial result must not be
-        passed to a complete PMX writer.
+        返回的报告会显示已加载的 section、最终字节偏移以及缺失的必需 section。
+        部分解析结果绝不能传给完整的 PMX writer。
         """
         if type(track_spans) is not bool:
             raise ValueError("track_spans must be a bool")
@@ -196,9 +195,9 @@ class PmxParser:
         file_path = Path(file_path)
         selected = implementation.lower()
         if selected == "auto":
-            # The Cursor path is the fail-closed implementation.  Cython stays
-            # explicitly selectable until its reader adopts the same limits
-            # and diagnostics in W8.
+            # Cursor 路径是严格失败的实现。
+            # 在 Cython 的读取器于 W8 中采用相同的限制与诊断之前，
+            # Cython 仍保持显式可选。
             selected = "fast"
 
         if selected == "python":
@@ -212,8 +211,8 @@ class PmxParser:
                 raise RuntimeError(
                     "Cython PMX parser is not available; choose 'fast' or 'python'"
                 )
-            # Validate every byte range understood by the current Cython ABI
-            # before entering code compiled with disabled bounds checks.
+            # 在进入关闭边界检查的编译代码之前，
+            # 先验证当前 Cython ABI 能识别的每个字节范围。
             probe = PmxParser(limits=self._limits)
             probe_model = probe.parse_file_fast(
                 file_path, more_info=False, track_spans=track_spans
@@ -221,16 +220,16 @@ class PmxParser:
             probe_report = probe.last_parse_report
             if probe_report is None:
                 raise RuntimeError("Fast PMX parser did not produce a parse report")
-            # Execute the extension only after the safe probe.  Its current ABI
-            # still omits semantic fields such as additional UV/SDEF and all
-            # post-Material sections, so correctness requires returning the
-            # canonical Cursor model until W8 reaches full field parity.
+            # 只有在安全探测之后才执行扩展。当前 ABI 仍缺少 semantic 字段，
+            # 如 additional UV/SDEF 以及所有 Material 之后的 section，
+            # 因此在 W8 达到字段完全对齐之前，为保证正确性
+            # 仍返回规范的 Cursor 模型。
             if probe_model.header.version < 2.1:
                 parse_pmx_cython(file_path.read_bytes(), more_info)
             model = probe_model
 
-            # The current Cython ABI returns only a model.  Reuse the safe
-            # cursor probe's section boundary until W8 adds a native report.
+            # 当前 Cython ABI 只返回 model。在 W8 添加原生 report 之前，
+            # 复用安全 cursor 探测得到的 section 边界。
             self._last_parse_report = PmxParseReport(
                 implementation="cython",
                 version=model.header.version,
@@ -264,7 +263,7 @@ class PmxParser:
         *,
         track_spans: bool = False,
     ) -> PmxModel:
-        """Parse supported PMX sections through the safe Python Cursor."""
+        """通过安全的 Python Cursor 解析受支持的 PMX section。"""
         return self._parse_file_cursor(
             file_path,
             more_info,
@@ -279,7 +278,7 @@ class PmxParser:
         *,
         track_spans: bool = False,
     ) -> PmxModel:
-        """Parse supported PMX sections through the bounds-checked Cursor."""
+        """通过带边界检查的 Cursor 解析受支持的 PMX section。"""
         return self._parse_file_cursor(
             file_path,
             more_info,
@@ -295,7 +294,7 @@ class PmxParser:
         implementation: str,
         track_spans: bool = False,
     ) -> PmxModel:
-        """Shared Cursor-backed reader for the current Python implementations."""
+        """当前 Python 实现共用的基于 Cursor 的读取器。"""
         file_path = Path(file_path)
         if more_info:
             print(f"开始解析PMX文件: {file_path}")
@@ -474,11 +473,10 @@ class PmxParser:
     def parse_file_cython(
         self, file_path: Union[str, Path], more_info: bool = False
     ) -> PmxModel:
-        """Explicitly parse the currently supported sections with Cython.
+        """使用 Cython 显式解析当前受支持的 section。
 
-        If the extension is unavailable this method uses the fast Python
-        implementation.  Parse errors are never swallowed or routed through an
-        unrelated fallback parser.
+        如果扩展不可用，本方法使用快速 Python 实现。
+        解析错误绝不会被吞掉，也不会转交给无关的回退解析器。
 
         Args:
             file_path: PMX文件路径
@@ -575,15 +573,15 @@ class PmxParser:
 
         # 设置索引格式
         index_formats = {
-            1: "B",  # unsigned byte
-            2: "H",  # unsigned short
-            4: "I",  # unsigned int
+            1: "B",  # 无符号字节
+            2: "H",  # 无符号短整型
+            4: "I",  # 无符号整型
         }
 
         non_vertex_formats = {
-            1: "b",  # signed byte
-            2: "h",  # signed short
-            4: "i",  # signed int
+            1: "b",  # 有符号字节
+            2: "h",  # 有符号短整型
+            4: "i",  # 有符号整型
         }
 
         # 顶点索引（无符号）
@@ -617,7 +615,7 @@ class PmxParser:
         return self._cursor
 
     def _parse_header_fast(self) -> PmxHeader:
-        """Parse and validate the PMX header through the active Cursor."""
+        """通过当前 Cursor 解析并校验 PMX 文件头。"""
         cursor = self._require_cursor()
         magic = cursor.read_exact(4)
         if magic != b"PMX ":
@@ -684,7 +682,7 @@ class PmxParser:
         )
 
     def _apply_global_flags(self, global_flags: tuple[int, ...]) -> None:
-        """Validate and cache PMX header layout parameters."""
+        """校验并缓存 PMX 文件头的布局参数。"""
         cursor = self._require_cursor()
         additional_uv_count = global_flags[1]
         if not 0 <= additional_uv_count <= 4:
@@ -731,7 +729,7 @@ class PmxParser:
         self._rigidbody_index_format = signed_formats[self._rigidbody_index_size]
 
     def _parse_vertices_fast(self, more_info: bool) -> List[PmxVertex]:
-        """Parse the currently modeled vertex fields through the Cursor."""
+        """通过 Cursor 解析当前建模的顶点字段。"""
         cursor = self._require_cursor()
         vertex_count = cursor.read_count("vertex count")
         vertices = []
@@ -840,7 +838,7 @@ class PmxParser:
         return vertices
 
     def _parse_faces_fast(self, more_info: bool) -> List[List[int]]:
-        """Parse triangle vertex indices through the Cursor."""
+        """通过 Cursor 解析三角形顶点索引。"""
         cursor = self._require_cursor()
         # 读取面数量（实际是索引数量）
         count_offset = cursor.position
@@ -869,7 +867,7 @@ class PmxParser:
         return faces
 
     def _parse_textures_fast(self, more_info: bool) -> List[str]:
-        """Parse texture strings through the Cursor."""
+        """通过 Cursor 解析纹理字符串。"""
         cursor = self._require_cursor()
         texture_count = cursor.read_count("texture count")
         textures = []
@@ -886,7 +884,7 @@ class PmxParser:
     def _parse_materials_fast(
         self, more_info: bool, textures: List[str]
     ) -> List[PmxMaterial]:
-        """Parse the currently modeled material fields through the Cursor."""
+        """通过 Cursor 解析当前建模的材质字段。"""
         cursor = self._require_cursor()
         encoding = "utf-8" if self._use_utf8 else "utf-16le"
         # 读取材质数量
@@ -1005,7 +1003,7 @@ class PmxParser:
         return materials
 
     def _parse_bones_fast(self, more_info: bool) -> List[PmxBone]:
-        """Parse every PMX 2.x bone flag and its conditional payload."""
+        """解析所有 PMX 2.x 骨骼标志位及其条件负载。"""
         cursor = self._require_cursor()
         encoding = "utf-8" if self._use_utf8 else "utf-16le"
         bone_count = cursor.read_count("bone count")
@@ -1160,7 +1158,7 @@ class PmxParser:
         return bones
 
     def _parse_morphs_fast(self, more_info: bool) -> List[PmxMorph]:
-        """Parse every version-appropriate PMX morph without lossy conversion."""
+        """按对应版本解析所有 PMX morph，不做有损转换。"""
         cursor = self._require_cursor()
         encoding = "utf-8" if self._use_utf8 else "utf-16le"
         morph_count = cursor.read_count("morph count")
@@ -1319,7 +1317,7 @@ class PmxParser:
         return morphs
 
     def _parse_display_frames_fast(self, more_info: bool) -> List[PmxFrame]:
-        """Parse PMX display frames and typed Bone/Morph entries."""
+        """解析 PMX 显示帧以及带类型的 Bone/Morph 条目。"""
         cursor = self._require_cursor()
         encoding = "utf-8" if self._use_utf8 else "utf-16le"
         frame_count = cursor.read_count("display frame count")
@@ -1375,7 +1373,7 @@ class PmxParser:
         return frames
 
     def _parse_rigid_bodies_fast(self, more_info: bool) -> List[PmxRigidBody]:
-        """Parse all PMX 2.0 rigid-body fields in their original units."""
+        """按原始单位解析所有 PMX 2.0 刚体字段。"""
         cursor = self._require_cursor()
         encoding = "utf-8" if self._use_utf8 else "utf-16le"
         rigid_body_count = cursor.read_count("rigid body count")
@@ -1474,7 +1472,7 @@ class PmxParser:
         return rigid_bodies
 
     def _parse_joints_fast(self, more_info: bool) -> List[PmxJoint]:
-        """Parse the six PMX Joint types in their shared raw layout."""
+        """按共用的原始布局解析六种 PMX Joint 类型。"""
         cursor = self._require_cursor()
         encoding = "utf-8" if self._use_utf8 else "utf-16le"
         joint_count = cursor.read_count("joint count")
@@ -1566,7 +1564,7 @@ class PmxParser:
         return joints
 
     def _parse_soft_bodies_fast(self, more_info: bool) -> List[PmxSoftBody]:
-        """Parse complete PMX 2.1 Soft Body records."""
+        """解析完整的 PMX 2.1 Soft Body 记录。"""
         cursor = self._require_cursor()
         encoding = "utf-8" if self._use_utf8 else "utf-16le"
         soft_body_count = cursor.read_count("soft-body count")
@@ -1986,7 +1984,7 @@ class PmxParser:
         *,
         mode: str = "canonical",
     ) -> None:
-        """Write a PMX model using an explicit, fail-closed output mode."""
+        """使用显式且严格失败的输出模式写入 PMX 模型。"""
         from pypmxvmd.common.pmx.writer import PmxWriter
 
         if not isinstance(mode, str):
@@ -2021,13 +2019,11 @@ class PmxParser:
     def write_file_partial(
         self, pmx_model: PmxModel, file_path: Union[str, Path]
     ) -> None:
-        """Write a restricted geometry/material PMX 2.0 fixture explicitly.
+        """显式写入受限的 geometry/material PMX 2.0 fixture。
 
-        The method appends empty Bone, Morph, Display Frame, Rigid Body and
-        Joint counts, so the fixture is structurally parseable to EOF.  The
-        early serializer is still lossy and refuses every non-empty later
-        section.  Never use it for user assets or as a successful save
-        operation.
+        本方法追加空的 Bone、Morph、Display Frame、Rigid Body 和 Joint 计数，
+        使 fixture 在结构上可解析至 EOF。早期序列化器仍然有损，会拒绝任何
+        非空的后置 section。绝不要将它用于用户资源或当作成功的保存操作。
 
         Args:
             pmx_model: PMX模型对象
@@ -2082,9 +2078,9 @@ class PmxParser:
                 self._encode_materials(pmx_model.materials, texture_list)
             )
 
-            # Produce a structurally complete PMX 2.0 fixture while refusing
-            # all non-empty sections that this legacy serializer cannot encode.
-            # Bone, Morph, Display Frame, Rigid Body and Joint counts.
+            # 生成结构完整的 PMX 2.0 fixture，同时拒绝该旧序列化器无法编码的
+            # 所有非空 section。即 Bone、Morph、Display Frame、Rigid Body
+            # 和 Joint 的计数。
             binary_data.extend(self._io_handler.pack_data("<5i", 0, 0, 0, 0, 0))
 
             # 写入文件
@@ -2386,7 +2382,7 @@ class PmxParser:
             raise ValueError(f"PMX文本文件解析失败在第{line_idx + 1}行: {e}")
 
         if more_info:
-            print(f"PMX文本解析完成")
+            print("PMX文本解析完成")
 
         # 创建并返回PMX模型
         model = PmxModel()

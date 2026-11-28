@@ -15,7 +15,6 @@ from pypmxvmd.common.pmx.types import (
     MorphMaterialOperation,
     MorphPanel,
     MorphType,
-    PmxIndexSize,
     PmxTextEncoding,
     RigidBodyPhysMode,
     RigidBodyShape,
@@ -33,7 +32,7 @@ if TYPE_CHECKING:
 
 
 class PmxRecord(BaseModel):
-    """Concrete PMX record base with field-aware validation failures."""
+    """带有字段级校验错误信息的具体 PMX 记录基类。"""
 
     def to_list(self) -> List[Any]:
         return [value for name, value in self.__dict__.items() if name != "_validated"]
@@ -175,7 +174,7 @@ class MaterialFlags:
 
 
 class PmxHeader(PmxRecord):
-    """PMX header including the complete eight-byte global layout."""
+    """PMX 文件头，包含完整的八字节全局布局。"""
 
     def __init__(
         self,
@@ -258,7 +257,7 @@ class PmxHeader(PmxRecord):
 
     @property
     def global_flags(self) -> bytes:
-        """Canonical global flags derived from the editable layout fields."""
+        """由可编辑的布局字段派生出的规范全局标志。"""
         return bytes(
             (
                 int(self.encoding),
@@ -333,9 +332,9 @@ class PmxVertex(PmxRecord):
             weight_mode: 权重模式
             weight: 权重数据 [[bone_idx, weight_value], ...]
             edge_scale: 边缘缩放
-            sdef_c: SDEF C vector
-            sdef_r0: SDEF R0 vector
-            sdef_r1: SDEF R1 vector
+            sdef_c: SDEF C 向量
+            sdef_r0: SDEF R0 向量
+            sdef_r1: SDEF R1 向量
         """
         super().__init__()
         self.position = position or [0.0, 0.0, 0.0]
@@ -508,7 +507,7 @@ class PmxMaterial(PmxRecord):
 
     @property
     def face_vertex_count(self) -> int:
-        """Raw PMX face-vertex count covered by this material."""
+        """该材质覆盖的原始 PMX 面顶点数。"""
         return self.face_count
 
     @face_vertex_count.setter
@@ -590,7 +589,7 @@ class PmxMaterial(PmxRecord):
 
 
 class BoneFlags:
-    """All PMX 2.0 bone flag bits with compatibility spellings."""
+    """包含所有 PMX 2.0 骨骼标志位及其兼容别名。"""
 
     _KNOWN_MASK = 0x3FBF
 
@@ -684,7 +683,7 @@ class BoneFlags:
 
     @property
     def local_append(self) -> bool:
-        """Compatibility name for PMX flag ``0x0080`` (local grant)."""
+        """PMX 标志位 ``0x0080``（本地赋予）的兼容名称。"""
         return self.inherit_local
 
     @local_append.setter
@@ -972,7 +971,7 @@ class PmxMorphItemGroup(PmxRecord):
 
 
 class PmxMorphItemFlip(PmxRecord):
-    """PMX 2.1 Flip Morph reference and selection weight."""
+    """PMX 2.1 Flip Morph 的引用及选择权重。"""
 
     def __init__(self, morph_index: int = 0, value: float = 0.0) -> None:
         super().__init__()
@@ -996,7 +995,7 @@ class PmxMorphItemFlip(PmxRecord):
 
 
 class PmxMorphItemImpulse(PmxRecord):
-    """PMX 2.1 impulse applied to one rigid body."""
+    """施加到单个刚体上的 PMX 2.1 冲量。"""
 
     def __init__(
         self,
@@ -1084,7 +1083,7 @@ class PmxMorphItemBone(PmxRecord):
 
     @property
     def rotation_quaternion(self) -> List[float]:
-        """Raw PMX quaternion in ``x, y, z, w`` order."""
+        """按 ``x, y, z, w`` 顺序排列的原始 PMX 四元数。"""
         return self.rotation
 
     @rotation_quaternion.setter
@@ -1113,7 +1112,7 @@ class PmxMorphItemBone(PmxRecord):
 
 
 class PmxMorphItemUv(PmxRecord):
-    """PMX UV or additional-UV morph item."""
+    """PMX UV 或附加 UV 变形项目。"""
 
     def __init__(
         self, vertex_index: int = 0, offset: Optional[List[float]] = None
@@ -1138,7 +1137,7 @@ class PmxMorphItemUv(PmxRecord):
 
 
 class PmxMorphItemMaterial(PmxRecord):
-    """PMX 2.0 material morph item with every raw factor."""
+    """包含全部原始系数的 PMX 2.0 材质变形项目。"""
 
     def __init__(
         self,
@@ -1410,7 +1409,7 @@ class PmxRigidBody(PmxRecord):
 
     @property
     def collision_group(self) -> int:
-        """Raw PMX collision group in the 0..15 range."""
+        """0..15 范围内的原始 PMX 碰撞组。"""
         return self._collision_group
 
     @collision_group.setter
@@ -1419,7 +1418,7 @@ class PmxRigidBody(PmxRecord):
 
     @property
     def collision_mask(self) -> int:
-        """Raw uint16 PMX collision mask; set bits are enabled collisions."""
+        """原始的 uint16 PMX 碰撞掩码；置位表示启用碰撞。"""
         return self._collision_mask
 
     @collision_mask.setter
@@ -1428,7 +1427,7 @@ class PmxRigidBody(PmxRecord):
 
     @property
     def group(self) -> int:
-        """Compatibility view using PMXEditor-style groups 1..16."""
+        """使用 PMXEditor 风格分组（1..16）的兼容视图。"""
         return self._collision_group + 1
 
     @group.setter
@@ -1588,7 +1587,7 @@ class PmxJoint(PmxRecord):
 
 
 class PmxSoftBodyConfig(PmxRecord):
-    """The twelve Bullet Soft Body configuration coefficients."""
+    """十二个 Bullet Soft Body 配置系数。"""
 
     def __init__(
         self,
@@ -1648,7 +1647,7 @@ class PmxSoftBodyConfig(PmxRecord):
 
 
 class PmxSoftBodyCluster(PmxRecord):
-    """The six Soft Body cluster hardness and impulse-split coefficients."""
+    """六个 Soft Body 簇的硬度与冲量分割系数。"""
 
     def __init__(
         self,
@@ -1690,7 +1689,7 @@ class PmxSoftBodyCluster(PmxRecord):
 
 
 class PmxSoftBodyIteration(PmxRecord):
-    """Soft Body solver iteration counts."""
+    """Soft Body 求解器的迭代次数。"""
 
     def __init__(
         self,
@@ -1721,7 +1720,7 @@ class PmxSoftBodyIteration(PmxRecord):
 
 
 class PmxSoftBodyMaterial(PmxRecord):
-    """Soft Body linear, angular and volume stiffness coefficients."""
+    """Soft Body 的线性、角度与体积刚度系数。"""
 
     def __init__(
         self,
@@ -1750,7 +1749,7 @@ class PmxSoftBodyMaterial(PmxRecord):
 
 
 class PmxSoftBodyAnchor(PmxRecord):
-    """One rigid-body/vertex Soft Body anchor."""
+    """单个刚体/顶点的 Soft Body 锚点。"""
 
     def __init__(
         self,
@@ -1781,7 +1780,7 @@ class PmxSoftBodyAnchor(PmxRecord):
 
 
 class PmxSoftBody(PmxRecord):
-    """Complete PMX 2.1 Soft Body record."""
+    """完整的 PMX 2.1 Soft Body 记录。"""
 
     def __init__(
         self,
@@ -2014,7 +2013,7 @@ class PmxModel(PmxRecord):
     def transaction(
         self, *, output_path: Optional[Union[str, Path]] = None
     ) -> "PmxEditTransaction":
-        """Create a composable PMX edit transaction for this model."""
+        """为该模型创建可组合的 PMX 编辑事务。"""
         from pypmxvmd.common.pmx.transaction import PmxEditTransaction
 
         return PmxEditTransaction(self, output_path=output_path)

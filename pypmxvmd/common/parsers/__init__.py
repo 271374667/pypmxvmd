@@ -11,6 +11,6 @@ from pypmxvmd.common.parsers.vpd_parser import VpdParser
 
 __all__ = [
     "PmxParser",
-    "VmdParser", 
+    "VmdParser",
     "VpdParser",
 ]

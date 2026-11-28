@@ -1,4 +1,4 @@
-"""PMX errors with section and offset context."""
+"""带区段与偏移上下文的 PMX 异常。"""
 
 from __future__ import annotations
 
@@ -8,11 +8,11 @@ from pypmxvmd.common.pmx.report import PmxParseReport
 
 
 class PmxError(ValueError):
-    """Base class for PMX format and completeness failures."""
+    """PMX 格式与完整性错误的基类。"""
 
 
 class PmxFormatError(PmxError):
-    """A PMX record could not be parsed at a known section and offset."""
+    """在已知区段与偏移处无法解析 PMX 记录。"""
 
     def __init__(
         self,
@@ -29,7 +29,7 @@ class PmxFormatError(PmxError):
 
 
 class PmxValidationError(PmxError):
-    """A semantic PMX model field violates its declared contract."""
+    """PMX 模型的语义字段违反了其声明的契约。"""
 
     def __init__(self, field: str, expected: str, actual: object) -> None:
         self.field = field
@@ -41,7 +41,7 @@ class PmxValidationError(PmxError):
 
 
 class PmxPatchError(PmxError):
-    """A source-backed PMX patch failed a lossless-write safety check."""
+    """基于源数据的 PMX 补丁未通过无损写入安全检查。"""
 
     def __init__(
         self,
@@ -62,75 +62,75 @@ class PmxPatchError(PmxError):
 
 
 class PmxBoneEditError(PmxPatchError):
-    """A transactional Bone edit violated the W11a safety contract."""
+    """事务性 Bone 编辑违反了 W11a 安全契约。"""
 
 
 class PmxRigidBodyEditError(PmxPatchError):
-    """A transactional Rigid Body edit violated the W11b safety contract."""
+    """事务性 Rigid Body 编辑违反了 W11b 安全契约。"""
 
 
 class PmxJointEditError(PmxPatchError):
-    """A transactional Joint edit violated the W11c safety contract."""
+    """事务性 Joint 编辑违反了 W11c 安全契约。"""
 
 
 class PmxMaterialEditError(PmxPatchError):
-    """A transactional Material edit violated the W11d safety contract."""
+    """事务性 Material 编辑违反了 W11d 安全契约。"""
 
 
 class PmxVertexEditError(PmxPatchError):
-    """A transactional Vertex edit violated the W12 safety contract."""
+    """事务性 Vertex 编辑违反了 W12 安全契约。"""
 
 
 class PmxFaceEditError(PmxPatchError):
-    """A transactional Face edit violated the W12 safety contract."""
+    """事务性 Face 编辑违反了 W12 安全契约。"""
 
 
 class PmxMorphEditError(PmxPatchError):
-    """A transactional Morph edit violated the W12 safety contract."""
+    """事务性 Morph 编辑违反了 W12 安全契约。"""
 
 
 class PmxFrameEditError(PmxPatchError):
-    """A transactional Display Frame edit violated the W12 safety contract."""
+    """事务性 Display Frame 编辑违反了 W12 安全契约。"""
 
 
 class PmxTransactionError(PmxPatchError):
-    """A model-level PMX transaction could not be safely committed."""
+    """模型级 PMX 事务无法安全提交。"""
 
 
 class PmxInspectionError(PmxError):
-    """The requested model could not be safely inspected."""
+    """无法安全地检查所请求的模型。"""
 
 
 class PmxQueryError(PmxError):
-    """A resource query is invalid or exceeds its limit."""
+    """资源查询无效或超出其限制。"""
 
 
 class PmxCapabilityError(PmxError):
-    """The requested operation is not supported by the inspected model."""
+    """所请求的操作不被受检模型支持。"""
 
 
 class PmxAssemblyError(PmxCapabilityError):
-    """A part assembly would create ambiguous or unsafe PMX references."""
+    """部件装配会产生歧义或不安全的 PMX 引用。"""
 
 
 class PmxPlanError(PmxError):
-    """A dry-run plan is not executable without further decisions."""
+    """试运行计划在未做进一步决策前不可执行。"""
 
 
 class PmxPlanStaleError(PmxError):
-    """An approved plan no longer describes the current input snapshot."""
+    """已批准的计划不再描述当前输入快照。"""
 
 
 class PmxComparisonError(PmxError):
-    """Two PMX values cannot be compared under the requested mode."""
+    """在请求模式下无法比较两个 PMX 值。"""
 
 
 class PmxWorkspaceError(PmxError):
-    """A workspace operation would escape its declared project boundary."""
+    """工作区操作会越出其声明的项目边界。"""
 
 
 class UnsupportedPmxFeatureError(PmxError):
-    """A recognized PMX mode or format feature is not implemented yet."""
+    """已识别的 PMX 模式或格式特性尚未实现。"""
 
     def __init__(self, feature: str, *, available: str) -> None:
         self.feature = feature
@@ -141,7 +141,7 @@ class UnsupportedPmxFeatureError(PmxError):
 
 
 class IncompletePmxError(PmxError):
-    """A partial parser result was requested through the complete-read API."""
+    """通过完整读取 API 请求了部分解析结果。"""
 
     def __init__(self, report: PmxParseReport) -> None:
         self.report = report
@@ -156,7 +156,7 @@ class IncompletePmxError(PmxError):
 
 
 class IncompletePmxWriterError(PmxError):
-    """The explicit legacy partial writer cannot serialize this PMX model."""
+    """显式旧版局部写入器无法序列化此 PMX 模型。"""
 
     def __init__(self) -> None:
         super().__init__(

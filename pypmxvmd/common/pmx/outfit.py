@@ -1,8 +1,8 @@
-"""Read-only PMX inspection, dependency and planning helpers.
+"""只读的 PMX 检查、依赖分析与规划辅助工具。
 
-The module deliberately sits above the canonical PMX model and writer.  The
-observation APIs never mutate a model or an input file; output-producing code
-must go through an approved :class:`PmxOperationPlan`.
+本模块刻意位于规范化 PMX 模型与写入器之上。
+观察类 API 绝不修改模型或输入文件；
+产生输出的代码必须经过批准的 :class:`PmxOperationPlan`。
 """
 
 from __future__ import annotations
@@ -14,10 +14,8 @@ import os
 import re
 import shutil
 import tempfile
-import uuid
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
-from datetime import datetime, timezone
 from enum import Enum
 from numbers import Real
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -27,7 +25,6 @@ from pypmxvmd.common.models.pmx import (
     PmxBone,
     PmxFrameItem,
     PmxModel,
-    PmxMorph,
     PmxMorphItemBone,
     PmxMorphItemFlip,
     PmxMorphItemGroup,
@@ -76,7 +73,7 @@ _OPERATION_COUNT_PATH = re.compile(r"^counts\.([a-z_]+)$")
 
 
 def _json(value: Any) -> Any:
-    """Convert model/enums/dataclasses into deterministic JSON values."""
+    """将模型/枚举/数据类转换为确定性的 JSON 值。"""
     if isinstance(value, Enum):
         return value.name.lower()
     if hasattr(value, "to_dict"):
@@ -289,7 +286,7 @@ class PmxDependencyGraph:
 
     @property
     def report(self) -> Mapping[str, Any]:
-        """Return a stable machine-readable dependency report."""
+        """返回稳定的、机器可读的依赖报告。"""
         selected = {kind: tuple(indexes) for kind, indexes in self.selected.items()}
         referenced = {
             kind: {
@@ -391,7 +388,7 @@ class PmxMorphState:
         *,
         unknown: str = "error",
     ) -> "PmxMorphState":
-        """Create a state from one ``VmdMorphFrame`` or a frame iterable."""
+        """根据单个 ``VmdMorphFrame`` 或帧的可迭代对象创建状态。"""
         if hasattr(frame, "morph_name"):
             return cls.from_names(
                 model, {frame.morph_name: frame.weight}, unknown=unknown
@@ -525,7 +522,7 @@ class PmxCoordinateTransform:
         ]
 
     def apply_vector(self, vector: Sequence[float]) -> list[float]:
-        """Transform a model-space vector without applying translation."""
+        """变换模型空间向量，但不应用平移。"""
         if len(vector) != 3:
             raise ValueError("vector must be a vec3")
         scaled = [float(value) * self.scale for value in vector]
@@ -550,7 +547,7 @@ class PmxCoordinateTransform:
         return scaled
 
     def apply_direction(self, direction: Sequence[float]) -> list[float]:
-        """Transform and renormalize a direction such as a vertex normal."""
+        """变换并重新归一化方向向量（例如顶点法线）。"""
         if len(direction) != 3:
             raise ValueError("direction must be a vec3")
         values = self.apply_vector(direction)
@@ -560,7 +557,7 @@ class PmxCoordinateTransform:
         return [value / length for value in values]
 
     def apply_quaternion(self, quaternion: Sequence[float]) -> list[float]:
-        """Compose the transform rotation with an ``x, y, z, w`` quaternion."""
+        """将变换旋转与 ``x, y, z, w`` 四元数合成。"""
         if len(quaternion) != 4:
             raise ValueError("quaternion must be a vec4")
         source = [float(value) for value in quaternion]
@@ -588,12 +585,12 @@ class PmxCoordinateTransform:
 
 @dataclass(frozen=True, slots=True)
 class PmxSurfaceFitConfig:
-    """Point-cloud surface envelope settings for an independent PMX part.
+    """独立 PMX 部件的点云表面包络设置。
 
-    The target cloud is built from the vertices of the explicitly selected
-    target materials.  A part vertex is only moved when its signed distance
-    along a nearby target surface normal is below ``clearance``; vertices
-    already outside the body are therefore not pulled inward.
+    目标点云由显式选中的目标材质的顶点构建。
+    只有当部件顶点沿附近目标表面法线的有符号距离小于 ``clearance`` 时
+    才会移动该顶点；
+    因此已经在身体外部的顶点不会被向内拉。
     """
 
     target_material_indices: tuple[int, ...] = ()
@@ -770,12 +767,12 @@ class PmxVariantBuildResult:
 
 
 class PmxVariantBuilder:
-    """Build isolated PMX variants from one target/source snapshot.
+    """从同一份目标/源快照构建相互隔离的 PMX 变体。
 
-    Every variant starts from the same target model.  Analysis, extraction,
-    binding, Morph evaluation and assembly happen before any output path is
-    replaced, so one failed variant cannot contaminate the others or leave a
-    partial batch behind.
+    每个变体都从相同的目标模型出发。
+    分析、提取、绑定、Morph 求值和装配都在替换任何输出路径之前完成，
+    因此一个失败的变体既不会污染其它变体，
+    也不会留下不完整的批次。
     """
 
     def __init__(
@@ -955,15 +952,15 @@ class PmxVariantBuilder:
                     prefix=f".{output.name}.", suffix=".tmp", dir=output.parent
                 )
                 temporary = Path(name)
-                # Register the path before opening the descriptor so failures
-                # during open/write still remove the private staging file.
+                # 先登记路径再打开描述符，这样在打开/写入过程中失败时
+                # 仍能删除私有暂存文件。
                 temporary_paths.append(temporary)
                 try:
                     with os.fdopen(fd, "wb") as stream:
                         stream.write(payload)
                 except BaseException:
-                    # ``os.fdopen`` may fail before it takes ownership of the
-                    # descriptor; close it explicitly in that narrow case.
+                    # ``os.fdopen`` 可能在接管描述符之前失败；
+                    # 在这种情形下需显式关闭它。
                     try:
                         os.close(fd)
                     except OSError:
@@ -993,8 +990,8 @@ class PmxVariantBuilder:
                     elif backup.exists():
                         os.replace(backup, output)
                 except OSError:
-                    # Preserve the original failure while making a best effort
-                    # to restore the prior output set.
+                    # 保留原始失败，同时尽最大努力
+                    # 恢复之前的输出集合。
                     if backup is not None:
                         preserve_backups.add(backup)
             raise
@@ -1090,20 +1087,20 @@ class PmxPlanApproval:
 
 @dataclass(frozen=True, slots=True)
 class PmxOperationSourceGuard:
-    """Bind an operation candidate to one exact input snapshot."""
+    """将操作候选项绑定到一份精确的输入快照。"""
 
     role: str
     source_id: str
     sha256: str
 
     def to_dict(self) -> dict[str, Any]:
-        """Return a deterministic JSON-compatible mapping."""
+        """返回确定性的、兼容 JSON 的映射。"""
         return _json(asdict(self))
 
 
 @dataclass(frozen=True, slots=True)
 class PmxOperationPrecondition:
-    """Describe one input or normalized-spec fact required at selection time."""
+    """描述选择时所需的一项输入事实或归一化规格事实。"""
 
     role: str
     field_path: str
@@ -1111,13 +1108,13 @@ class PmxOperationPrecondition:
     rationale: str
 
     def to_dict(self) -> dict[str, Any]:
-        """Return a deterministic JSON-compatible mapping."""
+        """返回确定性的、兼容 JSON 的映射。"""
         return _json(asdict(self))
 
 
 @dataclass(frozen=True, slots=True)
 class PmxOperationCandidateEdit:
-    """Describe one proposed field value and whether callers may override it."""
+    """描述一个建议的字段值，以及调用方是否可以覆盖它。"""
 
     field_path: str
     before: PmxOperationValue
@@ -1126,29 +1123,29 @@ class PmxOperationCandidateEdit:
     rationale: str
 
     def to_dict(self) -> dict[str, Any]:
-        """Return a deterministic JSON-compatible mapping."""
+        """返回确定性的、兼容 JSON 的映射。"""
         return _json(asdict(self))
 
 
 @dataclass(frozen=True, slots=True)
 class PmxOperationCandidateEditOverride:
-    """Replace only the ``after`` value of one editable candidate field."""
+    """只替换某个可编辑候选字段的 ``after`` 值。"""
 
     field_path: str
     after: PmxOperationValue
 
     def to_dict(self) -> dict[str, Any]:
-        """Return a deterministic JSON-compatible mapping."""
+        """返回确定性的、兼容 JSON 的映射。"""
         return _json(asdict(self))
 
 
 @dataclass(frozen=True, slots=True)
 class PmxOperationCandidate:
-    """Represent one immutable, independently selectable outfit proposal.
+    """表示一项不可变、可独立选择的服装方案。
 
-    Candidate identity, category, guards, evidence, dependencies, and conflicts
-    are protected metadata. Callers may replace only edit ``after`` values that
-    explicitly declare ``editable=True``.
+    候选项标识、类别、守卫条件、证据、依赖和冲突均属于受保护元数据。
+    调用方只能替换显式声明 ``editable=True``
+    的编辑 ``after`` 值。
     """
 
     candidate_id: str
@@ -1176,13 +1173,13 @@ class PmxOperationCandidate:
             raise ValueError("unrepairable candidates require unrepairable_reason")
 
     def to_dict(self) -> dict[str, Any]:
-        """Return a deterministic JSON-compatible mapping."""
+        """返回确定性的、兼容 JSON 的映射。"""
         return _json(asdict(self))
 
 
 @dataclass(frozen=True, slots=True)
 class PmxOperationChoiceRequirement:
-    """Set the allowed selection cardinality for one independent choice group."""
+    """设置某个独立选择组允许的选择数量。"""
 
     choice_group: str
     minimum: int
@@ -1202,13 +1199,13 @@ class PmxOperationChoiceRequirement:
             raise ValueError("choice maximum exceeds available candidates")
 
     def to_dict(self) -> dict[str, Any]:
-        """Return a deterministic JSON-compatible mapping."""
+        """返回确定性的、兼容 JSON 的映射。"""
         return _json(asdict(self))
 
 
 @dataclass(frozen=True, slots=True)
 class PmxOperationSelectionRequest:
-    """Declare caller-edited candidates selected from one exact operation plan."""
+    """声明从某一份精确操作计划中选择的、经调用方编辑的候选项。"""
 
     plan_id: str
     selected_candidates: tuple[PmxOperationCandidate, ...]
@@ -1225,13 +1222,13 @@ class PmxOperationSelectionRequest:
             )
 
     def to_dict(self) -> dict[str, Any]:
-        """Return a deterministic JSON-compatible mapping."""
+        """返回确定性的、兼容 JSON 的映射。"""
         return _json(asdict(self))
 
 
 @dataclass(frozen=True, slots=True)
 class PmxOperationSelection:
-    """Record candidates that passed identity, guard, and choice validation."""
+    """记录通过标识、守卫条件和选择校验的候选项。"""
 
     selection_id: str
     plan_id: str
@@ -1241,20 +1238,20 @@ class PmxOperationSelection:
 
     @property
     def candidate_ids(self) -> tuple[str, ...]:
-        """Return selected candidate IDs in deterministic plan order."""
+        """按计划中的确定性顺序返回已选候选项的 ID。"""
         return tuple(item.candidate_id for item in self.selected_candidates)
 
     def to_dict(self) -> dict[str, Any]:
-        """Return a deterministic JSON-compatible mapping."""
+        """返回确定性的、兼容 JSON 的映射。"""
         return _json(asdict(self))
 
 
 @dataclass(frozen=True, slots=True)
 class PmxOperationVariantPreflight:
-    """Hold one selected variant's verified in-memory assembly result.
+    """保存某个已选变体经校验的内存装配结果。
 
-    The model is intentionally excluded from serialized reports. Its semantic
-    fingerprint binds future execution to the exact preflight result.
+    模型被有意排除在序列化报告之外。其语义指纹将后续执行绑定到这份精确的
+    预检结果。
     """
 
     variant_key: str
@@ -1271,7 +1268,7 @@ class PmxOperationVariantPreflight:
     weight_transfer_report: Mapping[str, object] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        """Return the output-free, deterministic preflight report."""
+        """返回不含输出的确定性预检报告。"""
         return _json(
             {
                 "variant_key": self.variant_key,
@@ -1291,7 +1288,7 @@ class PmxOperationVariantPreflight:
 
 @dataclass(frozen=True, slots=True)
 class PmxOperationPreflight:
-    """Represent a selected operation resolved through the real memory pipeline."""
+    """表示经由真实内存管线解析后的已选操作。"""
 
     plan_id: str
     selection_id: str
@@ -1310,16 +1307,16 @@ class PmxOperationPreflight:
 
     @property
     def ready(self) -> bool:
-        """Return whether every selected variant completed preflight."""
+        """返回所有已选变体是否都完成了预检。"""
         return not self.blocking_errors
 
     @property
     def models(self) -> tuple[PmxModel, ...]:
-        """Return preflighted models in deterministic variant order."""
+        """按变体的确定性顺序返回已完成预检的模型。"""
         return tuple(item.model for item in self.variants)
 
     def require_ready(self) -> None:
-        """Reject a blocked preflight before any future write stage."""
+        """在任何后续写入阶段之前拒绝被阻止的预检。"""
         if self.blocking_errors:
             raise PmxPlanError(
                 "operation preflight has blocking errors: "
@@ -1327,7 +1324,7 @@ class PmxOperationPreflight:
             )
 
     def to_dict(self) -> dict[str, Any]:
-        """Return the output-free, deterministic preflight report."""
+        """返回不含输出的确定性预检报告。"""
         return _json(
             {
                 "schema_version": self.schema_version,
@@ -1438,9 +1435,9 @@ def _snapshot(
     model: PmxModel, path: Path | None, raw: bytes | None
 ) -> PmxInputSnapshot:
     if raw is None:
-        # In-memory callers have no source bytes, so include every semantic
-        # field.  A count/name-only digest lets geometry, weights, topology,
-        # and Morph edits masquerade as unchanged plan inputs.
+        # 内存调用方没有源字节，因此要纳入每个语义字段。只依据数量/名称的摘要
+        # 会让几何、权重、拓扑和 Morph 的修改
+        # 伪装成未变更的计划输入。
         digest = _semantic_model_sha256(model)
         size = 0
         mtime = None
@@ -1468,14 +1465,14 @@ def _snapshot(
 
 
 def _semantic_model_sha256(model: PmxModel) -> str:
-    """Hash an in-memory model without requiring a canonical writer round-trip."""
+    """对内存中的模型计算哈希，无需经过规范化写入器的往返。"""
     digest = hashlib.sha256()
     _hash_semantic_value(digest, model, set())
     return digest.hexdigest()
 
 
 def _hash_semantic_value(digest: Any, value: Any, active: set[int]) -> None:
-    """Feed deterministic type-tagged values into a digest incrementally."""
+    """将确定性的带类型标记值增量送入摘要计算。"""
     if value is None:
         digest.update(b"N;")
         return
@@ -1588,7 +1585,7 @@ def get_pmx_capabilities(
     *,
     operation: str | None = None,
 ) -> PmxCapabilities:
-    """Return an explicit read/inspect/evaluate/edit/write capability matrix."""
+    """返回显式的读/检查/求值/编辑/写入能力矩阵。"""
     model = None
     snapshot = None
     if model_or_path is not None:
@@ -1696,7 +1693,7 @@ def inspect_pmx(
     include: Iterable[str] | None = None,
     limits: PmxInspectionLimits | None = None,
 ) -> PmxInspection:
-    """Build a bounded, stable, read-only model summary."""
+    """构建有界、稳定且只读的模型摘要。"""
     if profile not in {"summary", "ai", "full"}:
         raise ValueError("profile must be summary, ai, or full")
     limits = limits or PmxInspectionLimits()
@@ -2162,9 +2159,9 @@ def analyze_part(
                 "error", "unknown_morph", f"morph name {name!r} was not found", "morphs"
             )
 
-    # PMX stores material ownership as contiguous face ranges.  Keep the
-    # ownership table explicit so arbitrary face selections cannot silently
-    # produce a mismatched Material.face_count.
+    # PMX 以连续的面范围记录材质归属。显式维护归属表，
+    # 避免任意面选择静默产生
+    # 与 Material.face_count 不一致的结果。
     face_material: dict[int, int] = {}
     cursor = 0
     for material_index, material in enumerate(model.materials):
@@ -2452,8 +2449,8 @@ def analyze_part(
             ):
                 selected["frame"].add(frame_index)
 
-    # PMX 2.1 high-level Flip/Impulse and Soft Body semantics are deliberately
-    # reported as unsupported for extraction, even though canonical I/O exists.
+    # PMX 2.1 的高层 Flip/Impulse 与 Soft Body 语义虽然已有规范化 I/O，
+    # 这里仍刻意报告为不支持提取。
     if model.header.version >= 2.1:
         for index in selected["morph"]:
             if model.morphs[index].morph_type in (MorphType.FLIP, MorphType.IMPULSE):
@@ -2473,7 +2470,7 @@ def analyze_part(
                 action_required=True,
             )
 
-    # Detect Morph reference cycles deterministically.
+    # 以确定性方式检测 Morph 引用环。
     visiting: list[int] = []
     visited: set[int] = set()
 
@@ -2647,10 +2644,10 @@ def extract_part(
     analysis: PmxDependencyGraph | None = None,
     dependency_policy: str = "closed",
 ) -> PmxPartResult:
-    """Extract a validated independent model for a selected resource closure.
+    """为选定的资源闭包提取一个经过校验的独立模型。
 
-    The source is never changed.  Records outside the closure are reported as
-    dropped; any reference which cannot be represented is an explicit error.
+    源模型不会被改动。闭包之外的记录会报告为已丢弃；任何无法表示的引用都会
+    作为显式错误抛出。
     """
     source, snapshot = _input_model(model_or_path)
     graph = analysis or analyze_part(
@@ -2671,8 +2668,8 @@ def extract_part(
             "an extracted face selection must include its Material records"
         )
 
-    # Reorder faces by their owning Material.  This is required by the PMX
-    # format, where Material.face_count describes one contiguous face range.
+    # 按面所属的 Material 重排面。PMX 格式要求如此，
+    # 其中 Material.face_count 描述的是一段连续的面范围。
     face_material: dict[int, int] = {}
     for material_index in range(len(source.materials)):
         for face_index in _material_face_indices(source, material_index):
@@ -2718,7 +2715,7 @@ def extract_part(
         material.sphere_texture_index = maps["texture"].get(
             getattr(source.materials[old], "sphere_texture_index", -1), -1
         )
-        # Shared Toon references are the PMX 0..9 shared slots, not texture indices.
+        # 共享 Toon 引用指的是 PMX 0..9 共享槽位，而不是纹理索引。
         if getattr(material.toon_sharing, "name", "").lower() == "shared":
             material.toon_texture_index = source.materials[old].toon_texture_index
         else:
@@ -2922,7 +2919,7 @@ def _material_face_indices(model: PmxModel, material_index: int) -> range:
 
 
 def _strict_model_roundtrip(model: PmxModel) -> PmxModel:
-    """Validate, canonical-encode and strict-reparse an isolated model."""
+    """校验、规范化编码并严格重解析一个隔离的模型。"""
     from pypmxvmd.common.parsers.pmx_parser import PmxParser
     from pypmxvmd.common.pmx.validator import validate_pmx_model
     from pypmxvmd.common.pmx.writer import PmxWriter
@@ -2967,7 +2964,7 @@ def bind_part_to_target(
     bone_binding: PmxBoneBinding | None = None,
     transform: PmxCoordinateTransform | None = None,
 ) -> PmxPartResult:
-    """Apply an explicit bone binding and coordinate transform to a part copy."""
+    """对部件副本应用显式的 Bone 绑定与坐标变换。"""
     source = part.model if isinstance(part, PmxPartResult) else _input_model(part)[0]
     target_model, target_snapshot = _input_model(target)
     binding = bone_binding or PmxBoneBinding()
@@ -3155,8 +3152,8 @@ def bind_part_to_target(
             for item in frame.items:
                 if not item.is_morph:
                     item.index = bone_local_map[item.index]
-    # Keep references local to the independent part.  Rename reused bones so
-    # the existing transaction merger can match them by target identity.
+    # 让引用保持在独立部件内部。重命名被复用的 Bone，
+    # 以便现有的事务合并器按目标标识匹配它们。
     for source_index, target_index in mapping.items():
         local_index = bone_local_map.get(source_index)
         if local_index is None:
@@ -3224,32 +3221,32 @@ def weighted_bone_rest_pose(
     *,
     bone_mapping: Mapping[int, int],
 ) -> PmxPartResult:
-    """Retarget a bound part through weighted rest-pose Bone translations.
+    """通过加权的静止姿态 Bone 平移对已绑定的部件做重定向。
 
     Args:
-        part: A part whose Bone indexes are local to its current model.
-        target: The target model whose rest-pose Bone positions define the
-            destination coordinates.
-        bone_mapping: Explicit mapping from local part Bone indexes to target
-            Bone indexes. Unmapped part Bones inherit their nearest mapped
-            parent delta; an unmapped root has a zero delta.
+        part: Bone 索引相对于其当前模型局部的部件。
+        target: 以其静止姿态 Bone 位置定义
+            目标坐标的目标模型。
+        bone_mapping: 从部件的局部 Bone 索引到目标 Bone 索引的显式映射。
+            未映射的部件 Bone 继承其最近的已映射父级位移；
+            未映射的根 Bone 位移为零。
 
     Returns:
-        A copy of the part with weighted vertex positions, SDEF control points,
-        and Bone positions retargeted. RigidBody and Joint positions are left
-        unchanged for the independently selected physics policy.
+        部件副本，其中顶点位置、SDEF 控制点和 Bone 位置已按权重重定向。
+        RigidBody 与 Joint 的位置保持不变，
+        物理策略由独立候选项选择。
 
     Raises:
-        PmxCapabilityError: If a weight layout, index, or rest-pose value is
-            invalid, or if the mapping is incomplete in a way that cannot be
-            inherited safely.
+        PmxCapabilityError: 权重布局、索引或静止姿态值无效，
+            或映射不完整且无法
+            安全继承。
 
     Note:
-        This is a translation-only static strategy.  It preserves the PMX
-        weight mode and coefficients. Each SDEF C/R0/R1 point receives the same
-        weighted translation as its vertex, preserving their relative offsets.
-        The strategy does not infer spatial-neighbour or projection weights and
-        does not modify or simulate runtime physics.
+        这是仅做平移的静态策略，会保留 PMX 权重模式与系数。
+        每个 SDEF C/R0/R1 点都获得与其顶点相同的加权平移，
+        从而保持相对偏移。
+        该策略不会推断空间邻接权重或投影权重，
+        也不会修改或模拟运行时物理。
     """
     if isinstance(part, PmxPartResult):
         source = part.model
@@ -3501,7 +3498,7 @@ def _surface_cloud(
     model: PmxModel,
     config: PmxSurfaceFitConfig,
 ) -> tuple[Any, Any, tuple[int, ...]]:
-    """Build a target point cloud and outward normals from material faces."""
+    """根据材质面构建目标点云及其朝外法线。"""
     try:
         import numpy as np
     except (
@@ -3552,9 +3549,9 @@ def _surface_cloud(
     vertex_points = vertex_points[valid]
     vertex_normals = vertex_normals[valid] / vertex_lengths[valid, None]
 
-    # PMX vertices can be relatively sparse on large triangles.  Add one
-    # centroid sample per selected face so the nearest-neighbour envelope also
-    # covers triangle interiors instead of leaving gaps between source points.
+    # PMX 顶点在大三角形上可能相对稀疏。为每个选中面增加一个质心采样，
+    # 使最近邻包络也能覆盖三角形内部，
+    # 而不是在源点之间留下空隙。
     face_points: list[list[float]] = []
     face_normals: list[list[float]] = []
     face_cursor = 0
@@ -3604,7 +3601,7 @@ def _surface_projection(
     tree: Any,
     config: PmxSurfaceFitConfig,
 ) -> tuple[Any, Any]:
-    """Return outward displacement and signed distance for each position."""
+    """返回每个位置的向外位移和有符号距离。"""
     import numpy as np
 
     count = len(positions)
@@ -3626,9 +3623,9 @@ def _surface_projection(
     neighbor_normals = normals[indexes]
     alignment = np.einsum("ij,ikj->ik", cloth_normals, neighbor_normals)
     acceptable = alignment >= float(config.normal_alignment)
-    # The first K neighbours are distance ordered.  Use a small weighted
-    # patch when normals agree, which makes sparse PMX vertices less noisy than
-    # a single nearest-vertex projection while retaining sharp boundaries.
+    # 前 K 个邻居按距离排序。当法线一致时使用小的加权邻片，
+    # 这样对稀疏 PMX 顶点而言，比单一最近顶点投影的噪声更小，
+    # 同时仍保留锐利边界。
     patch_size = min(8, query_count)
     point_rows = np.empty((count, 3), dtype=np.float64)
     normal_rows = np.empty((count, 3), dtype=np.float64)
@@ -3682,13 +3679,13 @@ def fit_part_to_surface(
     *,
     config: PmxSurfaceFitConfig | None = None,
 ) -> PmxPartResult:
-    """Push a clothing part to the target body's point-cloud surface.
+    """将服装部件推到目标身体点云的表面。
 
-    This is a static rest-pose fit.  It does not weld topology or retarget
-    morphs; callers should evaluate/bake the desired Morph state before this
-    function.  Only inward signed distances are corrected, so loose garment
-    silhouettes remain intact.  A deep copy is always used and the target is
-    never mutated.
+    这是静态的静止姿态拟合，不会焊接拓扑，也不会重定向 Morph；
+    调用方应在调用本函数前先求值/烘焙所需的 Morph 状态。
+    只修正向内的有符号距离，
+    因此宽松的服装轮廓会保持不变。
+    始终使用深拷贝，目标模型绝不会被修改。
     """
     try:
         import numpy as np
@@ -3743,10 +3740,10 @@ def fit_part_to_surface(
         current_displacement, _ = _surface_projection(
             positions, vertex_normals, points, normals, tree, settings
         )
-    # A few final unsmoothed projections are the hard collision guard after
-    # the optional Laplacian pass.  A weighted point-cloud plane can change
-    # its nearest patch after one move, so one pass alone is not sufficient at
-    # dense mesh boundaries.
+    # 在可选的拉普拉斯平滑之后，再做几次不平滑的投影
+    # 作为硬性防碰撞保护。加权点云平面在一次移动后可能改变其最近邻片，
+    # 因此在密集网格边界处
+    # 仅做一轮是不够的。
     final_signed = np.full(len(positions), -math.inf, dtype=np.float64)
     for _ in range(4):
         final_displacement, final_signed = _surface_projection(
@@ -3898,7 +3895,7 @@ def _drop_material_morph_references(
     model: PmxModel,
     selected_materials: set[int],
 ) -> tuple[Mapping[str, int], ...]:
-    """Drop Material Morph items that target an explicitly removed Material."""
+    """删除目标为已显式移除 Material 的 Material Morph 项目。"""
     dropped: list[Mapping[str, int]] = []
     for morph_index, morph in enumerate(model.morphs):
         retained = []
@@ -3925,7 +3922,7 @@ def _safe_remove_physics(
     baseline: PmxModel,
     removal: PmxRemovalPolicy,
 ) -> Mapping[str, Any]:
-    """Drop only physics resources proven exclusive to removed Material faces."""
+    """只删除经证实仅属于已移除 Material 面的物理资源。"""
     if not removal.target_materials:
         return {
             "removed_bones": (),
@@ -3994,9 +3991,9 @@ def _safe_remove_physics(
         raise PmxAssemblyError(
             "bone ownership is not explicit enough for the requested removal policy"
         )
-    # With orphan vertices retained, their weights still prove the Bone is
-    # live.  Do not turn those weights into invalid -1 references merely to
-    # satisfy a dependency-only cleanup request.
+    # 保留孤立顶点时，它们的权重仍能证明该 Bone 仍在被使用。
+    # 不要仅仅为了满足只清理依赖的请求，
+    # 就把这些权重改成无效的 -1 引用。
     if removal.orphan_vertices != "compact_if_safe":
         removed_only_bones.clear()
 
@@ -4088,8 +4085,8 @@ def _safe_remove_physics(
             raise PmxAssemblyError(
                 "cannot keep rigid bodies that reference removed Bones"
             )
-        # Retained records must not point at a removed Bone.  A shared parent,
-        # frame item, Morph or rigid body is evidence that the Bone is not safe.
+        # 保留的记录不得指向已移除的 Bone。共享父级、
+        # 帧项目、Morph 或刚体都是该 Bone 不宜删除的证据。
         for bone in model.bones:
             if bone.parent_index in removed_only_bones:
                 removed_only_bones.discard(bone.parent_index)
@@ -4179,7 +4176,7 @@ def assemble_part(
     bone_binding: PmxBoneBinding | None = None,
     transform: PmxCoordinateTransform | None = None,
 ) -> PmxAssemblyResult:
-    """Compose a part through the existing model transaction machinery."""
+    """通过现有的模型事务机制组装部件。"""
     from pypmxvmd.common.pmx.transaction import PmxEditTransaction
 
     target_model, _ = _input_model(target)
@@ -4271,8 +4268,8 @@ def assemble_part(
             "after_counts": _counts(tx.model),
         }
     mapping = tx.merge_part(part_model, include_frames=display_frame_policy != "drop")
-    # The transaction-local model has changed section counts; its source parse
-    # report is no longer authoritative and must not be reused by the writer.
+    # 事务内部模型的各区段数量已变化，其源解析报告不再具有权威性，
+    # 写入器不得复用该报告。
     tx.model.parse_report = None
     verified = _strict_model_roundtrip(tx.model)
     return PmxAssemblyResult(
@@ -4602,9 +4599,9 @@ def evaluate_morph_state(
                                 )
                             )
                     if field_name not in update:
-                        # Texture/sphere/toon tints are PMX morph factors but are
-                        # not material model colours; retain their neutral values
-                        # in the report and leave paths untouched.
+                        # 纹理/球形/Toon 染色是 PMX 的 Morph 系数，
+                        # 不是材质本身的颜色；在报告中保留其中性值，
+                        # 并保持路径不变。
                         base = getattr(
                             material,
                             field_name,
@@ -4729,11 +4726,11 @@ def bake_morph_state(
     material_alpha_policy: str = "preserve",
     unsupported: str = "error",
 ) -> PmxBakeResult:
-    """Apply an evaluated Morph state to an isolated model copy.
+    """将已求值的 Morph 状态应用到隔离的模型副本。
 
-    Bone and Impulse Morphs remain explicit diagnostics.  No operation mutates
-    the caller's model, and ``strip_morphs`` refuses to remove controls that
-    are still referenced by another Morph or Display Frame.
+    Bone 与 Impulse Morph 仍作为显式诊断保留。
+    所有操作都不会修改调用方的模型，
+    且 ``strip_morphs`` 会拒绝移除仍被其它 Morph 或 Display Frame 引用的控制项。
     """
     if mode not in {"static", "preserve_controls", "hybrid"}:
         raise ValueError("mode must be static, preserve_controls, or hybrid")
@@ -4835,7 +4832,7 @@ def bake_morph_state(
 
 
 def bake_or_preserve(*args: Any, **kwargs: Any) -> PmxBakeResult:
-    """Compatibility spelling for callers composing the low-level pipeline."""
+    """为组合底层管线的调用方提供的兼容性别名。"""
     return bake_morph_state(*args, **kwargs)
 
 
@@ -5095,7 +5092,7 @@ class PmxWorkspaceSnapshot:
 
 
 class PmxWorkspace:
-    """Filesystem boundary for PMX research artifacts."""
+    """PMX 研究产物的文件系统边界。"""
 
     def __init__(
         self, root: str | Path, *, create: bool = True, allow_source_write: bool = False
@@ -5227,18 +5224,18 @@ def edit_pmx_operation_candidate(
     candidate: PmxOperationCandidate,
     overrides: tuple[PmxOperationCandidateEditOverride, ...],
 ) -> PmxOperationCandidate:
-    """Create a candidate copy with protected ``after`` overrides.
+    """创建应用了受保护 ``after`` 覆盖的候选项副本。
 
     Args:
-        candidate: Candidate returned by :func:`plan_pmx_operation`.
-        overrides: Exact editable field paths and replacement values.
+        candidate: :func:`plan_pmx_operation` 返回的候选项。
+        overrides: 精确的可编辑字段路径及替换值。
 
     Returns:
-        A new candidate whose identity and protected metadata are unchanged.
+        新的候选项，其标识与受保护元数据保持不变。
 
     Raises:
-        TypeError: Inputs do not use the public immutable value types.
-        ValueError: A path is unknown, duplicated, protected, or has a mutable value.
+        TypeError: 输入未使用公开的不可变值类型。
+        ValueError: 路径未知、重复、受保护，或其值可变。
     """
     if not isinstance(candidate, PmxOperationCandidate):
         raise TypeError("candidate must be PmxOperationCandidate")
@@ -5959,28 +5956,28 @@ def plan_pmx_operation(
     workspace: PmxWorkspace | None = None,
     **options: Any,
 ) -> PmxOperationPlan:
-    """Build a deterministic dry-run plan and independent outfit candidates.
+    """构建确定性的试运行计划与相互独立的服装候选项。
 
     Args:
-        operation: Supported high-level operation name.
-        inputs: Role-keyed PMX models, documents, or read-only paths.
-        selection: Optional source part selection.
-        variants: Normalized variant mappings used to propose control modes.
-        bone_binding: Optional explicit source-to-target Bone indexes.
-        workspace: Optional isolated workspace used only to plan output paths.
-        **options: Additional JSON-compatible plan options.
+        operation: 支持的高级操作名称。
+        inputs: 按角色键控的 PMX 模型、文档或只读路径。
+        selection: 可选的源部件选择。
+        variants: 用于建议控制模式的归一化变体映射。
+        bone_binding: 可选的显式源到目标 Bone 索引映射。
+        workspace: 可选的隔离工作区，仅用于规划输出路径。
+        **options: 其它兼容 JSON 的计划选项。
 
     Returns:
-        An immutable operation plan. ``assemble_variants`` plans also contain
-        independent candidates and choice requirements.
+        不可变的操作计划。
+        ``assemble_variants`` 计划还包含独立候选项和选择要求。
 
     Raises:
-        ValueError: The operation name is empty.
-        PmxInspectionError: An input cannot be read safely.
+        ValueError: 操作名称为空。
+        PmxInspectionError: 无法安全读取某个输入。
 
     Note:
-        Planning and candidate proposal never write a PMX. The legacy
-        :func:`apply_plan` approval path is intentionally unchanged here.
+        规划与候选项建议绝不会写入 PMX。旧的 :func:`apply_plan` 审批路径在此
+        有意保持不变。
     """
     if not operation:
         raise ValueError("operation is required")
@@ -6015,10 +6012,10 @@ def plan_pmx_operation(
                 )
                 for item in blocking_missing
             ]
-            # Missing assets are evaluated against the selected resource
-            # strategy during preflight.  Keeping them as warnings here lets
-            # callers choose report-only without making an unrelated cleanup
-            # or geometry candidate impossible to select.
+            # 缺失资源会在预检时按所选资源策略评估。这里将其保留为警告，
+            # 使调用方可以选择仅报告模式，
+            # 而不会因此无法选择无关的清理
+            # 或几何候选项。
             warnings.extend(blocking_missing)
     normalized = {
         "operation": operation,
@@ -6412,25 +6409,25 @@ def select_pmx_operation_candidates(
     *,
     inputs: Mapping[str, PmxModel | PmxDocument | str | Path] | None = None,
 ) -> PmxOperationSelection:
-    """Validate caller-edited candidates without writing a PMX.
+    """校验调用方编辑后的候选项，不写入 PMX。
 
     Args:
-        plan: Exact plan returned by :func:`plan_pmx_operation`.
-        request: Explicit candidate copies selected from that plan.
-        inputs: Original role-keyed inputs, required for in-memory plans.
+        plan: :func:`plan_pmx_operation` 返回的精确计划。
+        request: 从该计划中选择的显式候选项副本。
+        inputs: 原始的角色键控输入，内存计划必需。
 
     Returns:
-        An immutable selection in deterministic plan order.
+        按计划确定性顺序排列的不可变选择结果。
 
     Raises:
-        TypeError: ``plan`` or ``request`` has the wrong public type.
-        PmxPlanStaleError: Plan identity or an input snapshot changed.
-        PmxPlanError: Candidate metadata, edits, dependencies, conflicts, or
-            choice-group cardinality are invalid.
+        TypeError: ``plan`` 或 ``request`` 的公开类型不正确。
+        PmxPlanStaleError: 计划标识或某个输入快照发生了变化。
+        PmxPlanError: 候选项元数据、编辑、依赖、冲突或选择组数量
+            不合法。
 
     Note:
-        Selection is a pure validation step. It does not approve or invoke
-        :func:`apply_plan` and does not create a PMX output.
+        选择是纯校验步骤，不会批准或调用 :func:`apply_plan`，
+        也不会创建 PMX 输出。
     """
     if not isinstance(plan, PmxOperationPlan):
         raise TypeError("plan must be PmxOperationPlan")
@@ -6743,7 +6740,7 @@ def _operation_weight_transfer_mode(
 def _operation_target_cleanup_mode(
     selection: PmxOperationSelection,
 ) -> str:
-    """Return the one explicitly selected target cleanup strategy."""
+    """返回唯一显式选中的目标清理策略。"""
     selected = tuple(
         candidate
         for candidate in selection.selected_candidates
@@ -6764,7 +6761,7 @@ def _operation_target_cleanup_mode(
 def _operation_resource_assets_selection(
     selection: PmxOperationSelection,
 ) -> str:
-    """Return the explicitly selected external-asset strategy."""
+    """返回显式选中的外部资源策略。"""
     selected = tuple(
         candidate
         for candidate in selection.selected_candidates
@@ -6787,7 +6784,7 @@ def _operation_report_sequence_count(
     report: Mapping[str, object],
     field_name: str,
 ) -> int:
-    """Count a tuple/list field in an auditable strategy report."""
+    """统计元组/列表字段，用于可审计的策略报告。"""
     value = report.get(field_name, ())
     return len(value) if isinstance(value, (list, tuple)) else 0
 
@@ -6873,12 +6870,12 @@ def _operation_policy_value(
 
 
 def _operation_resource_assets_mode(options: Mapping[str, object]) -> str:
-    """Return the explicit external-asset action for an operation plan.
+    """返回操作计划中显式的外部资源动作。
 
-    Asset copying is deliberately separate from the PMX texture-table merge
-    policy.  Accept the flat ``resource_assets`` option and the nested aliases
-    used by callers serializing a resource policy, while keeping the default
-    report-only behavior.
+    资源复制刻意与 PMX 纹理表合并策略分开。
+    接受扁平的 ``resource_assets`` 选项，
+    也接受调用方序列化资源策略时使用的嵌套别名，
+    同时保持默认仅报告的行为。
     """
     raw: object = options.get("resource_assets")
     if raw is None:
@@ -7051,7 +7048,7 @@ def _operation_variant_state(
 
 
 def _normalize_texture_relative_path(value: str) -> str:
-    """Normalize a PMX asset path and reject paths outside an asset root."""
+    """规范化 PMX 资源路径，并拒绝资源根目录之外的路径。"""
     if not isinstance(value, str) or not value.strip() or "\x00" in value:
         raise ValueError("texture path must be a non-empty string")
     normalized = value.replace("\\", "/")
@@ -7072,7 +7069,7 @@ def _normalize_texture_relative_path(value: str) -> str:
 
 
 def _resolve_texture_asset(root: Path, relative: str) -> Path:
-    """Resolve an asset beneath ``root`` while enforcing symlink boundaries."""
+    """在强制符号链接边界的前提下，解析 ``root`` 下的资源路径。"""
     base = root.expanduser().resolve()
     candidate = (base / Path(relative)).resolve()
     try:
@@ -7086,11 +7083,11 @@ def _hash_texture_asset(
     path: Path,
     cache: dict[Path, tuple[int, int, str]] | None = None,
 ) -> str:
-    """Hash one external asset and reuse a stable stat-keyed result.
+    """对单个外部资源计算哈希，并复用以 stat 信息为键的稳定结果。
 
-    The file is streamed in bounded chunks.  A second stat check rejects a
-    file that changes while it is being hashed instead of producing an
-    untraceable partial-copy decision.
+    文件以有界分块流式读取。第二次 stat 检查会拒绝在哈希过程中发生变化的文件，
+    而不是给出一个无法追溯的
+    部分复制决定。
     """
     before = path.stat()
     signature = (before.st_size, before.st_mtime_ns)
@@ -7115,7 +7112,7 @@ def _hash_texture_asset(
 def _operation_texture_asset_roots(
     plan: PmxOperationPlan,
 ) -> tuple[Path | None, Path | None]:
-    """Resolve source/target asset roots from one immutable operation plan."""
+    """从不可变的操作计划中解析源/目标资源根目录。"""
     source_path: Path | None = None
     target_path: Path | None = None
     source_root_override = False
@@ -7160,7 +7157,7 @@ def _operation_texture_asset_roots(
 
 
 def _texture_hash_renamed_path(relative: str, source_hash: str) -> str:
-    """Return a deterministic sibling path used to isolate a source asset."""
+    """返回用于隔离源资源的确定性同级路径。"""
     path = PurePosixPath(relative)
     suffix = path.suffix
     stem = path.name[: -len(suffix)] if suffix else path.name
@@ -7168,7 +7165,7 @@ def _texture_hash_renamed_path(relative: str, source_hash: str) -> str:
 
 
 def _rename_model_texture(model: PmxModel, index: int, path: str) -> None:
-    """Rename one texture-table entry and keep material path mirrors in sync."""
+    """重命名纹理表中的一项，并保持材质中的路径镜像同步。"""
     if not 0 <= index < len(model.textures):
         raise PmxPlanError(f"texture index is out of range: {index}")
     model.textures[index] = path
@@ -7196,11 +7193,11 @@ def _operation_texture_asset_audit(
 ) -> tuple[
     tuple[Mapping[str, PmxOperationValue], ...], tuple[PmxDiagnostic, ...], bool
 ]:
-    """Audit or plan external texture copies for one assembled variant.
+    """审计或规划某个已装配变体的外部纹理复制。
 
-    The helper never creates directories or copies assets.  It may rename a
-    texture path on the isolated preflight model when a destination collision
-    is resolved by ``rename_and_report``; the later apply stage owns copying.
+    该辅助函数绝不创建目录或复制资源。
+    当通过 ``rename_and_report`` 解决目标冲突时，
+    它可能会在隔离的预检模型上重命名纹理路径；实际复制由后续应用阶段负责。
     """
     actions: list[Mapping[str, PmxOperationValue]] = []
     diagnostics: list[PmxDiagnostic] = []
@@ -7541,29 +7538,29 @@ def preflight_pmx_operation(
     *,
     inputs: Mapping[str, PmxModel | PmxDocument | str | Path] | None = None,
 ) -> PmxOperationPreflight:
-    """Resolve a validated selection through the real in-memory outfit pipeline.
+    """通过真实的内存服装管线解析经过校验的选择结果。
 
     Args:
-        plan: Exact proposal plan returned by :func:`plan_pmx_operation`.
-        selection: Exact result returned by
-            :func:`select_pmx_operation_candidates`.
-        inputs: Original role-keyed inputs, required for in-memory plans.
+        plan: :func:`plan_pmx_operation` 返回的精确提案计划。
+        selection: 由
+            :func:`select_pmx_operation_candidates` 返回的精确结果。
+        inputs: 原始的角色键控输入，内存计划必需。
 
     Returns:
-        An output-free preflight containing verified variant models, actual
-        counts, mapping/resource actions, diagnostics, and a stable fingerprint.
+        不含输出的预检结果，包含已校验的变体模型、实际数量、映射/资源动作、
+        诊断信息以及稳定的指纹。
 
     Raises:
-        TypeError: ``plan`` or ``selection`` has the wrong public type.
-        PmxPlanStaleError: Plan, selection, or an input snapshot changed.
-        PmxPlanError: The selected specification is structurally invalid.
+        TypeError: ``plan`` 或 ``selection`` 的公开类型不正确。
+        PmxPlanStaleError: 计划、选择结果或某个输入快照发生了变化。
+        PmxPlanError: 所选规格在结构上无效。
 
     Note:
-        This function never creates directories or writes PMX files. Target
-        cleanup runs only when its independent candidate is explicitly
-        selected; external texture copying is a separate preflight-only
-        strategy and never copies files here. Weighted rest-pose transfer
-        likewise runs only when its independent candidate is selected.
+        本函数绝不创建目录或写入 PMX 文件。
+        目标清理只有在其独立候选项被显式选中时才会运行；
+        外部纹理复制是独立的、仅用于预检的策略，
+        这里绝不会复制文件。
+        加权静止姿态转移同样只在其独立候选项被选中时才运行。
     """
     if not isinstance(plan, PmxOperationPlan):
         raise TypeError("plan must be PmxOperationPlan")

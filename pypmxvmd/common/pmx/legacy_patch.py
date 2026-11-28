@@ -1,8 +1,7 @@
-"""Fail-closed bridge for fixed-width patches from legacy PMX tools.
+"""针对旧版 PMX 工具定宽补丁的失效即关闭（fail-closed）桥接层。
 
-The bridge deliberately accepts only serializable patch records.  It does not
-import a legacy tool's model or runtime package, and it never turns an
-unregistered byte offset into a lossless patch by guessing its meaning.
+该桥接层刻意只接受可序列化的补丁记录。它不导入旧版工具的模型或运行时包，
+也绝不会通过猜测含义将未注册的字节偏移转换为无损补丁。
 """
 
 from __future__ import annotations
@@ -18,26 +17,25 @@ from pypmxvmd.common.pmx.document import BinaryPatch, BinarySpan, PmxDocument
 from pypmxvmd.common.pmx.errors import PmxPatchError
 
 DEFAULT_LEGACY_FIELD_PATTERNS = ("bones[*].parent_index",)
-"""The first legacy operation supported by the adapter."""
+"""适配器支持的第一个旧版操作。"""
 
 LegacyPatchWriteMode: TypeAlias = Literal["legacy", "dual", "document"]
 
 
 class LegacyPatchProvider(Protocol):
-    """Structural input contract used by optional legacy-tool integrations."""
+    """可选旧版工具集成所使用的结构化输入契约。"""
 
     def to_dict(self) -> Mapping[str, Any]:
-        """Return the serialized legacy patch record."""
+        """返回序列化后的旧版补丁记录。"""
         ...
 
 
 @dataclass(frozen=True, slots=True)
 class LegacyPatchRecord:
-    """A JSON-safe representation of one fixed-width legacy patch.
+    """一条定宽旧版补丁的 JSON 安全表示。
 
-    ``field_path`` is optional for compatibility with older patch manifests
-    that only recorded an offset.  When omitted, the adapter requires exactly
-    one registered field span with the same offset and byte length.
+    为兼容仅记录偏移量的旧版补丁清单，``field_path`` 是可选的。
+    省略时，适配器要求恰好存在一个具有相同偏移量和字节长度的已注册字段跨度。
     """
 
     offset: int
@@ -64,7 +62,7 @@ class LegacyPatchRecord:
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> "LegacyPatchRecord":
-        """Load a record from a manifest or the old ``PatchRecord.to_dict`` shape."""
+        """从清单或旧式 ``PatchRecord.to_dict`` 结构中加载记录。"""
         if not isinstance(value, Mapping):
             raise TypeError("legacy patch record must be a mapping")
         try:
@@ -83,7 +81,7 @@ class LegacyPatchRecord:
         )
 
     def to_dict(self) -> dict[str, Any]:
-        """Return a stable JSON-compatible representation."""
+        """返回稳定的 JSON 兼容表示。"""
         result: dict[str, Any] = {
             "offset": self.offset,
             "before_hex": self.before.hex(),
@@ -104,7 +102,7 @@ LegacyPatchInput: TypeAlias = (
 
 @dataclass(frozen=True, slots=True)
 class LegacyPatchAudit:
-    """Evidence produced by a successful legacy/new dual-write comparison."""
+    """旧版/新版双写比较成功后产生的证据。"""
 
     patches: tuple[BinaryPatch, ...]
     field_paths: tuple[str, ...]
@@ -116,11 +114,11 @@ class LegacyPatchAudit:
 
     @property
     def outputs_match(self) -> bool:
-        """Whether both writers produced exactly the same bytes."""
+        """两个写入器是否产生了完全相同的字节。"""
         return self.legacy_bytes == self.lossless_bytes
 
     def to_dict(self) -> dict[str, Any]:
-        """Return compact audit data without embedding complete PMX bytes."""
+        """返回精简的审计数据，不嵌入完整的 PMX 字节。"""
         return {
             "patches": [
                 {
@@ -141,7 +139,7 @@ class LegacyPatchAudit:
 
 @dataclass(frozen=True, slots=True)
 class LegacyPatchEngineAudit:
-    """Evidence that raw legacy and registered document patching agree."""
+    """原始旧版补丁与已注册文档补丁一致的证据。"""
 
     patches: tuple[BinaryPatch, ...]
     field_paths: tuple[str, ...]
@@ -168,7 +166,7 @@ class LegacyPatchEngineAudit:
 
 @dataclass(frozen=True, slots=True)
 class LegacyPatchWriteResult:
-    """Audit metadata for one atomic staged-migration write."""
+    """一次原子分阶段迁移写入的审计元数据。"""
 
     output_path: Path
     mode: LegacyPatchWriteMode
@@ -193,7 +191,7 @@ class LegacyPatchWriteResult:
 
 
 class PmxLegacyPatchAdapter:
-    """Map fixed-width legacy records to registered :class:`PmxDocument` fields."""
+    """将定宽旧版记录映射到已注册的 :class:`PmxDocument` 字段。"""
 
     def __init__(
         self,
@@ -222,7 +220,7 @@ class PmxLegacyPatchAdapter:
         self.allowed_versions = tuple(float(item) for item in versions)
 
     def adapt(self, records: Iterable[LegacyPatchInput]) -> tuple[BinaryPatch, ...]:
-        """Validate records and map them to exact registered fixed-width spans."""
+        """校验记录并将其映射到精确的已注册定宽跨度。"""
         self._check_version()
         normalized = _normalize_records(records)
         spans_by_range = {
@@ -245,16 +243,14 @@ class PmxLegacyPatchAdapter:
         return tuple(patches)
 
     def apply(self, records: Iterable[LegacyPatchInput]) -> bytes:
-        """Apply adapted patches through the document's strict reparse path."""
+        """通过文档的严格重解析路径应用适配后的补丁。"""
         return bytes(self.document.apply_patches(self.adapt(records)))
 
     def dual_write(self, records: Iterable[LegacyPatchInput]) -> LegacyPatchAudit:
-        """Compare raw legacy patching with ``PmxDocument.encode_lossless()``.
+        """比较原始旧版补丁与 ``PmxDocument.encode_lossless()`` 的输出。
 
-        The document model must already contain the intended field values.  If
-        a legacy record changes bytes without a corresponding model edit,
-        ``encode_lossless`` and the legacy output differ and the operation
-        fails closed.
+        文档模型必须已包含预期的字段值。若旧版记录改动了字节而模型未做相应修改，
+        ``encode_lossless`` 与旧版输出将不一致，操作随即失效即关闭（fail-closed）。
         """
         normalized = _normalize_records(records)
         patches = self.adapt(normalized)
@@ -282,12 +278,11 @@ class PmxLegacyPatchAdapter:
     def verify_engines(
         self, records: Iterable[LegacyPatchInput]
     ) -> LegacyPatchEngineAudit:
-        """Compare raw legacy bytes with the registered document patch engine.
+        """比较原始旧版字节与已注册文档补丁引擎的输出。
 
-        Unlike :meth:`dual_write`, this migration check does not require the
-        caller to mirror the legacy edit into ``document.model``.  It verifies
-        that every record maps to an allowlisted fixed-width semantic span,
-        then strict-reparses the document-engine output.
+        与 :meth:`dual_write` 不同，此迁移检查不要求调用方将旧版编辑同步到
+        ``document.model``。它验证每条记录都映射到允许列表中的定宽语义跨度，
+        然后对文档引擎的输出进行严格重解析。
         """
         normalized = _normalize_records(records)
         patches = self.adapt(normalized)
@@ -386,7 +381,7 @@ def adapt_legacy_patches(
     allowed_field_patterns: Iterable[str] = DEFAULT_LEGACY_FIELD_PATTERNS,
     allowed_versions: Iterable[float] = (2.0,),
 ) -> tuple[BinaryPatch, ...]:
-    """Functional wrapper around :class:`PmxLegacyPatchAdapter.adapt`."""
+    """:class:`PmxLegacyPatchAdapter.adapt` 的函数式包装。"""
     return PmxLegacyPatchAdapter(
         document,
         allowed_field_patterns=allowed_field_patterns,
@@ -401,7 +396,7 @@ def dual_write_legacy_patches(
     allowed_field_patterns: Iterable[str] = DEFAULT_LEGACY_FIELD_PATTERNS,
     allowed_versions: Iterable[float] = (2.0,),
 ) -> LegacyPatchAudit:
-    """Functional wrapper around :class:`PmxLegacyPatchAdapter.dual_write`."""
+    """:class:`PmxLegacyPatchAdapter.dual_write` 的函数式包装。"""
     return PmxLegacyPatchAdapter(
         document,
         allowed_field_patterns=allowed_field_patterns,
@@ -416,7 +411,7 @@ def verify_legacy_patch_engines(
     allowed_field_patterns: Iterable[str] = DEFAULT_LEGACY_FIELD_PATTERNS,
     allowed_versions: Iterable[float] = (2.0,),
 ) -> LegacyPatchEngineAudit:
-    """Verify legacy records against the document engine without a model edit."""
+    """在不修改模型的情况下，对照文档引擎验证旧版记录。"""
     return PmxLegacyPatchAdapter(
         document,
         allowed_field_patterns=allowed_field_patterns,
@@ -434,13 +429,12 @@ def write_legacy_patches(
     allowed_field_patterns: Iterable[str] = DEFAULT_LEGACY_FIELD_PATTERNS,
     allowed_versions: Iterable[float] = (2.0,),
 ) -> LegacyPatchWriteResult:
-    """Atomically write one explicit stage of a legacy-engine migration.
+    """原子写入旧版引擎迁移的一个明确阶段。
 
-    ``legacy`` uses the old same-length byte replacement algorithm after all
-    adapter checks. ``dual`` compares that output with the registered document
-    engine before writing. ``document`` is the single-write cutover and never
-    invokes the raw legacy algorithm.  No mode may overwrite the source asset;
-    an existing output also requires ``overwrite=True``.
+    ``legacy`` 在完成所有适配器检查后使用旧的等长字节替换算法。
+    ``dual`` 在写入前将该输出与已注册的文档引擎输出进行比较。
+    ``document`` 为单次写入切换模式，绝不调用原始旧版算法。
+    任何模式都不得覆盖源资源；若输出已存在，还必须设置 ``overwrite=True``。
     """
     if mode not in ("legacy", "dual", "document"):
         raise ValueError("legacy patch mode must be legacy, dual, or document")
@@ -494,7 +488,7 @@ def make_legacy_bone_parent_patch(
     *,
     description: str = "",
 ) -> LegacyPatchRecord:
-    """Build a serializable parent-index record for the supported arm-IK path."""
+    """为受支持的 arm-IK 路径构建可序列化的父索引记录。"""
     if isinstance(bone_index, bool) or not isinstance(bone_index, int):
         raise TypeError("bone_index must be an integer")
     if bone_index < 0:
@@ -548,7 +542,7 @@ def _ensure_non_overlapping(patches: Sequence[BinaryPatch]) -> None:
 
 
 def _apply_raw_records(source: bytes, records: Sequence[LegacyPatchRecord]) -> bytes:
-    """Apply the legacy fixed-width algorithm without loading its runtime."""
+    """在不加载旧版运行时的情况下应用其定宽算法。"""
     ordered = sorted(records, key=lambda item: item.offset)
     previous_end = -1
     cursor = 0
@@ -585,7 +579,7 @@ def _field_path_for_patch(
 
 
 def _field_path_matches(field_path: str, pattern: str) -> bool:
-    """Match exact paths plus ``[*]`` collection-index placeholders."""
+    """匹配精确路径以及 ``[*]`` 集合索引占位符。"""
     escaped = re.escape(pattern)
     escaped = escaped.replace(r"\[\*\]", r"\[\d+\]")
     escaped = escaped.replace(r"\*", r".*")

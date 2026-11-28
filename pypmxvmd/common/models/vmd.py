@@ -6,25 +6,25 @@ PyPMXVMD VMD数据模型
 """
 
 import enum
-from typing import List, Optional, Any
+from typing import Any, List, Optional
+
 from pypmxvmd.common.models.base import BaseModel, is_valid_vector
 
 
 class ShadowMode(enum.IntEnum):
     """阴影模式枚举"""
-    OFF = 0    # 关闭
+
+    OFF = 0  # 关闭
     MODE1 = 1  # 模式1
     MODE2 = 2  # 模式2
 
 
 class VmdHeader(BaseModel):
     """VMD文件头信息"""
-    
-    def __init__(self, 
-                 version: int = 2,
-                 model_name: str = ""):
+
+    def __init__(self, version: int = 2, model_name: str = ""):
         """初始化VMD头信息
-        
+
         Args:
             version: VMD版本 (1=旧版本, 2=新版本)
             model_name: 模型名称 (日文)
@@ -32,10 +32,10 @@ class VmdHeader(BaseModel):
         super().__init__()
         self.version = version
         self.model_name = model_name
-    
+
     def to_list(self) -> List[Any]:
         return [self.version, self.model_name]
-    
+
     def _validate_data(self, parent_list: Optional[List] = None) -> None:
         assert isinstance(self.version, int)
         assert self.version in (1, 2)
@@ -44,16 +44,18 @@ class VmdHeader(BaseModel):
 
 class VmdBoneFrame(BaseModel):
     """VMD骨骼关键帧"""
-    
-    def __init__(self,
-                 bone_name: str = "",
-                 frame_number: int = 0,
-                 position: List[float] = None,
-                 rotation: List[float] = None,
-                 interpolation: List[int] = None,
-                 physics_disabled: bool = False):
+
+    def __init__(
+        self,
+        bone_name: str = "",
+        frame_number: int = 0,
+        position: List[float] = None,
+        rotation: List[float] = None,
+        interpolation: List[int] = None,
+        physics_disabled: bool = False,
+    ):
         """初始化VMD骨骼关键帧
-        
+
         Args:
             bone_name: 骨骼名称 (日文)
             frame_number: 帧号
@@ -69,14 +71,20 @@ class VmdBoneFrame(BaseModel):
         self.rotation = rotation or [0.0, 0.0, 0.0]
         self.interpolation = interpolation or ([20, 20, 107, 107] * 4)
         self.physics_disabled = physics_disabled
-    
+
     def to_list(self) -> List[Any]:
-        return [self.bone_name, self.frame_number, self.position,
-                self.rotation, self.interpolation, self.physics_disabled]
-    
+        return [
+            self.bone_name,
+            self.frame_number,
+            self.position,
+            self.rotation,
+            self.interpolation,
+            self.physics_disabled,
+        ]
+
     def _validate_data(self, parent_list: Optional[List] = None) -> None:
         assert isinstance(self.bone_name, str)
-        assert len(self.bone_name.encode('shift_jis', errors='ignore')) <= 15
+        assert len(self.bone_name.encode("shift_jis", errors="ignore")) <= 15
         assert isinstance(self.frame_number, int)
         assert self.frame_number >= 0
         assert is_valid_vector(3, self.position)
@@ -91,13 +99,12 @@ class VmdBoneFrame(BaseModel):
 
 class VmdMorphFrame(BaseModel):
     """VMD变形关键帧"""
-    
-    def __init__(self,
-                 morph_name: str = "",
-                 frame_number: int = 0,
-                 weight: float = 0.0):
+
+    def __init__(
+        self, morph_name: str = "", frame_number: int = 0, weight: float = 0.0
+    ):
         """初始化VMD变形关键帧
-        
+
         Args:
             morph_name: 变形名称 (日文)
             frame_number: 帧号
@@ -107,13 +114,13 @@ class VmdMorphFrame(BaseModel):
         self.morph_name = morph_name
         self.frame_number = frame_number
         self.weight = weight
-    
+
     def to_list(self) -> List[Any]:
         return [self.morph_name, self.frame_number, self.weight]
-    
+
     def _validate_data(self, parent_list: Optional[List] = None) -> None:
         assert isinstance(self.morph_name, str)
-        assert len(self.morph_name.encode('shift_jis', errors='ignore')) <= 15
+        assert len(self.morph_name.encode("shift_jis", errors="ignore")) <= 15
         assert isinstance(self.frame_number, int)
         assert self.frame_number >= 0
         assert isinstance(self.weight, (int, float))
@@ -122,17 +129,19 @@ class VmdMorphFrame(BaseModel):
 
 class VmdCameraFrame(BaseModel):
     """VMD相机关键帧"""
-    
-    def __init__(self,
-                 frame_number: int = 0,
-                 distance: float = 45.0,
-                 position: List[float] = None,
-                 rotation: List[float] = None,
-                 interpolation: List[int] = None,
-                 fov: int = 30,
-                 perspective: bool = True):
+
+    def __init__(
+        self,
+        frame_number: int = 0,
+        distance: float = 45.0,
+        position: List[float] = None,
+        rotation: List[float] = None,
+        interpolation: List[int] = None,
+        fov: int = 30,
+        perspective: bool = True,
+    ):
         """初始化VMD相机关键帧
-        
+
         Args:
             frame_number: 帧号
             distance: 到目标的距离
@@ -150,11 +159,18 @@ class VmdCameraFrame(BaseModel):
         self.interpolation = interpolation or ([20, 107, 20, 107] * 6)
         self.fov = fov
         self.perspective = perspective
-    
+
     def to_list(self) -> List[Any]:
-        return [self.frame_number, self.distance, self.position,
-                self.rotation, self.interpolation, self.fov, self.perspective]
-    
+        return [
+            self.frame_number,
+            self.distance,
+            self.position,
+            self.rotation,
+            self.interpolation,
+            self.fov,
+            self.perspective,
+        ]
+
     def _validate_data(self, parent_list: Optional[List] = None) -> None:
         assert isinstance(self.frame_number, int)
         assert self.frame_number >= 0
@@ -170,13 +186,15 @@ class VmdCameraFrame(BaseModel):
 
 class VmdLightFrame(BaseModel):
     """VMD光照关键帧"""
-    
-    def __init__(self,
-                 frame_number: int = 0,
-                 color: List[float] = None,
-                 position: List[float] = None):
+
+    def __init__(
+        self,
+        frame_number: int = 0,
+        color: List[float] = None,
+        position: List[float] = None,
+    ):
         """初始化VMD光照关键帧
-        
+
         Args:
             frame_number: 帧号
             color: 光照颜色 [r, g, b]
@@ -186,10 +204,10 @@ class VmdLightFrame(BaseModel):
         self.frame_number = frame_number
         self.color = color or [0.6, 0.6, 0.6]
         self.position = position or [-0.5, -1.0, 0.5]
-    
+
     def to_list(self) -> List[Any]:
         return [self.frame_number, self.color, self.position]
-    
+
     def _validate_data(self, parent_list: Optional[List] = None) -> None:
         assert isinstance(self.frame_number, int)
         assert self.frame_number >= 0
@@ -200,13 +218,15 @@ class VmdLightFrame(BaseModel):
 
 class VmdShadowFrame(BaseModel):
     """VMD阴影关键帧"""
-    
-    def __init__(self,
-                 frame_number: int = 0,
-                 shadow_mode: ShadowMode = ShadowMode.MODE1,
-                 distance: float = 8875.0):
+
+    def __init__(
+        self,
+        frame_number: int = 0,
+        shadow_mode: ShadowMode = ShadowMode.MODE1,
+        distance: float = 8875.0,
+    ):
         """初始化VMD阴影关键帧
-        
+
         Args:
             frame_number: 帧号
             shadow_mode: 阴影模式
@@ -216,10 +236,10 @@ class VmdShadowFrame(BaseModel):
         self.frame_number = frame_number
         self.shadow_mode = shadow_mode
         self.distance = distance
-    
+
     def to_list(self) -> List[Any]:
         return [self.frame_number, self.shadow_mode, self.distance]
-    
+
     def _validate_data(self, parent_list: Optional[List] = None) -> None:
         assert isinstance(self.frame_number, int)
         assert self.frame_number >= 0
@@ -229,12 +249,10 @@ class VmdShadowFrame(BaseModel):
 
 class VmdIkBone(BaseModel):
     """VMD IK骨骼信息"""
-    
-    def __init__(self,
-                 bone_name: str = "",
-                 ik_enabled: bool = True):
+
+    def __init__(self, bone_name: str = "", ik_enabled: bool = True):
         """初始化VMD IK骨骼信息
-        
+
         Args:
             bone_name: IK骨骼名称 (日文)
             ik_enabled: 是否启用IK
@@ -242,25 +260,27 @@ class VmdIkBone(BaseModel):
         super().__init__()
         self.bone_name = bone_name
         self.ik_enabled = ik_enabled
-    
+
     def to_list(self) -> List[Any]:
         return [self.bone_name, self.ik_enabled]
-    
+
     def _validate_data(self, parent_list: Optional[List] = None) -> None:
         assert isinstance(self.bone_name, str)
-        assert len(self.bone_name.encode('shift_jis', errors='ignore')) <= 20
+        assert len(self.bone_name.encode("shift_jis", errors="ignore")) <= 20
         assert isinstance(self.ik_enabled, bool)
 
 
 class VmdIkFrame(BaseModel):
     """VMD IK显示关键帧"""
-    
-    def __init__(self,
-                 frame_number: int = 0,
-                 display: bool = True,
-                 ik_bones: List[VmdIkBone] = None):
+
+    def __init__(
+        self,
+        frame_number: int = 0,
+        display: bool = True,
+        ik_bones: List[VmdIkBone] = None,
+    ):
         """初始化VMD IK显示关键帧
-        
+
         Args:
             frame_number: 帧号
             display: 是否显示模型
@@ -270,11 +290,14 @@ class VmdIkFrame(BaseModel):
         self.frame_number = frame_number
         self.display = display
         self.ik_bones = ik_bones or []
-    
+
     def to_list(self) -> List[Any]:
-        return [self.frame_number, self.display, 
-                [ik_bone.to_list() for ik_bone in self.ik_bones]]
-    
+        return [
+            self.frame_number,
+            self.display,
+            [ik_bone.to_list() for ik_bone in self.ik_bones],
+        ]
+
     def _validate_data(self, parent_list: Optional[List] = None) -> None:
         assert isinstance(self.frame_number, int)
         assert self.frame_number >= 0
@@ -287,10 +310,10 @@ class VmdIkFrame(BaseModel):
 
 class VmdMotion(BaseModel):
     """VMD动作主类
-    
+
     包含VMD动作的所有数据，提供统一的访问接口。
     """
-    
+
     def __init__(self):
         """初始化空的VMD动作"""
         super().__init__()
@@ -301,50 +324,64 @@ class VmdMotion(BaseModel):
         self.light_frames: List[VmdLightFrame] = []
         self.shadow_frames: List[VmdShadowFrame] = []
         self.ik_frames: List[VmdIkFrame] = []
-    
+
     def to_list(self) -> List[Any]:
-        return [self.header.to_list(), len(self.bone_frames), len(self.morph_frames),
-                len(self.camera_frames), len(self.light_frames), 
-                len(self.shadow_frames), len(self.ik_frames)]
-    
+        return [
+            self.header.to_list(),
+            len(self.bone_frames),
+            len(self.morph_frames),
+            len(self.camera_frames),
+            len(self.light_frames),
+            len(self.shadow_frames),
+            len(self.ik_frames),
+        ]
+
     def _validate_data(self, parent_list: Optional[List] = None) -> None:
         # 验证头信息
         self.header.validate()
-        
+
         # 验证各个关键帧列表
         for bone_frame in self.bone_frames:
             bone_frame.validate(self.bone_frames)
-            
+
         for morph_frame in self.morph_frames:
             morph_frame.validate(self.morph_frames)
-            
+
         for camera_frame in self.camera_frames:
             camera_frame.validate(self.camera_frames)
-            
+
         for light_frame in self.light_frames:
             light_frame.validate(self.light_frames)
-            
+
         for shadow_frame in self.shadow_frames:
             shadow_frame.validate(self.shadow_frames)
-            
+
         for ik_frame in self.ik_frames:
             ik_frame.validate(self.ik_frames)
-    
+
     def get_bone_frame_count(self) -> int:
         """获取骨骼关键帧数量"""
         return len(self.bone_frames)
-    
+
     def get_morph_frame_count(self) -> int:
         """获取变形关键帧数量"""
         return len(self.morph_frames)
-    
+
     def get_total_frame_count(self) -> int:
         """获取总关键帧数量"""
-        return (len(self.bone_frames) + len(self.morph_frames) + 
-                len(self.camera_frames) + len(self.light_frames) +
-                len(self.shadow_frames) + len(self.ik_frames))
-    
+        return (
+            len(self.bone_frames)
+            + len(self.morph_frames)
+            + len(self.camera_frames)
+            + len(self.light_frames)
+            + len(self.shadow_frames)
+            + len(self.ik_frames)
+        )
+
     def is_camera_motion(self) -> bool:
         """判断是否为相机动作"""
-        return (self.header.model_name == "カメラ・照明" or 
-                len(self.camera_frames) > 0 or len(self.light_frames) > 0)
+        return (
+            self.header.model_name == "カメラ・照明"
+            or len(self.camera_frames) > 0
+            or len(self.light_frames) > 0
+        )

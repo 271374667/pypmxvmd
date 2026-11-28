@@ -6,8 +6,8 @@ PyPMXVMD I/O操作模块
 """
 
 from pypmxvmd.common.io.binary_io import BinaryIOHandler
-from pypmxvmd.common.io.text_io import TextIOHandler
 from pypmxvmd.common.io.file_utils import FileUtils
+from pypmxvmd.common.io.text_io import TextIOHandler
 
 __all__ = [
     "BinaryIOHandler",

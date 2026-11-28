@@ -1,4 +1,4 @@
-"""Immutable PMX parse completeness reports."""
+"""不可变的 PMX 解析完整性报告。"""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ PMX_21_REQUIRED_SECTIONS = PMX_20_REQUIRED_SECTIONS + ("soft_bodies",)
 
 @dataclass(frozen=True, slots=True)
 class PmxSectionReport:
-    """Offsets and record count for one successfully loaded PMX section."""
+    """一个成功加载的 PMX 区段的偏移量与记录数。"""
 
     name: str
     start_offset: int
@@ -48,7 +48,7 @@ class PmxSectionReport:
 
 @dataclass(frozen=True, slots=True)
 class PmxParseReport:
-    """Observable evidence about how far one PMX implementation parsed."""
+    """关于某个 PMX 实现解析到何种程度的可观察证据。"""
 
     implementation: str
     version: float
@@ -73,30 +73,30 @@ class PmxParseReport:
 
     @property
     def loaded_sections(self) -> frozenset[str]:
-        """Return the names of all successfully consumed sections."""
+        """返回所有成功消耗的区段名称。"""
         return frozenset(section.name for section in self.sections)
 
     @property
     def required_sections(self) -> tuple[str, ...]:
-        """Return mandatory sections for the reported PMX version."""
+        """返回所报告 PMX 版本的必需区段。"""
         if self.version >= 2.1:
             return PMX_21_REQUIRED_SECTIONS
         return PMX_20_REQUIRED_SECTIONS
 
     @property
     def missing_sections(self) -> tuple[str, ...]:
-        """Return mandatory sections that were not loaded."""
+        """返回未加载的必需区段。"""
         loaded = self.loaded_sections
         return tuple(name for name in self.required_sections if name not in loaded)
 
     @property
     def trailing_bytes(self) -> int:
-        """Return the number of source bytes not consumed by the parser."""
+        """返回未被解析器消耗的源字节数。"""
         return self.file_size - self.final_offset
 
     @property
     def is_complete(self) -> bool:
-        """Whether all mandatory sections were consumed exactly to EOF."""
+        """是否所有必需区段都被精确消耗至 EOF。"""
         return (
             self.failed_section is None
             and not self.missing_sections
@@ -106,7 +106,7 @@ class PmxParseReport:
 
 @dataclass(frozen=True, slots=True)
 class PmxParseResult:
-    """An explicitly partial PMX model paired with its completeness report."""
+    """显式部分的 PMX 模型及其配套的完整性报告。"""
 
     model: "PmxModel"
     report: PmxParseReport

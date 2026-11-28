@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify release distributions contain native and W10 integration assets."""
+"""校验发布产物是否包含原生扩展与 W10 集成资源。"""
 
 import sys
 import tarfile
@@ -88,7 +88,7 @@ def verify_distributions(dist_dir: Path) -> int:
 
 
 def verify_wheel(dist_dir: Path) -> int:
-    """Backward-compatible wrapper for the historical script entry point."""
+    """历史脚本入口的向后兼容包装。"""
     return verify_distributions(dist_dir)
 
 

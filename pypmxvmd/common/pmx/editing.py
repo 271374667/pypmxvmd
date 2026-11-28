@@ -1,4 +1,4 @@
-"""Transactional editing of existing PMX 2.0 variable-width records."""
+"""对现有 PMX 2.0 变长记录的事务式编辑。"""
 
 from __future__ import annotations
 
@@ -73,7 +73,7 @@ class _RecordEditOutput:
 
 @dataclass(frozen=True, slots=True)
 class PmxBoneEditResult:
-    """Verified output and record replacements produced by one Bone transaction."""
+    """一次 Bone 事务产生的已校验输出与记录替换。"""
 
     output_bytes: bytes
     patches: tuple[BinaryPatch, ...]
@@ -85,7 +85,7 @@ class PmxBoneEditResult:
 
 
 class PmxBoneEditor:
-    """Isolated transaction for modifying existing Bone records only."""
+    """仅用于修改现有 Bone 记录的独立事务。"""
 
     def __init__(self, document: PmxDocument) -> None:
         if not isinstance(document, PmxDocument):
@@ -104,7 +104,7 @@ class PmxBoneEditor:
         self._bone_identity_order = tuple(id(bone) for bone in self.model.bones)
 
     def bone(self, bone_index: int) -> PmxBone:
-        """Return the transaction-local Bone object for inspection."""
+        """返回事务内部的 Bone 对象以供检查。"""
         return self.model.bones[self._bone_index(bone_index)]
 
     def set_names(
@@ -269,26 +269,26 @@ class PmxBoneEditor:
         angle_limit: float,
         links: Sequence[PmxBoneIkLink],
     ) -> "PmxBoneEditor":
-        """Replace the explicit IK fields of one existing Bone record.
+        """替换某条现有 Bone 记录中显式的 IK 字段。
 
         Args:
-            bone_index: Existing IK controller Bone index.
-            target_index: Existing target Bone index.
-            loop_count: Non-negative IK iteration count.
-            angle_limit: Finite per-iteration angle limit in radians.
-            links: Ordered, unique existing IK link Bones.
+            bone_index: 现有的 IK 控制 Bone 索引。
+            target_index: 现有的目标 Bone 索引。
+            loop_count: 非负的 IK 迭代次数。
+            angle_limit: 以弧度表示的有限单次迭代角度上限。
+            links: 有序且互不重复的现有 IK 链接 Bone。
 
         Returns:
-            This isolated editor transaction.
+            本独立编辑器事务。
 
         Raises:
-            PmxBoneEditError: An argument has the wrong structural type.
-            PmxValidationError: Encoding finds an invalid reference, value, or
-                parent/IK dependency cycle.
+            PmxBoneEditError: 参数的结构类型不正确。
+            PmxValidationError: 编码时发现无效引用、无效值，
+                或父级/IK 依赖环。
 
         Note:
-            The caller supplies the complete IK intent. This method does not
-            infer a repair from Bone names, Rigid Bodies, or model topology.
+            IK 意图完全由调用方提供。本方法不会根据 Bone 名称、
+            Rigid Body 或模型拓扑推断修复方案。
         """
         if not isinstance(links, Sequence) or isinstance(links, (str, bytes)):
             raise PmxBoneEditError("bone.ik_links must be a sequence")
@@ -318,7 +318,7 @@ class PmxBoneEditor:
         return self
 
     def encode(self) -> PmxBoneEditResult:
-        """Validate, replace changed Bone records, strict-reparse and compare."""
+        """校验、替换变更的 Bone 记录，严格重解析并比较。"""
         output = _encode_record_transaction(
             document=self.document,
             model=self.model,
@@ -335,7 +335,7 @@ class PmxBoneEditor:
         return PmxBoneEditResult(output.output_bytes, output.patches, output.model)
 
     def write_file(self, file_path: str | Path) -> PmxBoneEditResult:
-        """Verify the complete transaction, then atomically replace the target."""
+        """完整校验事务后，原子替换目标文件。"""
         from pypmxvmd.common.pmx.writer import PmxWriter
 
         result = self.encode()
@@ -353,7 +353,7 @@ class PmxBoneEditor:
 
 @dataclass(frozen=True, slots=True)
 class PmxRigidBodyEditResult:
-    """Verified output produced by one existing-record Rigid Body transaction."""
+    """一次现有记录 Rigid Body 事务产生的已校验输出。"""
 
     output_bytes: bytes
     patches: tuple[BinaryPatch, ...]
@@ -365,7 +365,7 @@ class PmxRigidBodyEditResult:
 
 
 class PmxRigidBodyEditor:
-    """Isolated transaction for modifying existing Rigid Body records only."""
+    """仅用于修改现有 Rigid Body 记录的独立事务。"""
 
     def __init__(self, document: PmxDocument) -> None:
         if not isinstance(document, PmxDocument):
@@ -386,7 +386,7 @@ class PmxRigidBodyEditor:
         )
 
     def rigid_body(self, rigid_body_index: int) -> PmxRigidBody:
-        """Return the transaction-local Rigid Body object for inspection."""
+        """返回事务内部的 Rigid Body 对象以供检查。"""
         return self.model.rigidbodies[self._rigid_body_index(rigid_body_index)]
 
     def set_names(
@@ -522,7 +522,7 @@ class PmxRigidBodyEditor:
         return self
 
     def encode(self) -> PmxRigidBodyEditResult:
-        """Validate, replace changed records, strict-reparse and compare."""
+        """校验、替换变更的记录，严格重解析并比较。"""
         output = _encode_record_transaction(
             document=self.document,
             model=self.model,
@@ -539,7 +539,7 @@ class PmxRigidBodyEditor:
         return PmxRigidBodyEditResult(output.output_bytes, output.patches, output.model)
 
     def write_file(self, file_path: str | Path) -> PmxRigidBodyEditResult:
-        """Verify the complete transaction, then atomically replace the target."""
+        """完整校验事务后，原子替换目标文件。"""
         from pypmxvmd.common.pmx.writer import PmxWriter
 
         result = self.encode()
@@ -558,7 +558,7 @@ class PmxRigidBodyEditor:
 
 @dataclass(frozen=True, slots=True)
 class PmxJointEditResult:
-    """Verified output produced by one existing-record Joint transaction."""
+    """一次现有记录 Joint 事务产生的已校验输出。"""
 
     output_bytes: bytes
     patches: tuple[BinaryPatch, ...]
@@ -570,7 +570,7 @@ class PmxJointEditResult:
 
 
 class PmxJointEditor:
-    """Isolated transaction for modifying existing PMX 2.0 Joint records."""
+    """用于修改现有 PMX 2.0 Joint 记录的独立事务。"""
 
     def __init__(self, document: PmxDocument) -> None:
         if not isinstance(document, PmxDocument):
@@ -589,7 +589,7 @@ class PmxJointEditor:
         self._joint_identity_order = tuple(id(joint) for joint in self.model.joints)
 
     def joint(self, joint_index: int) -> PmxJoint:
-        """Return the transaction-local Joint object for inspection."""
+        """返回事务内部的 Joint 对象以供检查。"""
         return self.model.joints[self._joint_index(joint_index)]
 
     def set_names(
@@ -695,7 +695,7 @@ class PmxJointEditor:
         return self
 
     def encode(self) -> PmxJointEditResult:
-        """Validate, replace changed Joint records, strict-reparse and compare."""
+        """校验、替换变更的 Joint 记录，严格重解析并比较。"""
         output = _encode_record_transaction(
             document=self.document,
             model=self.model,
@@ -713,7 +713,7 @@ class PmxJointEditor:
         return PmxJointEditResult(output.output_bytes, output.patches, output.model)
 
     def write_file(self, file_path: str | Path) -> PmxJointEditResult:
-        """Verify the complete transaction, then atomically replace the target."""
+        """完整校验事务后，原子替换目标文件。"""
         from pypmxvmd.common.pmx.writer import PmxWriter
 
         result = self.encode()
@@ -731,7 +731,7 @@ class PmxJointEditor:
 
 @dataclass(frozen=True, slots=True)
 class PmxMaterialEditResult:
-    """Verified output produced by one existing-record Material transaction."""
+    """一次现有记录 Material 事务产生的已校验输出。"""
 
     output_bytes: bytes
     patches: tuple[BinaryPatch, ...]
@@ -743,7 +743,7 @@ class PmxMaterialEditResult:
 
 
 class PmxMaterialEditor:
-    """Isolated transaction for modifying existing PMX 2.0 Material records."""
+    """用于修改现有 PMX 2.0 Material 记录的独立事务。"""
 
     def __init__(self, document: PmxDocument) -> None:
         if not isinstance(document, PmxDocument):
@@ -764,7 +764,7 @@ class PmxMaterialEditor:
         )
 
     def material(self, material_index: int) -> PmxMaterial:
-        """Return the transaction-local Material object for inspection."""
+        """返回事务内部的 Material 对象以供检查。"""
         return self.model.materials[self._material_index(material_index)]
 
     def set_names(
@@ -977,7 +977,7 @@ class PmxMaterialEditor:
         return self
 
     def encode(self) -> PmxMaterialEditResult:
-        """Validate, replace changed Material records, strict-reparse and compare."""
+        """校验、替换变更的 Material 记录，严格重解析并比较。"""
         output = _encode_record_transaction(
             document=self.document,
             model=self.model,
@@ -995,7 +995,7 @@ class PmxMaterialEditor:
         return PmxMaterialEditResult(output.output_bytes, output.patches, output.model)
 
     def write_file(self, file_path: str | Path) -> PmxMaterialEditResult:
-        """Verify the complete transaction, then atomically replace the target."""
+        """完整校验事务后，原子替换目标文件。"""
         from pypmxvmd.common.pmx.writer import PmxWriter
 
         result = self.encode()
@@ -1031,7 +1031,7 @@ class _CanonicalEditOutput:
 
 @dataclass(frozen=True, slots=True)
 class PmxVertexEditResult:
-    """Verified output produced by one W12 Vertex transaction."""
+    """一次 W12 Vertex 事务产生的已校验输出。"""
 
     output_bytes: bytes
     patches: tuple[BinaryPatch, ...]
@@ -1041,7 +1041,7 @@ class PmxVertexEditResult:
 
 @dataclass(frozen=True, slots=True)
 class PmxFaceEditResult:
-    """Verified output produced by one W12 Face transaction."""
+    """一次 W12 Face 事务产生的已校验输出。"""
 
     output_bytes: bytes
     patches: tuple[BinaryPatch, ...]
@@ -1051,7 +1051,7 @@ class PmxFaceEditResult:
 
 @dataclass(frozen=True, slots=True)
 class PmxMorphEditResult:
-    """Verified output produced by one W12 Morph transaction."""
+    """一次 W12 Morph 事务产生的已校验输出。"""
 
     output_bytes: bytes
     patches: tuple[BinaryPatch, ...]
@@ -1061,7 +1061,7 @@ class PmxMorphEditResult:
 
 @dataclass(frozen=True, slots=True)
 class PmxFrameEditResult:
-    """Verified output produced by one W12 Display Frame transaction."""
+    """一次 W12 Display Frame 事务产生的已校验输出。"""
 
     output_bytes: bytes
     patches: tuple[BinaryPatch, ...]
@@ -1070,7 +1070,7 @@ class PmxFrameEditResult:
 
 
 class _CanonicalCollectionEditor:
-    """Shared source-backed transaction for collection-level W12 edits."""
+    """集合级 W12 编辑所共用的、基于源文件的事务。"""
 
     _error_type: type[PmxPatchError]
     _allowed_roots: frozenset[str]
@@ -1160,7 +1160,7 @@ class _CanonicalCollectionEditor:
         )
 
     def _validate_scope(self) -> None:
-        """Validate editor-specific cross-section fields before encoding."""
+        """编码前校验各编辑器特有的跨区块字段。"""
         return None
 
     def _write_canonical(self, file_path: str | Path) -> _CanonicalEditOutput:
@@ -1172,7 +1172,7 @@ class _CanonicalCollectionEditor:
 
 
 class PmxVertexEditor(_CanonicalCollectionEditor):
-    """Edit Vertex records and keep every vertex reference coherent."""
+    """编辑 Vertex 记录并保持所有顶点引用一致。"""
 
     _error_type = PmxVertexEditError
     _allowed_roots = frozenset(
@@ -1456,7 +1456,7 @@ class PmxVertexEditor(_CanonicalCollectionEditor):
 
 
 class PmxFaceEditor(_CanonicalCollectionEditor):
-    """Edit triangle topology while preserving Material face ranges."""
+    """编辑三角形拓扑，同时保持 Material 的面范围。"""
 
     _error_type = PmxFaceEditError
     _allowed_roots = frozenset({"faces", "materials"})
@@ -1595,7 +1595,7 @@ class PmxFaceEditor(_CanonicalCollectionEditor):
 
 
 class PmxMorphEditor(_CanonicalCollectionEditor):
-    """Edit Morph records/items and remap Morph references transactionally."""
+    """以事务方式编辑 Morph 记录/项目并重映射 Morph 引用。"""
 
     _error_type = PmxMorphEditError
     _allowed_roots = frozenset({"morphs", "frames"})
@@ -1786,7 +1786,7 @@ class PmxMorphEditor(_CanonicalCollectionEditor):
 
 
 class PmxFrameEditor(_CanonicalCollectionEditor):
-    """Edit Display Frame records/items with strict special-frame rules."""
+    """按严格的特殊帧规则编辑 Display Frame 记录/项目。"""
 
     _error_type = PmxFrameEditError
     _allowed_roots = frozenset({"frames"})
@@ -1972,42 +1972,42 @@ class PmxFrameEditor(_CanonicalCollectionEditor):
 
 
 def edit_pmx_vertices(document: PmxDocument) -> PmxVertexEditor:
-    """Create a W12 Vertex transaction from a clean source-backed document."""
+    """从干净的、基于源文件的文档创建 W12 Vertex 事务。"""
     return PmxVertexEditor(document)
 
 
 def edit_pmx_faces(document: PmxDocument) -> PmxFaceEditor:
-    """Create a W12 Face transaction from a clean source-backed document."""
+    """从干净的、基于源文件的文档创建 W12 Face 事务。"""
     return PmxFaceEditor(document)
 
 
 def edit_pmx_morphs(document: PmxDocument) -> PmxMorphEditor:
-    """Create a W12 Morph transaction from a clean source-backed document."""
+    """从干净的、基于源文件的文档创建 W12 Morph 事务。"""
     return PmxMorphEditor(document)
 
 
 def edit_pmx_frames(document: PmxDocument) -> PmxFrameEditor:
-    """Create a W12 Display Frame transaction from a clean document."""
+    """从干净的文档创建 W12 Display Frame 事务。"""
     return PmxFrameEditor(document)
 
 
 def edit_pmx_bones(document: PmxDocument) -> PmxBoneEditor:
-    """Create a W11a Bone transaction from a clean source-backed document."""
+    """从干净的、基于源文件的文档创建 W11a Bone 事务。"""
     return PmxBoneEditor(document)
 
 
 def edit_pmx_rigid_bodies(document: PmxDocument) -> PmxRigidBodyEditor:
-    """Create a W11b Rigid Body transaction from a clean document."""
+    """从干净的文档创建 W11b Rigid Body 事务。"""
     return PmxRigidBodyEditor(document)
 
 
 def edit_pmx_joints(document: PmxDocument) -> PmxJointEditor:
-    """Create a W11c Joint transaction from a clean document."""
+    """从干净的文档创建 W11c Joint 事务。"""
     return PmxJointEditor(document)
 
 
 def edit_pmx_materials(document: PmxDocument) -> PmxMaterialEditor:
-    """Create a W11d Material transaction from a clean document."""
+    """从干净的文档创建 W11d Material 事务。"""
     return PmxMaterialEditor(document)
 
 
@@ -2017,19 +2017,19 @@ def ik_link(
     limit_min: Optional[Sequence[float]] = None,
     limit_max: Optional[Sequence[float]] = None,
 ) -> PmxBoneIkLink:
-    """Build one explicit IK link with a paired-limit invariant.
+    """构建一条显式的 IK 链接，并保证上下限成对出现。
 
     Args:
-        bone_index: Existing Bone index resolved when the transaction validates.
-        limit_min: Optional lower rotation limits in radians.
-        limit_max: Optional upper rotation limits in radians.
+        bone_index: 事务校验时解析的现有 Bone 索引。
+        limit_min: 可选的旋转下限，单位为弧度。
+        limit_max: 可选的旋转上限，单位为弧度。
 
     Returns:
-        A detached IK link record suitable for :meth:`PmxBoneEditor.set_ik`.
+        一条独立的 IK 链接记录，可供 :meth:`PmxBoneEditor.set_ik` 使用。
 
     Raises:
-        PmxBoneEditError: Limits are unpaired, non-finite, malformed, or
-            component-wise inverted.
+        PmxBoneEditError: 上下限未成对、非有限、格式错误，
+            或逐分量倒置。
     """
     if (limit_min is None) != (limit_max is None):
         raise PmxBoneEditError("IK link limits require both limit_min and limit_max")
@@ -2059,7 +2059,7 @@ def _reject_unsupported_model_roots(
     allowed_roots: frozenset[str],
     error_type: type[PmxPatchError],
 ) -> None:
-    """Reject direct edits outside the collection and its declared references."""
+    """拒绝在该集合及其声明的引用之外的直接编辑。"""
     ignored = {"_validated", "parse_report"}
     for name, baseline_value in vars(baseline_model).items():
         if name in ignored or name in allowed_roots:
@@ -2525,7 +2525,7 @@ def _validate_material_paths(
     records: Sequence[PmxMaterial],
     baseline_records: Sequence[PmxMaterial],
 ) -> None:
-    """Keep display paths and raw flags consistent with serialized fields."""
+    """保持显示路径和原始标志与已序列化字段一致。"""
     del baseline_records
     for material_index, material in enumerate(records):
         path = f"materials[{material_index}]"
@@ -2579,7 +2579,7 @@ def _validate_changed_joint_limit_axes(
     records: Sequence[PmxJoint],
     baseline_records: Sequence[PmxJoint],
 ) -> None:
-    """Reject new inversions while preserving unchanged legacy source values."""
+    """拒绝新增的上下限倒置，同时保留未变更的旧源值。"""
     del model
     for joint_index, (joint, baseline) in enumerate(zip(records, baseline_records)):
         for limit_name in ("position", "rotation"):

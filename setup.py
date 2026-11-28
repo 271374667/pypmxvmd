@@ -1,9 +1,8 @@
-"""Setuptools entry point for building the optional Cython accelerators."""
+"""用于构建可选 Cython 加速模块的 setuptools 入口。"""
 
 import os
 
 from setuptools import Extension, find_packages, setup
-
 
 COMPILER_DIRECTIVES = {
     "language_level": 3,
@@ -16,7 +15,7 @@ COMPILER_DIRECTIVES = {
 
 
 def build_extensions():
-    """Return Cython extensions unless a pure-Python build was requested."""
+    """除非请求纯 Python 构建，否则返回 Cython 扩展。"""
     if os.environ.get("PYPMXVMD_BUILD_CYTHON", "1") == "0":
         return []
 

@@ -1,7 +1,7 @@
-"""Read-only PMX/VMD root-motion and IK diagnostics.
+"""只读的 PMX/VMD 根节点运动与 IK 诊断。
 
-The module observes exact VMD-to-PMX bone-name bindings and PMX IK topology.
-It never mutates a model, writes a file, or proposes a repair.
+本模块观察精确的 VMD 到 PMX Bone 名称绑定以及 PMX IK 拓扑。
+它绝不修改模型、写入文件或提出修复方案。
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ SCHEMA_VERSION = "pypmxvmd-motion-diagnostic/v1"
 
 
 def _json_value(value: object) -> JsonValue:
-    """Convert supported diagnostic values to deterministic JSON data."""
+    """将受支持的诊断值转换为确定性的 JSON 数据。"""
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     if isinstance(value, Path):
@@ -47,10 +47,10 @@ def _json_value(value: object) -> JsonValue:
 
 
 class _DiagnosticValue:
-    """Provide deterministic JSON conversion for immutable report values."""
+    """为不可变的报告值提供确定性的 JSON 转换。"""
 
     def to_dict(self) -> dict[str, JsonValue]:
-        """Return a JSON-compatible representation of this value."""
+        """返回此值的 JSON 兼容表示。"""
         result = _json_value(self)
         if not isinstance(result, dict):
             raise TypeError("diagnostic value must serialize to an object")
@@ -59,18 +59,17 @@ class _DiagnosticValue:
 
 @dataclass(frozen=True, slots=True)
 class PmxMotionDiagnosticConfig(_DiagnosticValue):
-    """Configure standard MMD names and numeric activity thresholds.
+    """配置标准 MMD 名称与数值活动阈值。
 
     Attributes:
-        position_epsilon: Absolute position threshold for an active VMD key.
-        rotation_epsilon: Absolute Euler-angle threshold for an active VMD key.
-        root_bone_names: VMD Bone names treated as root-motion controls.
-        body_anchor_names: Descendant names proving a root control reaches the body.
-        leg_ik_names: Standard foot IK controller names used for limit heuristics.
+        position_epsilon: 判定 VMD 关键帧处于活动状态的绝对位置阈值。
+        rotation_epsilon: 判定 VMD 关键帧处于活动状态的绝对欧拉角阈值。
+        root_bone_names: 被视为根节点运动控制项的 VMD Bone 名称。
+        body_anchor_names: 用于证明根控制项能到达身体的后代名称。
+        leg_ik_names: 用于极限启发式判断的标准足部 IK 控制器名称。
 
     Note:
-        Names are matched exactly. The diagnostic layer reports missing bindings and
-        does not silently alias or normalize model intent.
+        名称按精确匹配处理。诊断层只报告缺失的绑定，不会静默地为模型意图创建别名或规范化。
     """
 
     position_epsilon: float = 1.0e-5
@@ -108,7 +107,7 @@ class PmxMotionDiagnosticConfig(_DiagnosticValue):
 
 @dataclass(frozen=True, slots=True)
 class PmxMotionSource(_DiagnosticValue):
-    """Identify one PMX or VMD diagnostic input."""
+    """标识一个 PMX 或 VMD 诊断输入。"""
 
     file_format: Literal["pmx", "vmd"]
     origin: Literal["path", "memory"]
@@ -120,7 +119,7 @@ class PmxMotionSource(_DiagnosticValue):
 
 @dataclass(frozen=True, slots=True)
 class PmxBoneReference(_DiagnosticValue):
-    """Stable index-and-name reference to one Bone in the inspected PMX."""
+    """对受检 PMX 中某个 Bone 的稳定索引与名称引用。"""
 
     index: int
     name_jp: str
@@ -129,7 +128,7 @@ class PmxBoneReference(_DiagnosticValue):
 
 @dataclass(frozen=True, slots=True)
 class PmxMotionTrackDiagnostic(_DiagnosticValue):
-    """Summarize all VMD Bone keys with one exact name."""
+    """汇总具有相同精确名称的所有 VMD Bone 关键帧。"""
 
     bone_name: str
     key_count: int
@@ -144,7 +143,7 @@ class PmxMotionTrackDiagnostic(_DiagnosticValue):
 
 @dataclass(frozen=True, slots=True)
 class PmxMotionNameMappingEntry(_DiagnosticValue):
-    """Describe one exact VMD Bone/IK name lookup in a PMX."""
+    """描述在 PMX 中对某个 VMD Bone/IK 名称的一次精确查找。"""
 
     bone_name: str
     model_bones: tuple[PmxBoneReference, ...]
@@ -155,7 +154,7 @@ class PmxMotionNameMappingEntry(_DiagnosticValue):
 
 @dataclass(frozen=True, slots=True)
 class PmxMotionNameMapping(_DiagnosticValue):
-    """Collect exact VMD-to-PMX Bone name mappings."""
+    """收集精确的 VMD 到 PMX Bone 名称映射。"""
 
     entries: tuple[PmxMotionNameMappingEntry, ...]
     total_motion_names: int
@@ -167,7 +166,7 @@ class PmxMotionNameMapping(_DiagnosticValue):
 
 @dataclass(frozen=True, slots=True)
 class PmxRootTrackDiagnostic(_DiagnosticValue):
-    """Describe one standard VMD root track and its PMX propagation path."""
+    """描述一条标准 VMD 根轨道及其 PMX 传播路径。"""
 
     track: PmxMotionTrackDiagnostic
     model_bones: tuple[PmxBoneReference, ...]
@@ -180,7 +179,7 @@ class PmxRootTrackDiagnostic(_DiagnosticValue):
 
 @dataclass(frozen=True, slots=True)
 class PmxRootMotionDiagnostic(_DiagnosticValue):
-    """Separate VMD root-track presence from model binding and propagation."""
+    """将 VMD 根轨道的存在性与模型绑定及传播区分开。"""
 
     tracks: tuple[PmxRootTrackDiagnostic, ...]
     active_track_names: tuple[str, ...]
@@ -191,7 +190,7 @@ class PmxRootMotionDiagnostic(_DiagnosticValue):
 
 @dataclass(frozen=True, slots=True)
 class PmxIkLinkDiagnostic(_DiagnosticValue):
-    """Describe one IK link and its optional angular limits."""
+    """描述一条 IK 链节及其可选的角度限制。"""
 
     bone: PmxBoneReference | None
     bone_index: int
@@ -202,7 +201,7 @@ class PmxIkLinkDiagnostic(_DiagnosticValue):
 
 @dataclass(frozen=True, slots=True)
 class PmxIkChainDiagnostic(_DiagnosticValue):
-    """Describe one PMX IK controller without inferring a repair."""
+    """描述一个 PMX IK 控制器，但不推断修复方案。"""
 
     controller: PmxBoneReference
     parent: PmxBoneReference | None
@@ -226,7 +225,7 @@ class PmxIkChainDiagnostic(_DiagnosticValue):
 
 @dataclass(frozen=True, slots=True)
 class PmxIkSwitchDiagnostic(_DiagnosticValue):
-    """Summarize VMD IK enable/disable keys for one exact Bone name."""
+    """汇总某个精确 Bone 名称的 VMD IK 启用/禁用关键帧。"""
 
     bone_name: str
     key_count: int
@@ -240,7 +239,7 @@ class PmxIkSwitchDiagnostic(_DiagnosticValue):
 
 @dataclass(frozen=True, slots=True)
 class PmxMotionDisplayDiagnostic(_DiagnosticValue):
-    """Summarize VMD model-display and IK switch state independently of PMX frames."""
+    """独立于 PMX 帧，汇总 VMD 模型显示与 IK 开关状态。"""
 
     key_count: int
     first_frame: int | None
@@ -253,7 +252,7 @@ class PmxMotionDisplayDiagnostic(_DiagnosticValue):
 
 @dataclass(frozen=True, slots=True)
 class PmxMotionFinding(_DiagnosticValue):
-    """Report one auditable observation or blocked binding."""
+    """报告一条可审计的观察结果或被阻止的绑定。"""
 
     severity: FindingSeverity
     category: FindingCategory
@@ -266,21 +265,21 @@ class PmxMotionFinding(_DiagnosticValue):
 
 @dataclass(frozen=True, slots=True)
 class PmxMotionDiagnosticReport(_DiagnosticValue):
-    """Complete read-only PMX/VMD binding and IK report.
+    """完整的只读 PMX/VMD 绑定与 IK 报告。
 
     Attributes:
-        model_source: PMX input identity and source hash when path-backed.
-        motion_source: VMD input identity and source hash when path-backed.
-        root_motion: Root-track presence, binding, and body propagation evidence.
-        name_mapping: Exact VMD-to-PMX Bone name mappings.
-        ik_chains: Every IK controller encoded by the PMX.
-        display_state: VMD model-display and IK switch states.
-        findings: Ordered diagnostic observations.
-        ready: False only when a deterministic binding/topology error was found.
-        schema_version: Stable JSON schema identifier.
+        model_source: PMX 输入的标识；若来自路径则还包含源哈希。
+        motion_source: VMD 输入的标识；若来自路径则还包含源哈希。
+        root_motion: 根轨道的存在性、绑定情况与向身体传播的证据。
+        name_mapping: 精确的 VMD 到 PMX Bone 名称映射。
+        ik_chains: PMX 编码的全部 IK 控制器。
+        display_state: VMD 模型显示与 IK 开关状态。
+        findings: 按序排列的诊断观察结果。
+        ready: 仅在发现确定性绑定/拓扑错误时为 False。
+        schema_version: 稳定的 JSON schema 标识符。
 
     Note:
-        ``ready`` is a structural diagnostic result, not runtime or visual approval.
+        ``ready`` 是结构性诊断结果，不代表运行时或视觉层面的认可。
     """
 
     model_source: PmxMotionSource
@@ -477,7 +476,9 @@ def _name_mapping(
                 (
                     "matched"
                     if len(references) == 1
-                    else "missing" if not references else "ambiguous"
+                    else "missing"
+                    if not references
+                    else "ambiguous"
                 ),
                 summary,
                 len(switches.get(name, ())),
@@ -902,25 +903,25 @@ def diagnose_pmx_motion(
     motion_or_path: VmdMotion | str | Path,
     config: PmxMotionDiagnosticConfig | None = None,
 ) -> PmxMotionDiagnosticReport:
-    """Diagnose exact VMD Bone bindings, root motion, and PMX IK topology.
+    """诊断精确的 VMD Bone 绑定、根节点运动与 PMX IK 拓扑。
 
     Args:
-        model_or_path: Parsed PMX model or a path loaded in strict mode.
-        motion_or_path: Parsed VMD motion or a path loaded without modification.
-        config: Optional standard-name and numeric-threshold configuration.
+        model_or_path: 已解析的 PMX 模型，或以严格模式加载的路径。
+        motion_or_path: 已解析的 VMD 动作，或未经修改加载的路径。
+        config: 可选的标准名称与数值阈值配置。
 
     Returns:
-        An immutable, JSON-serializable diagnostic report.
+        不可变且可 JSON 序列化的诊断报告。
 
     Raises:
-        FileNotFoundError: A path input does not exist.
-        TypeError: ``config`` is not a diagnostic configuration object.
-        ValueError: A path contains invalid PMX/VMD data or config is invalid.
+        FileNotFoundError: 路径输入不存在。
+        TypeError: ``config`` 不是诊断配置对象。
+        ValueError: 路径包含无效的 PMX/VMD 数据，或配置无效。
 
     Note:
-        The function is read-only. Findings describe evidence and never choose or
-        apply a repair. Display Frame membership and PMX visible/manipulable flags
-        are reported as editor state, not treated as runtime IK enable switches.
+        本函数为只读。各项发现仅描述证据，绝不选择或应用修复方案。
+        Display Frame 归属以及 PMX 的 visible/manipulable 标志按编辑器状态报告，
+        不视为运行时 IK 启用开关。
     """
     if config is None:
         config = PmxMotionDiagnosticConfig()

@@ -12,7 +12,7 @@ PyPMXVMD 二进制I/O操作模块
 
 import struct
 from pathlib import Path
-from typing import Any, BinaryIO, Dict, List, Tuple, Union
+from typing import Any, BinaryIO, Dict, Tuple, Union
 
 
 class BinaryIOHandler:
@@ -40,23 +40,20 @@ class BinaryIOHandler:
         self._file_handle: BinaryIO = None
         self._position = 0
         # 新增：数据缓冲区和memoryview
-        self._data: bytes = b''
+        self._data: bytes = b""
         self._view: memoryview = None
 
     @classmethod
     def _get_struct(cls, format_string: str) -> struct.Struct:
         """获取预编译的struct对象（带缓存）。
 
-        MMD binary formats are little-endian.  Historical callers often omit
-        an explicit byte-order prefix, so normalize those compatibility calls
-        instead of inheriting host-native alignment and byte order.
+        MMD 二进制格式为小端序。历史调用方常常省略显式的字节序前缀，
+        因此对这类兼容性调用做规范化处理，避免继承主机原生的对齐方式与字节序。
         """
         if not format_string:
             raise ValueError("struct格式字符串不能为空")
         normalized = (
-            format_string
-            if format_string[0] in "@=<>!"
-            else f"<{format_string}"
+            format_string if format_string[0] in "@=<>!" else f"<{format_string}"
         )
         if normalized not in cls._struct_cache:
             cls._struct_cache[normalized] = struct.Struct(normalized)
@@ -88,7 +85,7 @@ class BinaryIOHandler:
             raise FileNotFoundError(f"文件不存在: {file_path}")
 
         try:
-            with open(file_path, 'rb') as f:
+            with open(file_path, "rb") as f:
                 self._data = f.read()
             # 重置位置并创建memoryview
             self._position = 0
@@ -116,7 +113,7 @@ class BinaryIOHandler:
             raise FileNotFoundError(f"文件不存在: {file_path}")
 
         try:
-            with open(file_path, 'rb') as f:
+            with open(file_path, "rb") as f:
                 self._data = f.read()
             self._position = 0
             self._view = memoryview(self._data)
@@ -138,7 +135,7 @@ class BinaryIOHandler:
             # 确保目录存在
             file_path.parent.mkdir(parents=True, exist_ok=True)
 
-            with open(file_path, 'wb') as f:
+            with open(file_path, "wb") as f:
                 f.write(data)
         except IOError as e:
             raise IOError(f"写入文件失败: {file_path}, 错误: {e}")
@@ -188,7 +185,9 @@ class BinaryIOHandler:
             s = self._get_struct(format_string)
             size = s.size
             if self._position + size > len(self._data):
-                raise ValueError(f"数据长度不足，需要{size}字节，剩余{len(self._data) - self._position}字节")
+                raise ValueError(
+                    f"数据长度不足，需要{size}字节，剩余{len(self._data) - self._position}字节"
+                )
 
             result = s.unpack_from(self._data, self._position)
             self._position += size
@@ -212,8 +211,9 @@ class BinaryIOHandler:
         except struct.error as e:
             raise ValueError(f"打包数据失败: {e}")
 
-    def read_string(self, data: bytearray, length: int,
-                   null_terminated: bool = True) -> str:
+    def read_string(
+        self, data: bytearray, length: int, null_terminated: bool = True
+    ) -> str:
         """从二进制数据中读取字符串（兼容旧API）
 
         Args:
@@ -234,7 +234,7 @@ class BinaryIOHandler:
 
         # 如果是null结尾的字符串，截断至第一个null字符
         if null_terminated:
-            null_pos = string_bytes.find(b'\x00')
+            null_pos = string_bytes.find(b"\x00")
             if null_pos != -1:
                 string_bytes = string_bytes[:null_pos]
 
@@ -242,10 +242,9 @@ class BinaryIOHandler:
         try:
             return string_bytes.decode(self._encoding)
         except UnicodeDecodeError:
-            return string_bytes.decode(self._encoding, errors='ignore')
+            return string_bytes.decode(self._encoding, errors="ignore")
 
-    def read_string_from_buffer(self, length: int,
-                                null_terminated: bool = True) -> str:
+    def read_string_from_buffer(self, length: int, null_terminated: bool = True) -> str:
         """从内部缓冲区读取字符串（高性能版本）
 
         Args:
@@ -259,15 +258,17 @@ class BinaryIOHandler:
             raise RuntimeError("未初始化内部缓冲区，请先调用 read_file_fast()")
 
         if self._position + length > len(self._data):
-            raise ValueError(f"数据长度不足，需要{length}字节，剩余{len(self._data) - self._position}字节")
+            raise ValueError(
+                f"数据长度不足，需要{length}字节，剩余{len(self._data) - self._position}字节"
+            )
 
         # 直接从bytes切片（不修改原数据）
-        string_bytes = self._data[self._position:self._position + length]
+        string_bytes = self._data[self._position : self._position + length]
         self._position += length
 
         # 如果是null结尾的字符串，截断至第一个null字符
         if null_terminated:
-            null_pos = string_bytes.find(b'\x00')
+            null_pos = string_bytes.find(b"\x00")
             if null_pos != -1:
                 string_bytes = string_bytes[:null_pos]
 
@@ -275,10 +276,11 @@ class BinaryIOHandler:
         try:
             return string_bytes.decode(self._encoding)
         except UnicodeDecodeError:
-            return string_bytes.decode(self._encoding, errors='ignore')
+            return string_bytes.decode(self._encoding, errors="ignore")
 
-    def write_string(self, text: str, length: int,
-                    null_terminated: bool = True) -> bytes:
+    def write_string(
+        self, text: str, length: int, null_terminated: bool = True
+    ) -> bytes:
         """将字符串编码为指定长度的二进制数据
 
         Args:
@@ -294,7 +296,7 @@ class BinaryIOHandler:
             encoded = text.encode(self._encoding)
         except UnicodeEncodeError:
             # 如果编码失败，使用错误处理策略
-            encoded = text.encode(self._encoding, errors='ignore')
+            encoded = text.encode(self._encoding, errors="ignore")
 
         # 截断或填充到指定长度
         if len(encoded) > length:
@@ -302,11 +304,11 @@ class BinaryIOHandler:
 
         # 添加null结尾（如果需要且有空间）
         if null_terminated and len(encoded) < length:
-            encoded += b'\x00'
+            encoded += b"\x00"
 
         # 用零填充到指定长度
         if len(encoded) < length:
-            encoded += b'\x00' * (length - len(encoded))
+            encoded += b"\x00" * (length - len(encoded))
 
         return encoded
 
@@ -328,7 +330,7 @@ class BinaryIOHandler:
         if len(data) < 4:
             raise ValueError("数据不足以读取字符串长度")
 
-        length = struct.unpack('<I', data[:4])[0]
+        length = struct.unpack("<I", data[:4])[0]
         del data[:4]
         self._position += 4
 
@@ -342,14 +344,14 @@ class BinaryIOHandler:
 
         # 根据编码格式解码
         try:
-            if self._encoding.lower() in ('utf-8', 'utf8'):
-                return string_bytes.decode('utf-8')
-            elif self._encoding.lower() in ('utf-16', 'utf16', 'utf-16le'):
-                return string_bytes.decode('utf-16le')
+            if self._encoding.lower() in ("utf-8", "utf8"):
+                return string_bytes.decode("utf-8")
+            elif self._encoding.lower() in ("utf-16", "utf16", "utf-16le"):
+                return string_bytes.decode("utf-16le")
             else:
                 return string_bytes.decode(self._encoding)
         except UnicodeDecodeError:
-            return string_bytes.decode(self._encoding, errors='ignore')
+            return string_bytes.decode(self._encoding, errors="ignore")
 
     def read_variable_string_from_buffer(self) -> str:
         """从内部缓冲区读取可变长度字符串（高性能版本）
@@ -364,26 +366,26 @@ class BinaryIOHandler:
         if self._position + 4 > len(self._data):
             raise ValueError("数据不足以读取字符串长度")
 
-        length = struct.unpack_from('<I', self._data, self._position)[0]
+        length = struct.unpack_from("<I", self._data, self._position)[0]
         self._position += 4
 
         # 读取字符串内容
         if self._position + length > len(self._data):
             raise ValueError(f"数据不足以读取字符串内容，需要{length}字节")
 
-        string_bytes = self._data[self._position:self._position + length]
+        string_bytes = self._data[self._position : self._position + length]
         self._position += length
 
         # 根据编码格式解码
         try:
-            if self._encoding.lower() in ('utf-8', 'utf8'):
-                return string_bytes.decode('utf-8')
-            elif self._encoding.lower() in ('utf-16', 'utf16', 'utf-16le'):
-                return string_bytes.decode('utf-16le')
+            if self._encoding.lower() in ("utf-8", "utf8"):
+                return string_bytes.decode("utf-8")
+            elif self._encoding.lower() in ("utf-16", "utf16", "utf-16le"):
+                return string_bytes.decode("utf-16le")
             else:
                 return string_bytes.decode(self._encoding)
         except UnicodeDecodeError:
-            return string_bytes.decode(self._encoding, errors='ignore')
+            return string_bytes.decode(self._encoding, errors="ignore")
 
     def write_variable_string(self, text: str) -> bytes:
         """写入可变长度字符串
@@ -396,17 +398,17 @@ class BinaryIOHandler:
         """
         # 根据编码格式编码字符串
         try:
-            if self._encoding.lower() in ('utf-8', 'utf8'):
-                encoded = text.encode('utf-8')
-            elif self._encoding.lower() in ('utf-16', 'utf16', 'utf-16le'):
-                encoded = text.encode('utf-16le')
+            if self._encoding.lower() in ("utf-8", "utf8"):
+                encoded = text.encode("utf-8")
+            elif self._encoding.lower() in ("utf-16", "utf16", "utf-16le"):
+                encoded = text.encode("utf-16le")
             else:
                 encoded = text.encode(self._encoding)
         except UnicodeEncodeError:
-            encoded = text.encode(self._encoding, errors='ignore')
+            encoded = text.encode(self._encoding, errors="ignore")
 
         # 打包长度和内容
-        length_bytes = struct.pack('<I', len(encoded))
+        length_bytes = struct.pack("<I", len(encoded))
         return length_bytes + encoded
 
     def get_position(self) -> int:
@@ -460,4 +462,4 @@ class BinaryIOHandler:
             raise RuntimeError("未初始化内部缓冲区")
         if self._position + count > len(self._data):
             raise ValueError(f"数据长度不足，需要{count}字节")
-        return self._data[self._position:self._position + count]
+        return self._data[self._position : self._position + count]

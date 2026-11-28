@@ -1,4 +1,4 @@
-"""PMX-specific parsing contracts and diagnostics."""
+"""PMX 专用的解析契约与诊断。"""
 
 from pypmxvmd.common.pmx.cursor import PmxByteSpan, PmxCursor
 from pypmxvmd.common.pmx.document import (
@@ -289,7 +289,7 @@ __all__ = [
 
 
 def __getattr__(name: str) -> object:
-    """Lazily expose transactions and observation APIs without a model cycle."""
+    """惰性暴露事务与观察 API，避免产生模型循环依赖。"""
     material_compatibility_names = {
         "MaterialVertexBatch",
         "MaterialVertexLimitRepairResult",
@@ -385,11 +385,11 @@ def __getattr__(name: str) -> object:
             PhysicsJointSpec,
             PhysicsWeightOperation,
             PmxEditTransaction,
-            PmxWeightEdit,
             PmxExistingIndex,
             PmxIndexMap,
             PmxTemporaryRef,
             PmxTransactionResult,
+            PmxWeightEdit,
             TemporaryRef,
             edit_pmx,
             validate_physics_component,

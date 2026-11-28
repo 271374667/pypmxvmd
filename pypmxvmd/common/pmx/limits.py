@@ -1,4 +1,4 @@
-"""Central resource limits for untrusted PMX input."""
+"""针对不可信 PMX 输入的集中资源限制。"""
 
 from __future__ import annotations
 
@@ -7,12 +7,11 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True, slots=True)
 class PmxLimits:
-    """Resource ceilings applied before allocating or iterating PMX records.
+    """在分配或遍历 PMX 记录之前应用的资源上限。
 
-    Applications that intentionally process unusually large models can pass a
-    larger instance to :class:`~pypmxvmd.common.parsers.pmx_parser.PmxParser`.
-    The defaults are deliberately generous for normal MMD assets while still
-    rejecting obviously hostile length and count fields.
+    有意处理超大模型的应用程序可以向
+    :class:`~pypmxvmd.common.parsers.pmx_parser.PmxParser` 传入更大的实例。
+    默认值对常规 MMD 资源有意设置得较为宽松，同时仍会拒绝明显恶意的长度与计数字段。
     """
 
     max_source_bytes: int = 2 * 1024 * 1024 * 1024

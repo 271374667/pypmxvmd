@@ -12,7 +12,7 @@ from pypmxvmd.common.models.vpd import VpdPose
 
 __all__ = [
     "BaseModel",
-    "PmxModel", 
+    "PmxModel",
     "VmdMotion",
     "VpdPose",
 ]

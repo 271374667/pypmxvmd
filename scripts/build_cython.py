@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Build and verify all PyPMXVMD Cython extensions in place."""
+"""就地构建并校验 PyPMXVMD 的所有 Cython 扩展。"""
 
 import importlib
 import subprocess
 import sys
 from pathlib import Path
-
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 MODULES = (
@@ -16,7 +15,7 @@ MODULES = (
 
 
 def verify_compilation() -> bool:
-    """Verify every expected symbol comes from a native extension."""
+    """校验每个预期符号都来自原生扩展。"""
     importlib.invalidate_caches()
     success = True
 
@@ -39,7 +38,7 @@ def verify_compilation() -> bool:
 
 
 def build_cython_modules() -> int:
-    """Run the shared setuptools build and verify its outputs."""
+    """运行共享的 setuptools 构建并校验其产物。"""
     command = [
         sys.executable,
         "setup.py",

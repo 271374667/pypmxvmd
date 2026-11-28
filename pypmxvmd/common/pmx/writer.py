@@ -1,4 +1,4 @@
-"""Canonical, validating PMX 2.0/2.1 binary writer."""
+"""带校验的规范 PMX 2.0/2.1 二进制写入器。"""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ _UNSIGNED_INDEX_FORMATS = {1: "<B", 2: "<H", 4: "<I"}
 
 
 def _choose_index_size(count: int, *, signed: bool) -> int:
-    """Choose the smallest PMX index width that can address ``count`` items."""
+    """选择能够寻址 ``count`` 个条目的最小 PMX 索引宽度。"""
     one_byte_capacity = 128 if signed else 256
     two_byte_capacity = 32_768 if signed else 65_536
     if count <= one_byte_capacity:
@@ -35,7 +35,7 @@ def _choose_index_size(count: int, *, signed: bool) -> int:
 
 @dataclass(frozen=True, slots=True)
 class PmxIndexLayout:
-    """Canonical widths for all six PMX index domains."""
+    """全部六个 PMX 索引域的规范宽度。"""
 
     vertex: int
     texture: int
@@ -71,17 +71,17 @@ class PmxIndexLayout:
 
 
 class PmxWriter:
-    """Serialize a validated PMX 2.0/2.1 model without semantic omission."""
+    """序列化已校验的 PMX 2.0/2.1 模型，不遗漏任何语义。"""
 
     def __init__(self, *, limits: PmxLimits = DEFAULT_PMX_LIMITS) -> None:
         self.limits = limits
 
     def layout_for(self, model: "PmxModel") -> PmxIndexLayout:
-        """Return the deterministic canonical index layout for ``model``."""
+        """返回 ``model`` 的确定性规范索引布局。"""
         return PmxIndexLayout.from_model(model)
 
     def encode(self, model: "PmxModel") -> bytes:
-        """Validate and encode a complete PMX 2.0/2.1 model in memory."""
+        """在内存中校验并编码完整的 PMX 2.0/2.1 模型。"""
         validate_pmx_model(model, limits=self.limits, strict_eof=True)
         if model.header.version not in (2.0, 2.1):
             raise UnsupportedPmxFeatureError(
@@ -112,7 +112,7 @@ class PmxWriter:
         return bytes(data)
 
     def write_file(self, model: "PmxModel", file_path: str | Path) -> None:
-        """Atomically replace ``file_path`` only after validation and encoding."""
+        """仅在校验与编码完成后原子替换 ``file_path``。"""
         target = Path(file_path)
         encoded = self.encode(model)
         self._atomic_write(target, encoded)
@@ -200,7 +200,7 @@ class PmxWriter:
                 data.extend(
                     self._floats(cast(float, weight) for _, weight in vertex.weight)
                 )
-            else:  # pragma: no cover - validator exhausts WeightMode.
+            else:  # pragma: no cover - 校验器已穷尽 WeightMode。
                 raise PmxValidationError(
                     "vertex.weight_mode", "PMX 2.0 weight mode", vertex.weight_mode
                 )

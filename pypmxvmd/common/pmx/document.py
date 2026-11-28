@@ -1,4 +1,4 @@
-"""Source-backed PMX documents and fixed-width binary patch contracts."""
+"""基于源文件的 PMX 文档与定宽二进制补丁契约。"""
 
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ FieldValueType = Literal["float", "float_vector", "int", "index", "enum", "flags
 
 @dataclass(frozen=True, order=True, slots=True)
 class FieldPath:
-    """Stable dotted path to one modeled PMX field."""
+    """指向某个已建模 PMX 字段的稳定点分路径。"""
 
     value: str
 
@@ -52,7 +52,7 @@ class FieldPath:
 
 @dataclass(frozen=True, slots=True)
 class BinarySpan:
-    """A registered fixed-width field in the original PMX byte stream."""
+    """原始 PMX 字节流中已登记的定宽字段。"""
 
     field_path: FieldPath
     start_offset: int
@@ -81,7 +81,7 @@ class BinarySpan:
         return self.end_offset - self.start_offset
 
     def encode(self, value: Any) -> bytes:
-        """Encode a model value after enforcing this span's declared field type."""
+        """在强制检查本区间声明的字段类型后编码模型值。"""
         values: tuple[Any, ...]
         if self.value_type == "float_vector":
             if not isinstance(value, (list, tuple)) or not value:
@@ -154,7 +154,7 @@ class BinarySpan:
 
 @dataclass(frozen=True, slots=True)
 class BinaryPatch:
-    """One auditable, same-length replacement in a PMX source stream."""
+    """PMX 源流中一次可审计的等长替换。"""
 
     offset: int
     before: bytes
@@ -176,7 +176,7 @@ class BinaryPatch:
 
 @dataclass(frozen=True, slots=True)
 class PmxFieldSpan:
-    """Consumer-facing field location tied to one immutable PMX source."""
+    """面向调用方的字段位置，绑定到某个不可变的 PMX 源。"""
 
     offset: int
     size: int
@@ -190,13 +190,13 @@ class PmxFieldSpan:
 
 @dataclass(frozen=True, slots=True)
 class SemanticPatch:
-    """One semantic model difference suitable for migration reports.
+    """可用于迁移报告的语义模型差异。
 
-    ``old_value`` and ``new_value`` are normalized to JSON-friendly values.  A
-    patch is marked lossless only when the *before* side is a source-backed
-    :class:`PmxDocument` with a registered fixed-width span that can encode the
-    new value without changing its size.  Model-only comparisons therefore
-    fail closed and require canonical writing.
+    ``old_value`` 与 ``new_value`` 会被归一化为便于 JSON 处理的值。仅当
+    *before* 一侧是基于源文件的 :class:`PmxDocument`，
+    且存在能在不改变大小的前提下编码新值的已登记定宽区间时，
+    补丁才会被标记为无损。
+    因此，仅基于模型的比较会采取保守失败策略，需要走规范化写入。
     """
 
     field_path: str
@@ -208,12 +208,12 @@ class SemanticPatch:
 
     @property
     def before(self) -> Any:
-        """Compatibility alias used by migration adapters."""
+        """供迁移适配器使用的兼容性别名。"""
         return self.old_value
 
     @property
     def after(self) -> Any:
-        """Compatibility alias used by migration adapters."""
+        """供迁移适配器使用的兼容性别名。"""
         return self.new_value
 
     def to_dict(self) -> dict[str, Any]:
@@ -228,7 +228,7 @@ class SemanticPatch:
 
 
 class PmxDocument:
-    """A complete PMX model tied to the exact immutable bytes it was parsed from."""
+    """与解析它的那份精确不可变字节绑定的完整 PMX 模型。"""
 
     __slots__ = (
         "_source_bytes",
@@ -307,7 +307,7 @@ class PmxDocument:
         implementation: str = "auto",
         limits: PmxLimits = DEFAULT_PMX_LIMITS,
     ) -> "PmxDocument":
-        """Read once, strict-parse that immutable snapshot, and retain its spans."""
+        """读取一次，对该不可变快照做严格解析，并保留其区间信息。"""
         from pypmxvmd.common.parsers.pmx_parser import PmxParser
         from pypmxvmd.common.pmx.errors import IncompletePmxError
 
@@ -340,7 +340,7 @@ class PmxDocument:
 
     @property
     def source_bytes(self) -> bytes:
-        """The exact immutable source snapshot used for parsing and spans."""
+        """用于解析和区间定位的精确不可变源快照。"""
         return self._source_bytes
 
     @property
@@ -353,58 +353,58 @@ class PmxDocument:
 
     @property
     def limits(self) -> PmxLimits:
-        """Resource limits inherited by verified document operations."""
+        """经校验的文档操作所继承的资源限制。"""
         return self._limits
 
     @property
     def source_path(self) -> Path | None:
-        """Resolved source path when this document came from a file."""
+        """当本文档来自文件时，返回已解析的源路径。"""
         return self._source_path
 
     def edit_bones(self) -> "PmxBoneEditor":
-        """Create an isolated transaction for editing existing Bone records."""
+        """创建一个用于编辑现有 Bone 记录的独立事务。"""
         from pypmxvmd.common.pmx.editing import PmxBoneEditor
 
         return PmxBoneEditor(self)
 
     def edit_rigid_bodies(self) -> "PmxRigidBodyEditor":
-        """Create an isolated transaction for editing existing Rigid Body records."""
+        """创建一个用于编辑现有 Rigid Body 记录的独立事务。"""
         from pypmxvmd.common.pmx.editing import PmxRigidBodyEditor
 
         return PmxRigidBodyEditor(self)
 
     def edit_joints(self) -> "PmxJointEditor":
-        """Create an isolated transaction for editing existing Joint records."""
+        """创建一个用于编辑现有 Joint 记录的独立事务。"""
         from pypmxvmd.common.pmx.editing import PmxJointEditor
 
         return PmxJointEditor(self)
 
     def edit_materials(self) -> "PmxMaterialEditor":
-        """Create an isolated transaction for editing existing Material records."""
+        """创建一个用于编辑现有 Material 记录的独立事务。"""
         from pypmxvmd.common.pmx.editing import PmxMaterialEditor
 
         return PmxMaterialEditor(self)
 
     def edit_vertices(self) -> "PmxVertexEditor":
-        """Create an isolated transaction for W12 Vertex editing."""
+        """创建一个用于 W12 Vertex 编辑的独立事务。"""
         from pypmxvmd.common.pmx.editing import PmxVertexEditor
 
         return PmxVertexEditor(self)
 
     def edit_faces(self) -> "PmxFaceEditor":
-        """Create an isolated transaction for W12 Face editing."""
+        """创建一个用于 W12 Face 编辑的独立事务。"""
         from pypmxvmd.common.pmx.editing import PmxFaceEditor
 
         return PmxFaceEditor(self)
 
     def edit_morphs(self) -> "PmxMorphEditor":
-        """Create an isolated transaction for W12 Morph editing."""
+        """创建一个用于 W12 Morph 编辑的独立事务。"""
         from pypmxvmd.common.pmx.editing import PmxMorphEditor
 
         return PmxMorphEditor(self)
 
     def edit_frames(self) -> "PmxFrameEditor":
-        """Create an isolated transaction for W12 Display Frame editing."""
+        """创建一个用于 W12 Display Frame 编辑的独立事务。"""
         from pypmxvmd.common.pmx.editing import PmxFrameEditor
 
         return PmxFrameEditor(self)
@@ -412,7 +412,7 @@ class PmxDocument:
     def transaction(
         self, *, output_path: str | Path | None = None
     ) -> "PmxEditTransaction":
-        """Create one composable model-level ``with`` transaction."""
+        """创建一个可组合的模型级 ``with`` 事务。"""
         from pypmxvmd.common.pmx.transaction import PmxEditTransaction
 
         return PmxEditTransaction(self, output_path=output_path)
@@ -430,7 +430,7 @@ class PmxDocument:
             ) from exc
 
     def field_span(self, section: str, index: int, field: str) -> PmxFieldSpan:
-        """Locate one registered fixed-width field by section/index/name."""
+        """按 section/index/name 定位一个已登记的定宽字段。"""
         if not isinstance(section, str) or not section:
             raise PmxPatchError("section must be a non-empty string")
         if isinstance(index, bool) or not isinstance(index, int) or index < 0:
@@ -457,7 +457,7 @@ class PmxDocument:
         )
 
     def record_span_for(self, name: str) -> "PmxByteSpan":
-        """Return an exact variable-width source record span by stable name."""
+        """按稳定名称返回精确的变长源记录区间。"""
         try:
             return self._record_span_by_name[name]
         except KeyError as exc:
@@ -503,7 +503,7 @@ class PmxDocument:
         )
 
     def build_patches(self) -> tuple[BinaryPatch, ...]:
-        """Build patches for all changed registered fields in ``model``."""
+        """为 ``model`` 中所有已变更的登记字段构建补丁。"""
         from pypmxvmd.common.pmx.validator import validate_pmx_model
 
         validate_pmx_model(self.model, limits=self._limits, strict_eof=True)
@@ -524,12 +524,12 @@ class PmxDocument:
         return tuple(patches)
 
     def apply_patches(self, patches: Iterable[BinaryPatch]) -> bytes:
-        """Validate registered fixed-width patches and strict-reparse the result."""
+        """校验已登记的定宽补丁，并对结果做严格重解析。"""
         encoded, _ = self._apply_and_reparse(tuple(patches))
         return encoded
 
     def encode_lossless(self) -> bytes:
-        """Encode model edits while preserving every byte outside changed spans."""
+        """编码模型修改，同时保留变更区间之外的每一个字节。"""
         patches = self.build_patches()
         if not patches:
             mismatch = find_semantic_mismatch(self.model, self._baseline_model)
@@ -549,7 +549,7 @@ class PmxDocument:
         return encoded
 
     def write_file(self, file_path: str | Path) -> None:
-        """Verify completely, then atomically replace the target with lossless bytes."""
+        """完成完整校验后，以无损字节原子替换目标文件。"""
         from pypmxvmd.common.pmx.writer import PmxWriter
 
         target = Path(file_path).expanduser().resolve()
@@ -600,7 +600,7 @@ class PmxDocument:
         return encoded, self.strict_reparse(encoded)
 
     def strict_reparse(self, data: bytes) -> "PmxModel":
-        """Strictly parse candidate bytes under this document's resource limits."""
+        """在本文档的资源限制下严格解析候选字节。"""
         from pypmxvmd.common.parsers.pmx_parser import PmxParser
 
         temporary_path: Path | None = None
@@ -668,7 +668,7 @@ _MODEL_SECTIONS = (
 
 
 def _semantic_value(value: Any) -> Any:
-    """Convert PMX values to deterministic, report-friendly primitives."""
+    """将 PMX 值转换为确定且便于报告展示的基础类型。"""
     if isinstance(value, Enum):
         return value.value
     if isinstance(value, bytes):
@@ -691,15 +691,15 @@ def _semantic_value(value: Any) -> Any:
 
 
 def _semantic_fields(value: Any) -> dict[str, Any]:
-    """Return public fields while preserving PMX collision property names."""
+    """返回公开字段，同时保留 PMX 碰撞属性的名称。"""
     fields = {
         name: item
         for name, item in vars(value).items()
         if name not in {"_validated", "parse_report"} and not name.startswith("_")
     }
-    # PmxRigidBody stores these two values privately for compatibility with the
-    # historical ``group``/``nocollide_groups`` properties.  Reports should use
-    # the public PMX names rather than implementation details.
+    # PmxRigidBody 出于与历史 ``group``/``nocollide_groups`` 属性兼容的考虑，
+    # 将这两个值私有保存。报告应使用公开的 PMX 名称，
+    # 而不是实现细节。
     for private_name, public_name in (
         ("_collision_group", "collision_group"),
         ("_collision_mask", "collision_mask"),
@@ -725,12 +725,12 @@ def semantic_patch(
     *,
     operation_id: str | None = None,
 ) -> tuple[SemanticPatch, ...]:
-    """Describe semantic differences between two PMX models.
+    """描述两个 PMX 模型之间的语义差异。
 
-    ``before_model`` may be a source-backed :class:`PmxDocument`; in that case
-    registered fixed-width spans are checked against the source bytes and a
-    patch is marked ``lossless_supported`` only when the replacement is safe.
-    Collection changes and model-only comparisons are explicitly canonical-only.
+    ``before_model`` 可以是基于源文件的 :class:`PmxDocument`；
+    此时会对照源字节检查已登记的定宽区间，
+    仅在替换安全时才把补丁标记为 ``lossless_supported``。
+    集合变更和仅基于模型的比较明确只支持规范化写入。
     """
     before, document = _unwrap_model(before_model)
     after, _ = _unwrap_model(after_model)

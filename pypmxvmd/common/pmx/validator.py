@@ -1,4 +1,4 @@
-"""Central, fail-closed semantic validation for PMX models."""
+"""针对 PMX 模型的集中式、失效即关闭的语义校验。"""
 
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ def _prefix_record_error(
     if field == record_root:
         field = path
     elif field.startswith(f"{record_root}."):
-        field = f"{path}{field[len(record_root):]}"
+        field = f"{path}{field[len(record_root) :]}"
     else:
         field = f"{path}.{field}"
     return PmxValidationError(field, error.expected, error.actual)
@@ -140,7 +140,7 @@ def _validate_cycle(
 
 
 def _validate_parent_ik_cycles(bones: list[Any]) -> None:
-    """Reject cycles formed by parent and active IK dependency edges."""
+    """拒绝由父级与活动 IK 依赖边构成的环。"""
     edges: list[list[tuple[str, int]]] = []
     for index, bone in enumerate(bones):
         bone_edges: list[tuple[str, int]] = []
@@ -179,7 +179,7 @@ def _validate_parent_ik_cycles(bones: list[Any]) -> None:
 
 
 class PmxValidator:
-    """Validate one in-memory PMX model against the supported PMX contract."""
+    """依据受支持的 PMX 契约校验一个内存中的 PMX 模型。"""
 
     def __init__(
         self,
@@ -213,22 +213,20 @@ class PmxValidator:
         return True
 
     def validate_bone_section(self, model: "PmxModel") -> bool:
-        """Validate Bone records without certifying preserved PMX sections.
+        """校验 Bone 记录，但不证明被保留 PMX 区段的正确性。
 
         Args:
-            model: Complete parsed model whose Bone section will be rebuilt.
+            model: 已完整解析的模型，其 Bone 区段将被重建。
 
         Returns:
-            True when the header, collection limits, Bone names, Bone payloads,
-            references, and dependency graphs satisfy the PMX contract.
+            当头部、集合限制、Bone 名称、Bone 数据、引用与依赖图均满足 PMX 契约时为 True。
 
         Raises:
-            PmxValidationError: The Bone section or its encoding context is invalid.
+            PmxValidationError: Bone 区段或其编码上下文无效。
 
         Note:
-            This partial validator exists for source-backed section replacement.
-            It does not mark the model validated and must not be presented as
-            evidence that preserved non-Bone sections are semantically valid.
+            此局部校验器仅用于基于源的区段替换。它不会把模型标记为已校验，
+            也不得作为被保留非 Bone 区段语义有效的证据。
         """
         from pypmxvmd.common.models.pmx import PmxModel
 
@@ -1126,7 +1124,7 @@ def validate_pmx_model(
     limits: PmxLimits = DEFAULT_PMX_LIMITS,
     strict_eof: bool = True,
 ) -> bool:
-    """Validate a PMX model with explicit limits and EOF policy."""
+    """使用显式限制与 EOF 策略校验 PMX 模型。"""
     return PmxValidator(limits=limits, strict_eof=strict_eof).validate(model)
 
 
@@ -1135,9 +1133,9 @@ def validate_pmx_bone_section(
     *,
     limits: PmxLimits = DEFAULT_PMX_LIMITS,
 ) -> bool:
-    """Validate one Bone section for source-backed section replacement.
+    """为基于源的区段替换校验单个 Bone 区段。
 
-    This deliberately does not validate or approve preserved non-Bone sections.
+    此处刻意不校验或认可被保留的非 Bone 区段。
     """
     return PmxValidator(limits=limits).validate_bone_section(model)
 

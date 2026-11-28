@@ -1,4 +1,4 @@
-"""Bounds-checked, little-endian cursor for PMX binary data."""
+"""带边界检查的 PMX 二进制数据小端游标。"""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ _INDEX_FORMATS = {
 
 @dataclass(frozen=True, slots=True)
 class PmxByteSpan:
-    """A byte range consumed while a named PMX section was active."""
+    """在具名 PMX 区段处于活动状态时消耗的字节范围。"""
 
     name: str
     start_offset: int
@@ -56,7 +56,7 @@ class PmxByteSpan:
 
 @lru_cache(maxsize=128)
 def _little_endian_struct(format_string: str) -> struct.Struct:
-    """Compile a struct format while prohibiting native or foreign byte order."""
+    """编译结构体格式，同时禁止本机或外部字节序。"""
     if not format_string:
         raise ValueError("struct format cannot be empty")
 
@@ -71,7 +71,7 @@ def _little_endian_struct(format_string: str) -> struct.Struct:
 
 
 class PmxCursor:
-    """Read-only PMX source with explicit position and failure context."""
+    """带显式位置与失败上下文的只读 PMX 数据源。"""
 
     def __init__(
         self,
@@ -108,46 +108,46 @@ class PmxCursor:
 
     @property
     def position(self) -> int:
-        """Current absolute byte offset."""
+        """当前绝对字节偏移量。"""
         return self._position
 
     @property
     def remaining(self) -> int:
-        """Number of unread source bytes."""
+        """尚未读取的源字节数。"""
         return len(self._data) - self._position
 
     @property
     def size(self) -> int:
-        """Total source size in bytes."""
+        """数据源总字节数。"""
         return len(self._data)
 
     @property
     def section(self) -> str:
-        """Section name attached to subsequent failures."""
+        """附加到后续失败信息上的区段名称。"""
         return self._section
 
     @property
     def limits(self) -> PmxLimits:
-        """Resource limits enforced by this cursor."""
+        """此游标强制执行的资源限制。"""
         return self._limits
 
     @property
     def spans(self) -> tuple[PmxByteSpan, ...]:
-        """Completed section spans in encounter order."""
+        """按遇到顺序排列的已完成区段跨度。"""
         return tuple(self._spans)
 
     @property
     def field_spans(self) -> tuple[BinarySpan, ...]:
-        """Completed fixed-width field spans in encounter order."""
+        """按遇到顺序排列的已完成定宽字段跨度。"""
         return tuple(self._field_spans)
 
     @property
     def record_spans(self) -> tuple[PmxByteSpan, ...]:
-        """Completed variable-width record spans in encounter order."""
+        """按遇到顺序排列的已完成变宽记录跨度。"""
         return tuple(self._record_spans)
 
     def mark_record(self, name: str, start_offset: int) -> None:
-        """Register a successfully consumed record when span tracking is active."""
+        """当跨度跟踪启用时，登记一条已成功消耗的记录。"""
         if not self._track_fields:
             return
         if isinstance(start_offset, bool) or not isinstance(start_offset, int):
@@ -157,13 +157,13 @@ class PmxCursor:
         self._record_spans.append(PmxByteSpan(name, start_offset, self._position))
 
     def set_section(self, section: str) -> None:
-        """Attach a non-empty PMX section name to subsequent reads."""
+        """将非空的 PMX 区段名称附加到后续读取。"""
         if not section:
             raise ValueError("PMX cursor section cannot be empty")
         self._section = section
 
     def set_position(self, position: int) -> None:
-        """Move to an absolute byte offset after validating source bounds."""
+        """在校验数据源边界后移动到绝对字节偏移量。"""
         if not isinstance(position, int) or isinstance(position, bool):
             self._fail("PMX position must be an integer")
         if not 0 <= position <= self.size:
@@ -171,7 +171,7 @@ class PmxCursor:
         self._position = position
 
     def read_exact(self, size: int) -> bytes:
-        """Read exactly ``size`` bytes without partial advancement on failure."""
+        """精确读取 ``size`` 个字节，失败时不部分推进位置。"""
         if not isinstance(size, int) or isinstance(size, bool):
             self._fail("PMX read size must be an integer")
         if size < 0:
@@ -186,7 +186,7 @@ class PmxCursor:
         return self._data[start : start + size].tobytes()
 
     def skip(self, size: int) -> None:
-        """Advance by a validated byte count."""
+        """按经校验的字节数推进。"""
         if not isinstance(size, int) or isinstance(size, bool):
             self._fail("PMX read size must be an integer")
         if size < 0:
@@ -198,7 +198,7 @@ class PmxCursor:
         self._position += size
 
     def unpack(self, format_string: str) -> tuple[Any, ...]:
-        """Unpack one explicitly little-endian fixed record."""
+        """解包一条显式小端定长记录。"""
         try:
             record = _little_endian_struct(format_string)
         except (struct.error, ValueError) as exc:
@@ -211,7 +211,7 @@ class PmxCursor:
             )
         try:
             values = record.unpack_from(self._data, start)
-        except struct.error as exc:  # pragma: no cover - bounds are checked above
+        except struct.error as exc:  # pragma: no cover - 边界检查已在上方完成
             self._fail(f"Could not unpack PMX record {format_string!r}: {exc}")
         self._position = start + record.size
         return values
@@ -222,7 +222,7 @@ class PmxCursor:
         format_string: str,
         value_type: FieldValueType,
     ) -> tuple[Any, ...]:
-        """Unpack one fixed-width field and optionally register its source span."""
+        """解包一个定宽字段，并按需登记其源跨度。"""
         start = self._position
         values = self.unpack(format_string)
         if self._track_fields:
@@ -238,10 +238,10 @@ class PmxCursor:
         return values
 
     def read_index(self, size: int, *, signed: bool = True) -> int:
-        """Read a 1/2/4-byte PMX index with explicit signedness.
+        """读取带显式符号性的 1/2/4 字节 PMX 索引。
 
-        Non-vertex PMX indices are signed so ``-1`` can represent no target.
-        Vertex indices are unsigned and should use ``signed=False``.
+        非顶点 PMX 索引为有符号数，因此 ``-1`` 可表示无目标。
+        顶点索引为无符号数，应使用 ``signed=False``。
         """
         if size not in (1, 2, 4) or signed not in (True, False):
             self._fail(f"Invalid PMX index size {size}; expected 1, 2, or 4")
@@ -262,17 +262,17 @@ class PmxCursor:
         return value
 
     def read_index_triplets(self, size: int, count: int) -> list[list[int]]:
-        """Read unsigned PMX vertex-index triplets with one bounds check.
+        """通过一次边界检查读取无符号 PMX 顶点索引三元组。
 
         Args:
-            size: Header-selected vertex index width in bytes.
-            count: Number of complete triangle records to read.
+            size: 由头部选定的顶点索引宽度（字节）。
+            count: 要读取的完整三角形记录数。
 
         Returns:
-            One three-index list per triangle in source order.
+            按源顺序，每个三角形对应一个三索引列表。
 
         Raises:
-            PmxFormatError: The width, count, or remaining source bytes are invalid.
+            PmxFormatError: 宽度、计数或剩余源字节数无效。
         """
         record = _UNSIGNED_INDEX_TRIPLET_STRUCTS.get(size)
         if record is None:
@@ -301,7 +301,7 @@ class PmxCursor:
     def read_index_field(
         self, field_path: str, size: int, *, signed: bool = True
     ) -> int:
-        """Read and optionally register a fixed-width PMX index field."""
+        """读取并按需登记一个定宽 PMX 索引字段。"""
         format_string = _INDEX_FORMATS.get((size, signed))
         if format_string is None:
             self._fail(f"Invalid PMX index size {size}; expected 1, 2, or 4")
@@ -326,7 +326,7 @@ class PmxCursor:
         record_size: int,
         count: int,
     ) -> None:
-        """Register equal-width records after a successful batch read."""
+        """在批量读取成功后登记等宽记录。"""
         if not self._track_fields:
             return
         if not name_prefix:
@@ -346,7 +346,7 @@ class PmxCursor:
         )
 
     def read_count_field(self, field_path: str, label: str) -> int:
-        """Read a non-structural non-negative int32 parameter as a field."""
+        """将非结构性的非负 int32 参数作为字段读取。"""
         offset = self._position
         count = cast(int, self.unpack_field(field_path, "<i", "int")[0])
         if count < 0:
@@ -359,7 +359,7 @@ class PmxCursor:
         return count
 
     def read_count(self, label: str = "record", *, limit: int | None = None) -> int:
-        """Read and validate a signed PMX collection count."""
+        """读取并校验有符号的 PMX 集合计数。"""
         offset = self._position
         count = cast(int, self.unpack("<i")[0])
         effective_limit = self._limits.max_count if limit is None else limit
@@ -374,7 +374,7 @@ class PmxCursor:
         return count
 
     def read_string(self, encoding: str) -> str:
-        """Read a PMX length-prefixed string with strict decoding."""
+        """以严格解码方式读取 PMX 长度前缀字符串。"""
         length_offset = self._position
         length = cast(int, self.unpack("<i")[0])
         if length < 0:
@@ -397,7 +397,7 @@ class PmxCursor:
 
     @contextmanager
     def span(self, name: str) -> Iterator["PmxCursor"]:
-        """Record bytes consumed in a named section, including failed reads."""
+        """记录在具名区段中消耗的字节，包括读取失败的情形。"""
         previous_section = self._section
         start = self._position
         self.set_section(name)

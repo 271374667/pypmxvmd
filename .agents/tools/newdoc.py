@@ -756,7 +756,7 @@ def cmd_archive(args: argparse.Namespace) -> int:
 
 
 def check_markdown_links(root: Path) -> list[str]:
-    """Check local inline and reference links outside fenced code blocks."""
+    """检查围栏代码块之外的本地行内链接与引用链接。"""
     problems: list[str] = []
     files = [root / "AGENTS.md"] + sorted((root / ".agents").rglob("*.md"))
     for source in files:

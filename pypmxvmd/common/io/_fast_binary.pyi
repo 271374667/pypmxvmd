@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from typing import Tuple
 
-
 class FastBinaryReader:
     def __init__(self, data: bytes) -> None: ...
     def get_position(self) -> int: ...
@@ -23,8 +22,9 @@ class FastBinaryReader:
     def read_string_variable(self, encoding: str = "utf-16le") -> str: ...
     def read_index(self, size: int, signed: bool = True) -> int: ...
 
-
-def quaternion_to_euler_fast(qx: float, qy: float, qz: float, qw: float) -> Tuple[float, float, float]: ...
+def quaternion_to_euler_fast(
+    qx: float, qy: float, qz: float, qw: float
+) -> Tuple[float, float, float]: ...
 def euler_to_quaternion_fast(
     roll_deg: float,
     pitch_deg: float,
