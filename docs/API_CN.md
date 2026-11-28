@@ -173,7 +173,8 @@ result = apply_vmd_edit(plan, "dance-edited.vmd")
 
 ### PMX 骨架求值与 VMD 绑定
 
-自 2.9.0 起提供的骨架求值 API。编译一次骨架和动作绑定后，可按任意顺序查询整数帧或子帧。
+2.9.0 起提供只读骨架求值 API，实现在 `pypmxvmd/common/kinematics/`。骨架与动作各编译或绑定
+一次，之后可以按任意顺序查询整数帧和子帧。
 
 ```python
 from pypmxvmd import (
@@ -191,27 +192,39 @@ manual = evaluator.evaluate(PmxPoseInput(bone_deltas={0: PmxTransform((1, 0, 0))
 camera = VmdCameraSampler(motion).sample(12.5)
 ```
 
-- `PmxSkeleton.compile` 保存原始 PMX 骨骼和 Morph 索引。重新编辑模型后需重新编译和绑定。
-- `dependencies(indices)` 给出前置节点、受影响节点、IK 控制骨和 Morph。姿态使用 PMX 原生坐标
-  和 xyzw 四元数。省略 `bone_indices` 返回整骨架。提供 `scene_root` 才返回场景空间变换。
+- `PmxSkeleton.compile` 保留原始 PMX 骨骼和 Morph 索引。重新编辑模型后需要重新编译并重新绑定。
+- `dependencies(indices)` 给出前置节点、受影响节点、IK 控制骨和 Morph。`name_indices(name)` 与
+  `morph_name_indices(name)` 按原始名称查询索引。姿态使用 PMX 原生坐标和 xyzw 四元数。省略
+  `bone_indices` 返回整骨架，提供 `scene_root` 才返回场景空间变换。
 - `PmxPoseInput` 按索引接受 Bone 增量、Morph 权重和 IK 开关。手工输入默认关闭 IK。VMD 默认
   启用无开关轨的链，首键前使用同一默认值。用 `VmdPoseBindingOptions(ik_before_first="first_key",
   bone_curve="left")` 可选择首个开关键向前持值和左端曲线。显示标志独立于 IK。
-- 绑定按唯一可编码的日文原名匹配。可提供按段的显式映射。查看 `binding.report` 获取重名、
-  编码冲突和重复键等诊断。已绑定的输入只可用于匹配的骨架快照。
-- 求值计算 FK、付与、固定轴扭转、Bone/Group Morph 和受限 CCD。普通付与读取来源骨的有效局部
-  增量。AppendLocal 使用来源骨模型变换表达在接收骨父级坐标中。IK 结果记录开关来源、迭代数、
-  残差及停机原因。多个链按阶段、变形层和索引依次执行。
-- `PmxPoseOptions` 可提供按外部父级键编号的变换，以及按骨骼索引的物理后模型变换。缺少必要
-  输入或遇到未支持的依赖时，受影响骨骼的变换为 `None`，并带依赖路径。库不执行物理模拟。
-- `PmxMorphDependencies(skeleton).query(indices)` 查询 Group 路径、乘积权重和跨树重叠。
-  Flip 选择和 Impulse 物理效果通过诊断报告。
-- `VmdCameraSampler` 可从嵌入或独立的相机轨读取相机位置、关注点、前向、上向和投影模式。
-  默认在相邻键之间保持前一镜头。可显式提供时间映射和场景根变换，空轨返回 `None`。
-- `PmxEyeAim(skeleton).calculate(pose, eye_index, camera.position)` 使用同帧眼骨及父级变换，
-  返回用于 `MorphController.eyes.set_rotation` 的旋转。可逐轴指定偏航和俯仰角度上限。
-- `skeleton.bone(index).local_basis()` 提供正交的 Local Axis 基底。手工和 VMD 姿态输入均使用
-  PMX 原生坐标。用独立的输入转换表达编辑器轴坐标。
+- 绑定按唯一可编码的日文原名匹配，也可以按段提供显式映射。`binding.report` 记录重名、编码
+  冲突和重复键等诊断。绑定结果只能用于生成它的那份骨架快照。
+- 求值覆盖 FK、付与、固定轴扭转、Bone/Group Morph 和受限 CCD。普通付与取来源骨的有效局部
+  增量；AppendLocal 把来源骨的模型变换表达在接收骨父级坐标中。IK 结果记录开关来源、迭代数、
+  残差和停机原因。多条链按阶段、变形层和索引依次执行。
+- `PmxPoseOptions` 选择求值阶段（`before_physics` / `after_physics`），提供按外部父级键编号的变换，
+  以及按骨骼索引的物理后模型变换。缺少必要输入或遇到未支持的依赖时，受影响骨骼的变换为
+  `None`，并附上依赖路径。物理由调用方求解，库只接收结果。
+- `PmxMorphDependencies(skeleton).query(indices)` 展开 Group 路径、累计权重和跨树重叠。
+  Flip 与 Impulse 通过诊断字段报告。
+- `VmdCameraSampler` 从内嵌或独立相机轨读取位置、关注点、前向、上向、投影模式和视野。
+  默认在相邻键之间保持前一镜头。时间映射和场景根变换可以显式提供，空轨返回 `None`。
+- `PmxEyeAim(skeleton).calculate(pose, eye_index, target)` 使用同帧眼骨和父级变换，返回带偏航、
+  俯仰上限的局部旋转，可直接交给 `MorphController.eyes.set_rotation`。
+- `skeleton.bone(index).local_basis()` 提供正交的 Local Axis 基底。手工输入和 VMD 输入都使用
+  PMX 原生坐标，编辑器轴坐标由调用方显式转换。
+
+`PmxMorphDependencies` 与 `PmxEyeAim` 复用同一份骨架快照，查询和校准都不写回模型：
+
+```python
+from pypmxvmd import PmxEyeAim, PmxMorphDependencies
+
+full = evaluator.evaluate(binding.sample(12.5))
+morph_report = PmxMorphDependencies(skeleton).query([3])
+gaze = PmxEyeAim(skeleton).calculate(full, 12, camera.position)
+```
 
 详细的播放器对照范围见开发验收记录。编辑动作继续通过 VMD 编辑事务精确指定轨道、关键帧和字段。
 

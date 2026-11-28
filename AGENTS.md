@@ -16,9 +16,9 @@
 
 ## 1. 项目速览
 
-> 当前战略（2026-09-26）：PyPMXVMD 是三项目主线，先建设 Python AI 操作层；第一阶段按损坏 IK、
-> 换装/权重迁移、PMXEditor 常用 API、空物理生成推进。当前执行清单见
-> `.agents/docs/todo/0006_PyPMXVMD第一阶段AI操作层路线.md`，战略说明见
+> 当前战略（2026-11-28）：PyPMXVMD 是三项目主线，先建设 Python AI 操作层。2.9.0 已交付只读
+> PMX 骨架求值与 VMD 绑定；第一阶段按损坏 IK、换装/权重迁移、PMXEditor 常用 API、空物理生成
+> 继续推进。当前执行清单见 `.agents/docs/todo/0006_PyPMXVMD第一阶段AI操作层路线.md`，战略说明见
 > `.agents/docs/knowledge/software/0004_三项目战略路线_以PyPMXVMD为主线.md`，动态状态见
 > `.agents/docs/checkpoint/0001_当前进度与接手指南.md`。
 
@@ -28,6 +28,7 @@
 | 简介 | MikuMikuDance 的 PMX / VMD / VPD 文件读写与编辑库 |
 | 技术栈 | Python 3.11.12 + uv + setuptools + Cython（可选加速）+ pytest |
 | 代码入口 | `pypmxvmd/__init__.py`（公开 API 与便捷函数） |
+| 能力索引 | 骨架求值与 VMD 绑定在 `pypmxvmd/common/kinematics/`；换装、诊断与修复在 `pypmxvmd/common/pmx/`；公开用法见 `docs/API_CN.md` 对应章节 |
 | 运行时依赖 | **无**（核心解析零依赖）；`numpy` / `scipy` 为可选 extras `all` |
 | 环境同步 | `uv sync` |
 | 测试 | `uv run pytest`（默认 `-n auto` 并行；benchmark 必须 `-n 0`） |

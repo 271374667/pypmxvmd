@@ -29,6 +29,8 @@ PyPMXVMD is a Python library for parsing and modifying MikuMikuDance (MMD) files
   69-entry Tda V4X catalog, custom presets and cross-model pose resolution
 - Pose evaluation: `PmxSkeleton` snapshots with FK, append transforms, fixed-axis twist,
   Bone/Group Morphs and constrained CCD IK, bound to VMD motion tracks and camera keys
+- Pose queries: `PmxMorphDependencies` for Group/Flip paths and overlaps, `PmxEyeAim` for
+  bounded gaze rotation, and `local_basis()` for the PMX editing axes
 - Outfit observation and weight transfer, motion diagnostics and protected repair plans
 - Conversion between binary and text formats
 - Object-oriented API design, easy to use
@@ -146,9 +148,33 @@ camera = VmdCameraSampler(motion).sample(12.5)  # position, focus, fov, cut stat
 ```
 
 Results carry the effective local, model and optional scene transforms in native PMX
-coordinates with xyzw quaternions. `PmxPoseInput` also accepts hand-authored bone deltas,
-morph weights and IK switches, and `ik_results` reports convergence residuals and stop
-reasons for every chain. Physics results are inputs, never simulated by the library.
+coordinates with xyzw quaternions. `ik_results` reports convergence residuals and stop
+reasons for every chain. Physics results are inputs; the library does not simulate physics.
+
+The snapshot also answers structural questions by index. `skeleton.dependencies()` returns
+prerequisites and affected bones, `skeleton.name_indices()` resolves original PMX names, and
+`skeleton.bone(index).local_basis()` exposes the editing axes as an orthonormal basis.
+Hand-authored input uses the same path as VMD data:
+
+```python
+from pypmxvmd import (
+    PmxEyeAim, PmxMorphDependencies, PmxPoseEvaluator, PmxPoseInput, PmxTransform,
+)
+
+manual = PmxPoseInput(          # indices refer to the compiled skeleton
+    bone_deltas={0: PmxTransform((1.0, 0.0, 0.0))},
+    morph_weights={3: 0.5},
+    ik_enabled={8: False},
+)
+frame = PmxPoseEvaluator(skeleton).evaluate(manual)
+
+morph_report = PmxMorphDependencies(skeleton).query([3])
+gaze = PmxEyeAim(skeleton).calculate(frame, 12, camera.position)
+```
+
+`morph_report` lists the Group/Flip paths, accumulated weights and shared morphs or bones.
+`gaze.rotation_xyzw` is a limited local rotation that can be passed to
+`MorphController.eyes.set_rotation()`.
 
 ### Automatic Format Detection
 
@@ -393,6 +419,9 @@ class VpdPose:
 | `PmxPoseEvaluator(skeleton)` | Evaluate FK, append, fixed-axis, morphs and CCD IK |
 | `PmxPoseEvaluator.evaluate(pose, bone_indices=...)` | Return poses plus the dependency closure |
 | `PmxMorphDependencies(skeleton)` | Query Group paths, combined weights and overlaps |
+| `PmxPoseInput` / `PmxTransform` | Hand-authored bone deltas, morph weights and IK switches |
+| `PmxPoseOptions` | Evaluation phase, scene root, external parents and post-physics transforms |
+| `VmdPoseBindingOptions` | Explicit track aliases, IK default and curve/first-key policy |
 | `VmdCameraSampler(document)` | Sample camera position, focus, projection and cut state |
 | `PmxEyeAim(skeleton)` | Convert an evaluated pose and a target point into eye-bone rotation |
 

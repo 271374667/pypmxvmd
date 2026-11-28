@@ -152,8 +152,9 @@ Morph segment.
 
 ### PMX pose evaluation and VMD binding
 
-Since 2.9.0 the library exposes read-only, index-based pose evaluation.
-Compile the skeleton and bind the motion once, then sample frames in any order.
+Since 2.9.0 the library exposes read-only, index-based pose evaluation, implemented in
+`pypmxvmd/common/kinematics/`. Compile the skeleton and bind the motion once, then query
+integer frames or subframes in any order.
 
 ```python
 from pypmxvmd import (
@@ -175,28 +176,43 @@ PMX coordinates with xyzw quaternions. It evaluates FK, append transforms, fixed
 twist, Bone and Group Morphs, and constrained CCD IK. Inspect `ik_results` for
 convergence, residuals, switch sources, and stop reasons.
 
+`skeleton.dependencies(indices)` returns prerequisites, affected bones, IK controllers,
+and morphs. `skeleton.name_indices(name)` and `skeleton.morph_name_indices(name)` resolve
+original PMX names, and `skeleton.bone(index).local_basis()` exposes the editing axes as an
+orthonormal basis. Manual and VMD input share the same native coordinate space.
+
 `binding.report` identifies unresolved names, encoding conflicts, and duplicate
 keys. Provide explicit mappings in `VmdPoseBindingOptions` to resolve aliases or
 ambiguous model names. VMD binding enables IK by default when no switch applies.
 Use `ik_before_first="first_key"` for backward hold and `bone_curve="left"` for
 left-key Bézier curves. The visibility flag is sampled independently.
 
-`PmxPoseOptions` accepts a scene root transform, external parent transforms keyed
-by PMX external parent ID, and post-physics model transforms keyed by bone index.
-Unavailable dependencies are reported on affected bones. The evaluator receives
-physics results as inputs. `PmxMorphDependencies` exposes Group paths, weights,
-and overlaps. Flip and Impulse limitations are reported explicitly.
+`PmxPoseOptions` selects the `before_physics` or `after_physics` phase and accepts a scene
+root transform, external parent transforms keyed by PMX external parent ID, and post-physics
+model transforms keyed by bone index. Unavailable dependencies are reported on affected
+bones. Physics is solved by the caller; the evaluator receives the results.
+
+`PmxMorphDependencies(skeleton).query(indices)` expands Group paths with accumulated weights
+and reports shared morphs or bones. Flip and Impulse limitations appear as diagnostics.
 
 `VmdCameraSampler` works with embedded or standalone camera tracks. It exposes
 position, focus, orientation, projection mode and field of view, with optional
 time mapping and a scene transform. Adjacent keys cut by default. Use the VMD
 edit transaction to write exact track, key, or field edits.
 
-`PmxEyeAim(skeleton).calculate(pose, eye_index, camera.position)` uses the
-evaluated eye and parent at the same frame. It returns a local animation
-rotation for `MorphController.eyes.set_rotation` and reports yaw/pitch limits.
-`skeleton.bone(index).local_basis()` exposes the PMX editing axes as an
-orthonormal basis for explicit coordinate conversion.
+`PmxEyeAim(skeleton).calculate(pose, eye_index, target)` uses the evaluated eye and parent
+at the same frame. It returns a local animation rotation with yaw and pitch limits for
+`MorphController.eyes.set_rotation`.
+
+The morph and gaze queries reuse the compiled snapshot and never write to the model:
+
+```python
+from pypmxvmd import PmxEyeAim, PmxMorphDependencies, PmxPoseEvaluator
+
+full = PmxPoseEvaluator(skeleton).evaluate(binding.sample(12.5))
+morph_report = PmxMorphDependencies(skeleton).query([3])
+gaze = PmxEyeAim(skeleton).calculate(full, 12, camera.position)
+```
 
 ### VMD timeline and sampling
 
