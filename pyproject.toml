@@ -1,6 +1,6 @@
 [project]
 name = "pypmxvmd"
-version = "2.8.1"
+version = "2.8.2"
 description = "Wrapper for reading and modifying VMD and PMX files"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -29,7 +29,6 @@ all = [
 [dependency-groups]
 dev = [
     "build>=1.2.2,<1.3",
-    "cibuildwheel>=2.23.3,<3",
     "cython>=3.0.11",
     "mkdocs>=1.6.1,<2",
     "numpy>=2.4.6",
@@ -143,7 +142,4 @@ markers = [
     "slow: tests that process large inputs or take noticeable time",
 ]
 
-[tool.cibuildwheel]
-build = "cp311-win_amd64 cp312-win_amd64 cp313-win_amd64"
-skip = "*-win32"
-test-command = "python -c \"from pypmxvmd.common.io._fast_binary import FastBinaryReader; from pypmxvmd.common.parsers._fast_pmx import parse_pmx_cython; from pypmxvmd.common.parsers._fast_vmd import parse_vmd_cython\""
+

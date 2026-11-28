@@ -2,7 +2,7 @@
 
 PyPMXVMD is a Python library for parsing and modifying MikuMikuDance (MMD) files.
 
-**Version**: 2.8.1
+**Version**: 2.8.2
 **Python**: >= 3.11
 **Acceleration**: Optional Cython fast path for parsing and binary I/O with automatic fallback.
 

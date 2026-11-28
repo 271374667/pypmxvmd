@@ -8,7 +8,7 @@ Python MikuMikuDance File Parser Library
 
 [![Python Version](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue.svg)](https://www.python.org/downloads/)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.8.1-orange.svg)](https://github.com/271374667/pypmxvmd)
+[![Version](https://img.shields.io/badge/version-2.8.2-orange.svg)](https://github.com/271374667/pypmxvmd)
 
 PyPMXVMD is a Python library for parsing and modifying MikuMikuDance (MMD) files, supporting the following formats:
 
@@ -419,6 +419,12 @@ uv build
 ```
 
 ## Changelog
+
+### v2.8.2
+- `scripts/build_wheels.py` now builds each supported Python (3.11/3.12/3.13) with `uv build`
+  and clears previous `outputs/01_dist` artifacts first
+- Release rules require English notes and every supported wheel; builds below the minimum
+  supported Python are untested and must not be published
 
 ### v2.8.1
 - Added `MorphController` with eye, expression and mouth controllers, the built-in Tda V4X

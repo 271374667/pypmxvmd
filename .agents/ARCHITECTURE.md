@@ -1,7 +1,7 @@
 # PyPMXVMD · 架构总览
 
 > 类型: 活文档（原地更新，不编号、不归档）  |  最后更新: 2026-11-28
-> 基线 commit: `36ad6cb`（规范 v5 与注释中文化落地）  |  适用版本: `2.8.1`
+> 基线 commit: `36ad6cb`（规范 v5 与注释中文化落地）  |  适用版本: `2.8.2`
 > 维护: AI 在四个关键节点更新（见 `.agents/rules/15_architecture_doc.md` §4）
 
 ## 1. 这个项目是干什么的
@@ -45,7 +45,7 @@
 | `pypmxvmd/common/pmx/motion_diagnostics.py` | PMX + VMD 的根链、IK、显示与名称映射只读诊断 | `diagnose_pmx_motion` | 结构化诊断报告 | models、parsers | motion_repair、顶层 API |
 | `pypmxvmd/common/pmx/motion_repair.py` | 诊断后的候选、编辑、选择和受保护 apply | `propose_*` / `select_*` / `apply_*` | 可审计修复协议 | diagnostics、transaction、writer、validator | 顶层 API |
 | `pypmxvmd/common/pmx/material_compatibility.py` | 检测并拆分超过游戏渲染器局部索引上限的 Material 批次 | `detect_material_vertex_limit_issues`、`repair_material_vertex_limits` | 不可变诊断与受保护新路径修复结果 | models、parser、writer | 顶层 API、Rebuilder |
-| `scripts/` | Cython、wheel、分发验证与版本号维护 | `build_cython.py`、`build_wheels.py`、`verify_wheel.py`、`change_version.py` | 可复现构建流程与单一版本入口 | uv/setuptools/cibuildwheel | 开发者、CI |
+| `scripts/` | Cython、wheel、分发验证与版本号维护 | `build_cython.py`、`build_wheels.py`、`verify_wheel.py`、`change_version.py` | 可复现构建流程与单一版本入口 | uv/setuptools | 开发者、CI |
 | `.agents/tools/` | 编号/引用校验与 todo 任务调度 | `newdoc.py`、`taskmgr.py` | 文档检查、单一激活任务索引 | Python 标准库 | 项目协作流程 |
 | `.githooks/` | Git 提交前代码检查 | `pre-commit` | 对暂存 `.py` 跑 ruff + ty（缺工具放行） | uv、ruff、ty | 本地 Git 配置 |
 | `outputs/` | 分发物、构建中间物与正式运行输出 | `01_dist/`、`02_build/`、`03_运行输出/` | 被忽略的工程产物 | 构建/运行工具 | 开发者、CI |
@@ -95,7 +95,7 @@
 - **持久化**：PMX/VMD/VPD、文本导出、计划/报告 JSON 与构建产物；本地真实语料存放在忽略的 `data/`，没有数据库或网络服务。
 - **文件边界**：真实语料位于本地 `data/`、`tests/data/` 或 `temp/NNNN_*/`，原件只读；测试写入
   `tmp_path`，正式分发物进入 `outputs/01_dist/`，正式运行输出进入 `outputs/` 子目录。
-- **外部 IO**：核心库不联网、不隐式启动外部程序；构建脚本可调用 setuptools/cibuildwheel 子进程。
+- **外部 IO**：核心库不联网、不隐式启动外部程序；构建脚本可调用 setuptools/uv 子进程。
 - **配置**：包与工具链由 `pyproject.toml` / `uv.lock` 控制；人维护的配置模板放在 `config/`，
   本机 `.env` 与路径配置保持忽略；Cython 构建和本地 corpus 可受显式环境变量控制。外部验证器和
   PMXEditor/MMD 不属于库运行时依赖。
@@ -155,6 +155,7 @@
 
 | 日期 | commit | 改了什么 |
 | --- | --- | --- |
+| 2026-11-28 | `3929d7e` 后 | 版本号提升到 2.8.2；构建脚本改用 `uv build` 按 3.11/3.12/3.13 逐个构建，构建前清理 `outputs/01_dist/` 旧产物；Release 规则明确低于最低支持版本的构建未经测试不得发布 |
 | 2026-11-28 | `587ec95` 后 | GitHub Release 要求英文说明与全矩阵 wheel；cibuildwheel 构建矩阵扩到 cp311/cp312/cp313 |
 | 2026-11-28 | `f63cd89` 后 | 版本号提升到 2.8.1；公开文档补全表情门面与分部位控制器 |
 | 2026-11-28 | `36ad6cb` 后 | 版本号提升到 2.8.0，同步 `pyproject.toml`、运行时 `__version__`、AGENTS 速览与公开文档 |

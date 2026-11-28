@@ -24,7 +24,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 名称 | `pypmxvmd` 2.8.1 |
+| 名称 | `pypmxvmd` 2.8.2 |
 | 简介 | MikuMikuDance 的 PMX / VMD / VPD 文件读写与编辑库 |
 | 技术栈 | Python 3.11.12 + uv + setuptools + Cython（可选加速）+ pytest |
 | 代码入口 | `pypmxvmd/__init__.py`（公开 API 与便捷函数） |
@@ -32,7 +32,7 @@
 | 环境同步 | `uv sync` |
 | 测试 | `uv run pytest`（默认 `-n auto` 并行；benchmark 必须 `-n 0`） |
 | 构建 | `python scripts/build_cython.py` → `python scripts/build_wheels.py` |
-| 目标平台 | Windows 10/11 64bit（`cibuildwheel` 仅 `cp311-win_amd64`） |
+| 目标平台 | Windows 10/11 64bit（`uv build` 覆盖 cp311/cp312/cp313） |
 | 远程 | `origin` → https://github.com/271374667/pypmxvmd.git |
 | 规范版本 | v5（2026-11-27，对齐 project-ai-normalize v1.0.0：中文注释、新增模块强制 OOP、分阶段分支、无 AI trailer、只装 pre-commit、temp 五类归位） |
 | **架构总览** | **`.agents/ARCHITECTURE.md`——每次会话无条件必读**（目标、模块职责、交互与关键不变量） |
@@ -143,9 +143,10 @@ pypmxvmd/
     **禁止**在 `outputs/` 根下直接放文件（见 `rules/13`）。
     **版本号只通过 `scripts/change_version.py <版本>` 修改**（一次同步 pyproject、`__version__`、
     uv.lock、README 徽章、公开文档与架构总览），**禁止**手工逐处替换。
-    **GitHub Release 必须附全部支持的 wheel 与 sdist**：矩阵由 `requires-python` 与
-    `[tool.cibuildwheel] build` 决定，**禁止只传单一版本**；Release 标题与说明一律英文
-    （见 `rules/13` §6）。
+    **GitHub Release 必须附全部支持的 wheel 与 sdist**：矩阵由 `scripts/build_wheels.py`
+    的 `PYTHON_VERSIONS` 决定并覆盖 `requires-python` 允许的全部版本，**禁止只传单一版本**；
+    低于最低支持版本的构建未经测试、不得发布；构建前先清空 `outputs/01_dist/` 旧产物；
+    标题与说明一律英文（见 `rules/13` §6）。
 19. **交接优先**：用户表示「上下文过长 / 要开始新的对话」或类似意思时，**立即停下手上的任务**，
     先检查并更新架构总览，再写交接 checkpoint 到 `.agents/docs/checkpoint/` 并同步动态交接页（0001），
     再输出可复制的新对话启动提示词（流程与模板见 `rules/01` §7）；不许边继续干活边交接。

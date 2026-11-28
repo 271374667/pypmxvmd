@@ -36,7 +36,7 @@
 ## 3. 平台约束（固定）
 
 - **开发/发布平台：Windows 10 / 11 64bit**。不考虑 Linux 打包分发。
-- CI 构建矩阵：`cibuildwheel` 仅 `cp311-win_amd64`，跳过 `*-win32`。
+- 发布构建矩阵：`scripts/build_wheels.py` 用 `uv build --python` 覆盖 cp311/cp312/cp313，仅 win_amd64。
 - 环境标记只写 `sys_platform == 'win32'`，不维护 Linux 分支。
 - 需要外部命令行工具时确认有 Windows 版本，并把路径解析做成可配置。
 
