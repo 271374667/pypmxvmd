@@ -187,6 +187,143 @@ apply_vmd_edit(plan.require_edit_plan(), "dance-face.vmd")
 `mouth` 与高层调用共用同一份计划。`MorphControlPolicy` 可保护旧轨道或允许部分发布。
 模型或世界空间的视线需要匹配帧号的 `GazeReferencePose`。发布时再次校验路径绑定的 PMX。
 
+#### `MorphController`
+
+`MorphController` 把一个已严格解析的 PMX 绑定为统一的编辑请求集合：视线、眼皮、表情和口型都在同一实例上编排，最后汇总成一份可审阅的 `MorphControlPlan`。
+
+```python
+MorphController.from_pmx(
+    source: PmxModel | PmxDocument | str | Path,
+    *,
+    rig: MorphRigProfile | None = None,
+    expressions: ExpressionProfile | None = None,
+) -> MorphController
+```
+
+- 传入路径时会保留来源路径与 SHA-256，发布前再次校验该 PMX 未被替换。
+- `rig` 省略时，若源 PMX 摘要与内置 Tda V4X Ver1.00 一致则使用 `MorphRigProfile.tda_v4x()`，否则使用空配置（只公开 PMX 自身能绑定的能力）。
+- `expressions` 省略时，Tda 命中后使用内置 69 项目录，否则用 `PmxExpressionProfile.from_pmx()` 从目标 PMX 提取目录。
+
+高层方法全部返回 `self`，可以链式调用：
+
+| 方法 | 关键参数 | 写入内容 |
+| --- | --- | --- |
+| `look_at(target, *, frame, space="head_local", reference_pose=None)` | 目标点与坐标系 | 已校准眼球骨骼的旋转键 |
+| `blink(start_frame, *, timing, side="both")` | `BlinkTiming`、`left`/`right`/`both` | 逐帧眼皮 morph 权重（闭合、保持、睁开） |
+| `set_expression(name, *, frame, strength=1.0)` | 目录原名、唯一检索名或预设名 | 一条或多条表情 morph 轨道 |
+| `set_mouth_open(amount, *, frame)` | `0..1` 张口度 | 绑定的张口 morph |
+| `close_mouth(*, frame)` | — | 张口轨零权重，加可选的闭唇姿态 |
+| `set_pose(pose, *, frame)` | `MorphControlPose` | 按字段分派到上面各类 |
+| `plan(source=None, *, model_name=None, policy=None)` | 基础 VMD、模型名、策略 | `MorphControlPlan` |
+
+#### `EyeController`
+
+通过 `morph.eyes` 获取，与高层方法共享同一份请求集合。
+
+| 方法 | 说明 |
+| --- | --- |
+| `set_lid_closure(*, frame, left=None, right=None)` | 左右独立 `0..1` 闭合度，`None` 表示该侧不改；左右相同且存在双眼绑定时优先使用双眼 morph |
+| `blink(start_frame, *, timing, side="both")` | 与高层 `blink` 等价 |
+| `set_rotation(bone_name, rotation_xyzw, *, frame)` | 对已校准眼骨写入精确局部四元数；骨骼不可旋转时登记 `rotation_unbound` |
+| `set_offset(bone_name, offset, *, frame)` | 仅在绑定允许平移时写入局部位移，否则登记 `translation_unbound` |
+| `look_at(...)` | 与高层 `look_at` 等价 |
+
+`look_at` 的坐标系约束：
+
+- `head_local`（默认）直接在头部局部空间求解；
+- `model` / `world` 必须提供同帧、同坐标系的 `GazeReferencePose`，否则登记 `gaze_reference` 能力缺口；
+- 同时绑定双眼控制骨与单眼骨时，一次共同转向会被拒绝并登记 `gaze_inheritance`，避免重复施加同一旋转。
+
+#### `ExpressionController`
+
+通过 `morph.expressions` 获取。
+
+| 方法 | 说明 |
+| --- | --- |
+| `set_named(name, *, frame, strength=1.0)` | 先匹配目录中的预设名，再按原名或唯一检索名取姿态 |
+| `set_pose(pose, *, frame)` | 直接请求一个多轨 `MorphPose` |
+| `set_morph_key(name, weight, *, frame)` | 只写一个原名的单条轨道 |
+| `delete_keys(selection)` | 请求删除来源 VMD 中由 `MorphKeySelection` 选中的键 |
+
+名称无法绑定时登记 `expression_unavailable`，不会静默跳过。
+
+#### `MouthController`
+
+通过 `morph.mouth` 获取。
+
+| 方法 | 说明 |
+| --- | --- |
+| `set_open(amount, *, frame)` | `0..1` 张口度，按绑定姿态缩放 |
+| `close(*, frame)` | 对张口轨写 `0.0`，模型有闭唇控制时一并写入 |
+| `set_viseme(viseme, *, frame, strength=1.0)` | 按应用提供的标识取已绑定口形 |
+| `set_morph_key(name, weight, *, frame)` | 写指定口部 morph 键 |
+
+未绑定时分别登记 `mouth_open_unbound`、`mouth_close_unbound`、`viseme_unbound`。
+
+#### `MorphControlPose`
+
+`set_pose()` 的输入，用于在同一帧提交多个部位的意图；字段为 `None` 表示该部位不改动。
+
+| 字段 | 类型 | 默认值 | 含义 |
+| --- | --- | --- | --- |
+| `gaze_target` | `Vec3 \| None` | `None` | 视线目标点 |
+| `gaze_space` | `GazeSpace` | `"head_local"` | 目标点坐标系 |
+| `reference_pose` | `GazeReferencePose \| None` | `None` | 非头部局部空间所需的参考姿态 |
+| `left_lid` / `right_lid` | `float \| None` | `None` | 左右眼皮闭合度 |
+| `expression` | `str \| MorphPose \| None` | `None` | 表情名或姿态 |
+| `expression_strength` | `float` | `1.0` | 表情缩放 |
+| `mouth_open` | `float \| None` | `None` | 张口度 |
+| `viseme` | `str \| None` | `None` | 口形标识 |
+| `viseme_strength` | `float` | `1.0` | 口形缩放 |
+
+#### `MorphControlPlan` 与 `MorphControlPolicy`
+
+`plan()` 返回不可变计划：
+
+| 字段 | 类型 | 含义 |
+| --- | --- | --- |
+| `capabilities` | `MorphControlCapabilities` | 可写 morph 名、可旋转/可平移眼骨、骨骼候选、继承关系与问题列表 |
+| `bindings` | `tuple[MorphControlBinding, ...]` | 每条请求对应的 `(段, 名称, 帧, 字段, 来源)` |
+| `diagnostics` | `tuple[MorphControlDiagnostic, ...]` | `code` / `detail` / `required`；必选缺口会让计划无法发布 |
+| `edit_plan` | `VmdEditPlan \| None` | 通过校验后生成的 VMD 编辑计划 |
+
+- `publishable` 表示 `edit_plan` 是否存在；
+- `require_edit_plan()` 在不可发布时抛 `ExpressionError`，并汇总所有必选诊断；
+- `diagnostics` 里的常见码包括 `pmx_stale`、`gaze_unbound`、`gaze_calibration`、`lid_unbound` 等，可按码分类展示。
+
+`MorphControlPolicy` 控制冲突与保护范围：
+
+| 字段 | 类型 | 默认值 | 含义 |
+| --- | --- | --- | --- |
+| `expression` | `ExpressionFallbackPolicy` | 默认严格 | 表情解析的近似与省略策略 |
+| `bone_conflict` | `"error" \| "replace"` | `"error"` | 同帧同骨冲突的处理方式 |
+| `protected_morph_tracks` | `frozenset[str]` | 空集 | 不允许覆盖的 morph 轨道 |
+| `protected_bone_tracks` | `frozenset[str]` | 空集 | 不允许覆盖的骨骼轨道 |
+| `allow_partial` | `bool` | `False` | 必选能力缺失时是否允许发布部分结果 |
+
+#### 绑定配置
+
+```python
+MorphRigProfile(
+    head_bone=None, eye_bones=(), gaze_bones=(),
+    left_lid=None, right_lid=None, both_lids=None,
+    mouth_open=None, mouth_closed=None, visemes=(), source_sha256=None,
+)
+MorphRigProfile.tda_v4x()
+EyeBoneBinding(bone_name, side, forward=(0, 0, -1), center=None,
+               basis_xyzw=(0, 0, 0, 1), max_angle_degrees=60.0, allow_translation=False)
+GazeReferencePose(frame, space, head_position=(0, 0, 0),
+                  head_rotation_xyzw=(0, 0, 0, 1), inherited_rotations=())
+BlinkTiming(close_frames, hold_frames, open_frames)
+```
+
+- `GazeSpace` 取 `head_local` / `model` / `world`；`EyeSide` 取 `left` / `right` / `both`。
+- `BlinkTiming` 要求闭合与睁开各至少 1 帧、保持为非负整数。
+- `source_sha256` 把配置绑定到具体模型版本，摘要不匹配时不会自动套用。
+- `EyeBoneBinding.max_angle_degrees` 必须在 `(0, 180]` 度内，`forward` 与 `basis_xyzw` 会被归一化。
+
+**发布前校验**：`plan()` 会重新读取来源 PMX 的目录指纹与骨骼绑定，模型被替换或目录变化时登记 `pmx_stale` 并令计划不可发布。发布仍走既有的 `apply_vmd_edit(plan.require_edit_plan(), 新路径)`，不覆盖输入文件。
+
 #### `pypmxvmd.load_pmx(file_path, more_info=False, *, mode="strict", implementation="auto", strict_eof=None, track_spans=False)`
 
 `mode="strict"` 返回完整 `PmxModel` 并固定要求精确 EOF；`mode="partial"` 返回

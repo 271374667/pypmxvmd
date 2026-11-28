@@ -182,6 +182,156 @@ The `eyes`, `expressions` and `mouth` controllers share the plan, and `MorphCont
 protect existing tracks or permit partial publication. Model and world gaze inputs require a
 matching `GazeReferencePose`. The model path is hash-checked again during publication.
 
+#### `MorphController`
+
+`MorphController` binds one strictly parsed PMX to a single request set. Gaze, eyelids,
+expressions and mouth shapes are queued on the same instance and finally summarized into one
+reviewable `MorphControlPlan`.
+
+```python
+MorphController.from_pmx(
+    source: PmxModel | PmxDocument | str | Path,
+    *,
+    rig: MorphRigProfile | None = None,
+    expressions: ExpressionProfile | None = None,
+) -> MorphController
+```
+
+- Passing a path keeps the source path and SHA-256 so the PMX is re-verified before publication.
+- When `rig` is omitted, a source whose digest matches the built-in Tda V4X Ver1.00 uses
+  `MorphRigProfile.tda_v4x()`; any other model gets an empty profile that only exposes the
+  capabilities declared by that PMX.
+- When `expressions` is omitted, the Tda match uses the built-in 69-entry catalog, otherwise
+  `PmxExpressionProfile.from_pmx()` extracts a catalog from the target PMX.
+
+All high-level methods return `self` and can be chained:
+
+| Method | Key arguments | Written output |
+| --- | --- | --- |
+| `look_at(target, *, frame, space="head_local", reference_pose=None)` | Target point and space | Rotation keys on calibrated eye bones |
+| `blink(start_frame, *, timing, side="both")` | `BlinkTiming`, `left`/`right`/`both` | Per-frame eyelid morph weights (close, hold, open) |
+| `set_expression(name, *, frame, strength=1.0)` | Original name, unique lookup name or preset | One or more expression morph tracks |
+| `set_mouth_open(amount, *, frame)` | `0..1` opening | Bound mouth-open morph |
+| `close_mouth(*, frame)` | — | Zero keys on the mouth-open track plus the optional closed-lip pose |
+| `set_pose(pose, *, frame)` | `MorphControlPose` | Dispatches fields to the methods above |
+| `plan(source=None, *, model_name=None, policy=None)` | Base VMD, model name, policy | `MorphControlPlan` |
+
+#### `EyeController`
+
+Available as `morph.eyes`; it shares the same request set as the high-level methods.
+
+| Method | Description |
+| --- | --- |
+| `set_lid_closure(*, frame, left=None, right=None)` | Independent `0..1` closure per side, `None` leaves that side untouched; equal values use the both-eyes morph when bound |
+| `blink(start_frame, *, timing, side="both")` | Equivalent to the high-level `blink` |
+| `set_rotation(bone_name, rotation_xyzw, *, frame)` | Exact local quaternion on a calibrated eye bone; registers `rotation_unbound` when the bone is not rotatable |
+| `set_offset(bone_name, offset, *, frame)` | Local translation only when the binding allows it, otherwise `translation_unbound` |
+| `look_at(...)` | Equivalent to the high-level `look_at` |
+
+Gaze space rules:
+
+- `head_local` (default) is solved directly in head-local space;
+- `model` and `world` require a `GazeReferencePose` with the same frame and space, otherwise a
+  `gaze_reference` capability gap is recorded;
+- if both-eye control bones and single-eye bones are bound, one shared gaze request is rejected
+  with `gaze_inheritance` instead of applying the same rotation twice.
+
+#### `ExpressionController`
+
+Available as `morph.expressions`.
+
+| Method | Description |
+| --- | --- |
+| `set_named(name, *, frame, strength=1.0)` | Matches a preset name first, then a catalog original or unique lookup name |
+| `set_pose(pose, *, frame)` | Requests a multi-track `MorphPose` directly |
+| `set_morph_key(name, weight, *, frame)` | Writes a single track for one original name |
+| `delete_keys(selection)` | Requests deletion of source VMD keys selected by `MorphKeySelection` |
+
+Unbindable names register `expression_unavailable` instead of being skipped silently.
+
+#### `MouthController`
+
+Available as `morph.mouth`.
+
+| Method | Description |
+| --- | --- |
+| `set_open(amount, *, frame)` | `0..1` opening scaled by the bound pose |
+| `close(*, frame)` | Writes `0.0` to the mouth-open track and the closed-lip pose when bound |
+| `set_viseme(viseme, *, frame, strength=1.0)` | Uses the bound mouth shape for an application-provided identifier |
+| `set_morph_key(name, weight, *, frame)` | Writes a named mouth morph key |
+
+Missing bindings register `mouth_open_unbound`, `mouth_close_unbound` or `viseme_unbound`.
+
+#### `MorphControlPose`
+
+Input to `set_pose()` for submitting several facial intents on one frame; `None` fields leave
+that part untouched.
+
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `gaze_target` | `Vec3 \| None` | `None` | Gaze target point |
+| `gaze_space` | `GazeSpace` | `"head_local"` | Target point space |
+| `reference_pose` | `GazeReferencePose \| None` | `None` | Reference pose required outside head-local space |
+| `left_lid` / `right_lid` | `float \| None` | `None` | Per-side eyelid closure |
+| `expression` | `str \| MorphPose \| None` | `None` | Expression name or pose |
+| `expression_strength` | `float` | `1.0` | Expression scale |
+| `mouth_open` | `float \| None` | `None` | Mouth opening |
+| `viseme` | `str \| None` | `None` | Mouth shape identifier |
+| `viseme_strength` | `float` | `1.0` | Mouth shape scale |
+
+#### `MorphControlPlan` and `MorphControlPolicy`
+
+`plan()` returns an immutable plan:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `capabilities` | `MorphControlCapabilities` | Writable morph names, rotatable/translatable eye bones, bone candidates, inheritance and issues |
+| `bindings` | `tuple[MorphControlBinding, ...]` | `(section, name, frame, fields, source)` for every request |
+| `diagnostics` | `tuple[MorphControlDiagnostic, ...]` | `code` / `detail` / `required`; a required gap makes the plan unpublishable |
+| `edit_plan` | `VmdEditPlan \| None` | Validated VMD edit plan |
+
+- `publishable` reports whether `edit_plan` exists;
+- `require_edit_plan()` raises `ExpressionError` with every required diagnostic when the plan is
+  unpublishable;
+- common diagnostic codes include `pmx_stale`, `gaze_unbound`, `gaze_calibration` and `lid_unbound`.
+
+`MorphControlPolicy` controls conflicts and protection:
+
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `expression` | `ExpressionFallbackPolicy` | strict | Approximation and omission rules for expression resolution |
+| `bone_conflict` | `"error" \| "replace"` | `"error"` | Conflict handling for the same bone and frame |
+| `protected_morph_tracks` | `frozenset[str]` | empty | Morph tracks that must not be overwritten |
+| `protected_bone_tracks` | `frozenset[str]` | empty | Bone tracks that must not be overwritten |
+| `allow_partial` | `bool` | `False` | Whether a partial result may be published when required capabilities are missing |
+
+#### Binding profiles
+
+```python
+MorphRigProfile(
+    head_bone=None, eye_bones=(), gaze_bones=(),
+    left_lid=None, right_lid=None, both_lids=None,
+    mouth_open=None, mouth_closed=None, visemes=(), source_sha256=None,
+)
+MorphRigProfile.tda_v4x()
+EyeBoneBinding(bone_name, side, forward=(0, 0, -1), center=None,
+               basis_xyzw=(0, 0, 0, 1), max_angle_degrees=60.0, allow_translation=False)
+GazeReferencePose(frame, space, head_position=(0, 0, 0),
+                  head_rotation_xyzw=(0, 0, 0, 1), inherited_rotations=())
+BlinkTiming(close_frames, hold_frames, open_frames)
+```
+
+- `GazeSpace` is `head_local` / `model` / `world`; `EyeSide` is `left` / `right` / `both`.
+- `BlinkTiming` requires at least one closing and one opening frame, with a non-negative hold.
+- `source_sha256` binds a profile to one model version and prevents automatic reuse elsewhere.
+- `EyeBoneBinding.max_angle_degrees` must be within `(0, 180]`; `forward` and `basis_xyzw` are
+  normalized on construction.
+
+**Publication check**: `plan()` re-reads the catalog fingerprint and bone bindings of the source
+PMX. A replaced model or changed catalog records `pmx_stale` and makes the plan unpublishable.
+Publication still uses `apply_vmd_edit(plan.require_edit_plan(), new_path)` and never overwrites
+the input file.
+
 #### `pypmxvmd.load_pmx(file_path, more_info=False, *, mode="strict", implementation="auto", strict_eof=None, track_spans=False)`
 
 `mode="strict"` returns a complete `PmxModel` and always requires exact EOF.
