@@ -8,7 +8,7 @@ Python MikuMikuDance File Parser Library
 
 [![Python Version](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue.svg)](https://www.python.org/downloads/)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.8.2-orange.svg)](https://github.com/271374667/pypmxvmd)
+[![Version](https://img.shields.io/badge/version-2.9.0-orange.svg)](https://github.com/271374667/pypmxvmd)
 
 PyPMXVMD is a Python library for parsing and modifying MikuMikuDance (MMD) files, supporting the following formats:
 
@@ -27,6 +27,8 @@ PyPMXVMD is a Python library for parsing and modifying MikuMikuDance (MMD) files
   bone-morph appends, bulk vertex-weight batches and `atomic_batch()`
 - Facial control: `MorphController` with eye, expression and mouth controllers, the built-in
   69-entry Tda V4X catalog, custom presets and cross-model pose resolution
+- Pose evaluation: `PmxSkeleton` snapshots with FK, append transforms, fixed-axis twist,
+  Bone/Group Morphs and constrained CCD IK, bound to VMD motion tracks and camera keys
 - Outfit observation and weight transfer, motion diagnostics and protected repair plans
 - Conversion between binary and text formats
 - Object-oriented API design, easy to use
@@ -120,6 +122,33 @@ apply_vmd_edit(plan.require_edit_plan(), "motion-face.vmd")
 keys. Models other than the built-in Tda V4X Ver1.00 profile require an explicit
 `MorphRigProfile` for the controls they expose; `plan()` reports capacity gaps instead of
 silently skipping them. See the API reference for the full method and field tables.
+
+### Pose Evaluation
+
+`PmxSkeleton` compiles an immutable snapshot of the PMX bones once, `VmdPoseBinding`
+maps motion tracks onto PMX indices once, and the evaluator then answers any frame in
+any order without touching the source files again:
+
+```python
+from pypmxvmd import (
+    PmxPoseEvaluator, PmxSkeleton, VmdCameraSampler, VmdPoseBinding,
+    load_pmx, load_vmd_document,
+)
+
+skeleton = PmxSkeleton.compile(load_pmx("model.pmx"))
+motion = load_vmd_document("motion.vmd")
+
+binding = VmdPoseBinding.bind(skeleton, motion)
+pose = PmxPoseEvaluator(skeleton).evaluate(binding.sample(12.5), bone_indices=(0, 4))
+
+root = pose.bone(0).model_transform       # rest offset + effective local transform
+camera = VmdCameraSampler(motion).sample(12.5)  # position, focus, fov, cut state
+```
+
+Results carry the effective local, model and optional scene transforms in native PMX
+coordinates with xyzw quaternions. `PmxPoseInput` also accepts hand-authored bone deltas,
+morph weights and IK switches, and `ik_results` reports convergence residuals and stop
+reasons for every chain. Physics results are inputs, never simulated by the library.
 
 ### Automatic Format Detection
 
@@ -354,6 +383,19 @@ class VpdPose:
 | `load(path)` | Auto-detect and load |
 | `save(data, path)` | Auto-detect and save |
 
+### Pose Evaluation and Camera
+
+| Class | Description |
+|------|------|
+| `PmxSkeleton.compile(model)` | Compile an immutable bone/morph snapshot with topology and dependency queries |
+| `VmdPoseBinding.bind(skeleton, document)` | Bind VMD bone, morph and IK tracks to PMX indices |
+| `VmdPoseBinding.sample(frame)` | Sample one frame into a `PmxPoseInput` |
+| `PmxPoseEvaluator(skeleton)` | Evaluate FK, append, fixed-axis, morphs and CCD IK |
+| `PmxPoseEvaluator.evaluate(pose, bone_indices=...)` | Return poses plus the dependency closure |
+| `PmxMorphDependencies(skeleton)` | Query Group paths, combined weights and overlaps |
+| `VmdCameraSampler(document)` | Sample camera position, focus, projection and cut state |
+| `PmxEyeAim(skeleton)` | Convert an evaluated pose and a target point into eye-bone rotation |
+
 ### Text Format Functions
 
 | Function | Description |
@@ -374,6 +416,7 @@ pypmxvmd/                     # Main package
   __init__.py                 # Public API (load/save helpers)
   common/                     # Core implementation
     io/                       # Binary/text IO (+ Cython accel)
+    kinematics/               # Pose evaluation, VMD binding and camera sampling
     models/                   # Data models (VMD/PMX/VPD)
     parsers/                  # Parsers (+ fast modules)
 docs/                         # Documentation
@@ -419,6 +462,17 @@ uv build
 ```
 
 ## Changelog
+
+### v2.9.0
+- Added `PmxSkeleton`, an immutable PMX bone and morph snapshot with topological order,
+  name lookup, IK lanes and per-index dependency closures
+- Added `PmxPoseEvaluator` for read-only pose evaluation: FK, append transforms,
+  fixed-axis twist, Bone/Group Morphs and constrained CCD IK with per-chain residuals
+- Added `VmdPoseBinding` to map VMD bone, morph and IK tracks onto PMX indices, with
+  explicit alias mappings plus diagnostics for duplicate names and encoding conflicts
+- Added `VmdCameraSampler` for camera position, focus, orientation, projection and cut state
+- Added `PmxEyeAim` and `PmxMorphDependencies` for gaze rotation and Group/Flip path queries
+- Added `bone_curve` to `VmdSampler` so bone sampling can follow left-key Bézier handles
 
 ### v2.8.2
 - `scripts/build_wheels.py` now builds each supported Python (3.11/3.12/3.13) with `uv build`

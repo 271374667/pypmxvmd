@@ -2,7 +2,7 @@
 
 PyPMXVMD is a Python library for parsing and modifying MikuMikuDance (MMD) files.
 
-**Version**: 2.8.2
+**Version**: 2.9.0
 **Python**: >= 3.11
 **Acceleration**: Optional Cython fast path for parsing and binary I/O with automatic fallback.
 
@@ -12,6 +12,12 @@ PyPMXVMD is a Python library for parsing and modifying MikuMikuDance (MMD) files
 
 - [Quick Start](#quick-start)
 - [Top-Level API](#top-level-api)
+  - [Binary Files](#binary-files)
+  - [VMD documents and editing](#vmd-documents-and-editing)
+  - [PMX pose evaluation and VMD binding](#pmx-pose-evaluation-and-vmd-binding)
+  - [VMD timeline and sampling](#vmd-timeline-and-sampling)
+  - [Expression profiles and facial control](#expression-profiles-and-facial-control)
+  - [Text Files](#text-files)
 - [Data Models](#data-models)
   - [VMD Models](#vmd-models)
   - [PMX Models](#pmx-models)
@@ -146,7 +152,7 @@ Morph segment.
 
 ### PMX pose evaluation and VMD binding
 
-The 2.8.2 development branch exposes read-only, index-based pose evaluation.
+Since 2.9.0 the library exposes read-only, index-based pose evaluation.
 Compile the skeleton and bind the motion once, then sample frames in any order.
 
 ```python
