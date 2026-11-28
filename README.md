@@ -6,7 +6,7 @@
 
 Python MikuMikuDance File Parser Library
 
-[![Python Version](https://img.shields.io/badge/python-3.11-blue.svg)](https://www.python.org/downloads/)
+[![Python Version](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue.svg)](https://www.python.org/downloads/)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/version-2.8.1-orange.svg)](https://github.com/271374667/pypmxvmd)
 
@@ -21,13 +21,20 @@ PyPMXVMD is a Python library for parsing and modifying MikuMikuDance (MMD) files
 - Complete PMX 2.0 reading and canonical writing through Spring 6DOF Joint
 - PMX 2.1 QDEF, Flip/Impulse Morph, all six Joint types, and full Soft Body records
 - Validating, atomic PMX 2.0/2.1 output with semantic round-trip coverage
+- Transactional VMD editing: track index/selection, time transform, remap and merge,
+  segmented sampling, local morph editing and atomic save-as
+- Transactional PMX extensions: bone, rigid body, joint, material, texture, IK target and
+  bone-morph appends, bulk vertex-weight batches and `atomic_batch()`
+- Facial control: `MorphController` with eye, expression and mouth controllers, the built-in
+  69-entry Tda V4X catalog, custom presets and cross-model pose resolution
+- Outfit observation and weight transfer, motion diagnostics and protected repair plans
 - Conversion between binary and text formats
 - Object-oriented API design, easy to use
 - Distributed type information via `py.typed`
 - Optional Cython acceleration for core parsing and binary I/O; PMX currently uses the canonical Cursor model for complete public results
 - PMX core parsing remains dependency-light; surface fitting is available with
   the optional `all` extra (`numpy` and `scipy`)
-- Uses Python 3.11 as the supported development and release baseline
+- Supports Python 3.11, 3.12 and 3.13; 3.11 remains the development baseline
 
 ## Installation
 
@@ -90,6 +97,29 @@ pypmxvmd.save_pmx(model, "canonical-model.pmx")
 pose = pypmxvmd.load_vpd("pose.vpd")
 print(f"Bone poses: {len(pose.bone_poses)}")
 ```
+
+### Facial Control
+
+`MorphController` binds one PMX model and queues gaze, eyelid, expression and mouth requests
+into a single reviewable plan:
+
+```python
+from pypmxvmd import BlinkTiming, MorphController, apply_vmd_edit, load_vmd_document
+
+face = MorphController.from_pmx("model.pmx")
+face.look_at((0.8, 0.1, -4.0), frame=30)
+face.blink(40, timing=BlinkTiming(2, 1, 3))
+face.set_expression("笑い", frame=45, strength=0.8)
+face.set_mouth_open(0.4, frame=46).close_mouth(frame=51)
+
+plan = face.plan(load_vmd_document("motion.vmd"))
+apply_vmd_edit(plan.require_edit_plan(), "motion-face.vmd")
+```
+
+`face.eyes`, `face.expressions` and `face.mouth` expose the per-part controllers for exact
+keys. Models other than the built-in Tda V4X Ver1.00 profile require an explicit
+`MorphRigProfile` for the controls they expose; `plan()` reports capacity gaps instead of
+silently skipping them. See the API reference for the full method and field tables.
 
 ### Automatic Format Detection
 
@@ -352,6 +382,8 @@ docs/                         # Documentation
 scripts/                      # Build helpers
   build_cython.py
   build_wheels.py
+  change_version.py
+  verify_wheel.py
 tests/                        # Tests + fixtures
 ```
 
@@ -387,6 +419,17 @@ uv build
 ```
 
 ## Changelog
+
+### v2.8.1
+- Added `MorphController` with eye, expression and mouth controllers, the built-in Tda V4X
+  69-entry catalog and cross-model expression resolution
+- Added general VMD editing: track index/selection, time transform, remap, merge and
+  segmented sampling
+- Extended PMX transactions to bone, rigid body, joint, material, texture, IK target and
+  bone-morph appends, plus bulk vertex-weight batches and `atomic_batch()`
+- Added outfit observation and weight transfer, motion diagnostics and protected repair plans
+- Added `scripts/change_version.py` and published Windows wheels for CPython 3.11, 3.12 and 3.13
+- Fixed setuptools writing `License-File` into `Metadata-Version: 2.2`, which blocked PyPI uploads
 
 ### v2.7.1
 - Updated core parsers and binary I/O with Cython fast paths
