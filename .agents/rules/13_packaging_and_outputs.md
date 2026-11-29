@@ -50,7 +50,7 @@ outputs/
 - **禁止直接在 `outputs/` 根下放任何文件**，一律进子文件夹，子文件夹名说明里面是什么
   （是软件输出就建"软件输出"子文件夹，以此类推）。
 - `dist/`、`build/` **不再作为正式输出写到项目根目录**；分发物放 `outputs/01_dist/`，
-  构建中间物放 `outputs/02_build/`。本地 wheel 脚本和 CI 已使用 `outputs/01_dist/`。
+  构建中间物放 `outputs/02_build/`。本地 wheel 脚本已使用 `outputs/01_dist/`。
 - `outputs/` 整体加入 `.gitignore`。
 - 与 `temp/` 的区别：删除 `outputs/` 里的产物需要重新构建或运行；`temp/` 里的消耗品可随时删除。
 
@@ -68,7 +68,7 @@ outputs/
 | 版本常量 | `__version__` 在 `pypmxvmd/__init__.py`；pyproject、uv.lock 与文档由 `scripts/change_version.py` 一次同步 | ✓ 单一入口，`--check` 可校验漂移 |
 | 版本可见性 | 库形态：`__version__` 已导出（`__all__` 含它），`common/pmx/outfit.py` 内部使用 | ✓ 满足 |
 | 打包脚本 | `scripts/build_wheels.py`（`uv build` 多版本）、`build_cython.py`、`verify_wheel.py` | ✓ 已脚本化，用户可自行运行 |
-| 分发输出 | 本地 wheel 脚本和 CI 使用 `outputs/01_dist/`；验证脚本接收输出目录参数 | ✓ 分发物统一进入 outputs |
+| 分发输出 | 本地 wheel 脚本使用 `outputs/01_dist/`；验证脚本接收输出目录参数 | ✓ 分发物统一进入 outputs |
 | 构建缓存 | setuptools/Cython 可生成工具中间文件；工具自管缓存按工具生命周期处理 | 保持被忽略，不纳入源码提交 |
 | `bin/` | 无独立二进制依赖（Cython 编译的 `.pyd` 在包内随 wheel 发布） | ✓ 不创建 |
 

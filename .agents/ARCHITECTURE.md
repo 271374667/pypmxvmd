@@ -1,6 +1,6 @@
 # PyPMXVMD · 架构总览
 
-> 类型: 活文档（原地更新，不编号、不归档）  |  最后更新: 2026-11-28
+> 类型: 活文档（原地更新，不编号、不归档）  |  最后更新: 2026-11-29
 > 基线 commit: `5e6d6af` 后的骨架求值验收节点  |  适用版本: `2.9.0` 开发分支
 > 维护: AI 在四个关键节点更新（见 `.agents/rules/15_architecture_doc.md` §4）
 
@@ -48,10 +48,10 @@
 | `pypmxvmd/common/pmx/motion_diagnostics.py` | PMX + VMD 的根链、IK、显示与名称映射只读诊断 | `diagnose_pmx_motion` | 结构化诊断报告 | models、parsers | motion_repair、顶层 API |
 | `pypmxvmd/common/pmx/motion_repair.py` | 诊断后的候选、编辑、选择和受保护 apply | `propose_*` / `select_*` / `apply_*` | 可审计修复协议 | diagnostics、transaction、writer、validator | 顶层 API |
 | `pypmxvmd/common/pmx/material_compatibility.py` | 检测并拆分超过游戏渲染器局部索引上限的 Material 批次 | `detect_material_vertex_limit_issues`、`repair_material_vertex_limits` | 不可变诊断与受保护新路径修复结果 | models、parser、writer | 顶层 API、Rebuilder |
-| `scripts/` | Cython、wheel、分发验证与版本号维护 | `build_cython.py`、`build_wheels.py`、`verify_wheel.py`、`change_version.py` | 可复现构建流程与单一版本入口 | uv/setuptools | 开发者、CI |
+| `scripts/` | Cython、wheel、分发验证与版本号维护 | `build_cython.py`、`build_wheels.py`、`verify_wheel.py`、`change_version.py` | 可复现构建流程与单一版本入口 | uv/setuptools | 开发者 |
 | `.agents/tools/` | 编号/引用校验与 todo 任务调度 | `newdoc.py`、`taskmgr.py` | 文档检查、单一激活任务索引 | Python 标准库 | 项目协作流程 |
 | `.githooks/` | Git 提交前代码检查 | `pre-commit` | 对暂存 `.py` 跑 ruff + ty（缺工具放行） | uv、ruff、ty | 本地 Git 配置 |
-| `outputs/` | 分发物、构建中间物与正式运行输出 | `01_dist/`、`02_build/`、`03_运行输出/` | 被忽略的工程产物 | 构建/运行工具 | 开发者、CI |
+| `outputs/` | 分发物、构建中间物与正式运行输出 | `01_dist/`、`02_build/`、`03_运行输出/` | 被忽略的工程产物 | 构建/运行工具 | 开发者 |
 | `tests/` | 合成契约、语料、parity、API、打包与性能验证 | `pytest` | 回归证据 | pypmxvmd、只读语料 | 开发流程 |
 
 ## 4. 交互关系
@@ -155,7 +155,7 @@
 | 测试语料治理 | `.agents/rules/11_test_data_governance.md` |
 | 打包与输出 | `.agents/rules/13_packaging_and_outputs.md` |
 | 文档编号与 todo 调度 | `.agents/tools/newdoc.py`、`.agents/tools/taskmgr.py`、`.agents/docs/todo/README.md` |
-| wheel 输出目录与 CI | `scripts/build_wheels.py`、`.github/workflows/ci.yml`、`outputs/01_dist/` |
+| wheel 输出目录 | `scripts/build_wheels.py`、`outputs/01_dist/` |
 | 三项目战略与边界 | `.agents/docs/knowledge/software/0004_三项目战略路线_以PyPMXVMD为主线.md` |
 | 当前阶段与下一步 | `.agents/docs/checkpoint/0001_当前进度与接手指南.md` |
 | 公开 API 实际收敛面 | `pypmxvmd/__init__.py`、`pypmxvmd/common/pmx/__init__.py` |
@@ -164,6 +164,7 @@
 
 | 日期 | commit | 改了什么 |
 | --- | --- | --- |
+| 2026-11-29 | `ac0f714` 后 | 移除 GitHub Actions CI 工作流；构建、测试与发布继续由本地脚本和人工流程执行 |
 | 2026-11-28 | `7d46fea` 后 | 公开文档补全骨架求值的依赖查询、Morph 路径与视线用法；README 与文档首页同步特性入口；AGENTS 增加能力索引与 2.9.0 交付状态 |
 | 2026-11-28 | `86db59c` 后 | 版本号提升到 2.9.0；公开文档补齐骨架求值章节、目录层级与 README 快速上手及变更日志 |
 | 2026-11-28 | `5e6d6af` 后 | 完成通用 PMX 骨架与 VMD 绑定的 Saba MCP 对照，记录镜头和原版 MMD 兼容边界 |
