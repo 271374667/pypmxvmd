@@ -11,7 +11,7 @@ from .pmx_skeleton import PmxBoneSnapshot, PmxIkLinkSnapshot
 
 _EPS = 1e-12
 _IDENTITY: Quaternion = (0.0, 0.0, 0.0, 1.0)
-_AXES: tuple[Vec3, ...] = ((1, 0, 0), (0, 1, 0), (0, 0, 1))
+_AXES: tuple[Vec3, ...] = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,7 +77,7 @@ class PmxIkSolver:
                 continue
             local = self._local_rotation(link.bone_index)
             bounded = Math.limit_angles(
-                local, link.limit_min, link.limit_max, (0, 0, 0)
+                local, link.limit_min, link.limit_max, (0.0, 0.0, 0.0)
             )
             angles[link.bone_index] = bounded
             self._apply_local(link.bone_index, local, Math.euler_xyz(bounded))
@@ -173,13 +173,15 @@ class PmxIkSolver:
         current = self._local_rotation(index)
         low, high = link.limit_min, link.limit_max
         if low is not None and high is not None:
-            movable = tuple(i for i in range(3) if high[i] - low[i] > _EPS)
-            if not movable:
+            m0 = high[0] - low[0] > _EPS
+            m1 = high[1] - low[1] > _EPS
+            m2 = high[2] - low[2] > _EPS
+            movable_count = m0 + m1 + m2
+            if movable_count == 0:
                 return
-            if len(movable) == 1:
-                angle = self._hinge(
-                    first, second, angles[index], movable[0], low, high, step
-                )
+            if movable_count == 1:
+                axis = 0 if m0 else (1 if m1 else 2)
+                angle = self._hinge(first, second, angles[index], axis, low, high, step)
                 angles[index] = angle
                 self._apply_local(index, current, Math.euler_xyz(angle))
                 return

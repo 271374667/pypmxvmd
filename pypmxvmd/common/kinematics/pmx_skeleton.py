@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Iterable, Mapping
 from dataclasses import astuple, dataclass, field
 from hashlib import sha256
@@ -131,6 +131,18 @@ class PmxDependencyReport:
     morph_indices: tuple[int, ...] = ()
 
 
+_DEPENDENCIES_CACHE_MAXSIZE = 128
+
+
+@dataclass(slots=True)
+class _DependencyCacheEntry:
+    """缓存单组请求索引对应的依赖报告、拓扑顺序与局部下游顺序。"""
+
+    report: PmxDependencyReport
+    order: tuple[int, ...]
+    dirty_orders: dict[int, tuple[int, ...]]
+
+
 @dataclass(frozen=True, slots=True)
 class PmxSkeleton:
     """提供 PMX 骨骼不可变快照、拓扑顺序和索引依赖查询。"""
@@ -152,6 +164,88 @@ class PmxSkeleton:
     )
     _ik_by_bone: tuple[tuple[int, ...], ...] = field(default=(), repr=False)
     _morph_by_bone: tuple[tuple[int, ...], ...] = field(default=(), repr=False)
+    _all_bone_indices: tuple[int, ...] = field(init=False, repr=False, compare=False)
+    _prerequisites_with_ik: tuple[tuple[int, ...], ...] = field(
+        init=False, repr=False, compare=False
+    )
+    _invalid_fixed_axis: frozenset[int] = field(init=False, repr=False, compare=False)
+    _unit_fixed_axis: Mapping[int, Vec3] = field(init=False, repr=False, compare=False)
+    _ik_static_supported: Mapping[int, bool] = field(
+        init=False, repr=False, compare=False
+    )
+    _ik_link_indices: Mapping[int, tuple[int, ...]] = field(
+        init=False, repr=False, compare=False
+    )
+    _descendants_cache: dict[int, Mapping[int, tuple[int, ...]]] = field(
+        init=False, repr=False, compare=False
+    )
+    _full_dep_entry: list[_DependencyCacheEntry] = field(
+        init=False, repr=False, compare=False
+    )
+    _dep_cache: OrderedDict[tuple[int, ...], _DependencyCacheEntry] = field(
+        init=False, repr=False, compare=False
+    )
+
+    def __post_init__(self) -> None:
+        """预计算静态依赖边、固定轴单位向量、IK 静态支持条件与缓存容器。"""
+        bone_count = len(self.bones)
+        object.__setattr__(self, "_all_bone_indices", tuple(range(bone_count)))
+        combined: list[tuple[int, ...]] = []
+        invalid_fixed: set[int] = set()
+        unit_fixed: dict[int, Vec3] = {}
+        for index, bone in enumerate(self.bones):
+            parents = self._prerequisites[index]
+            ik_by = self._ik_by_bone[index] if index < len(self._ik_by_bone) else ()
+            ik_inputs = (
+                ()
+                if bone.ik_target_index is None
+                else (
+                    bone.ik_target_index,
+                    *(link.bone_index for link in bone.ik_links),
+                )
+            )
+            combined.append((*parents, *ik_by, *ik_inputs))
+            if bone.fixed_axis is not None:
+                if hypot(*bone.fixed_axis) <= 1e-12:
+                    invalid_fixed.add(index)
+                else:
+                    unit_fixed[index] = Math.unit_vector(bone.fixed_axis)
+        object.__setattr__(self, "_prerequisites_with_ik", tuple(combined))
+        object.__setattr__(self, "_invalid_fixed_axis", frozenset(invalid_fixed))
+        object.__setattr__(self, "_unit_fixed_axis", MappingProxyType(unit_fixed))
+
+        ik_static: dict[int, bool] = {}
+        ik_links_map: dict[int, tuple[int, ...]] = {}
+        for controller in self.ik_order:
+            chain = self.bones[controller]
+            target = chain.ik_target_index
+            if target is None:
+                continue
+            ik_links_map[controller] = tuple(link.bone_index for link in chain.ik_links)
+            affected = self._ik_affected.get(controller, ())
+            ancestors: set[int] = set()
+            parent = self.bones[target].parent_index
+            while parent >= 0:
+                ancestors.add(parent)
+                parent = self.bones[parent].parent_index
+            ik_static[controller] = (
+                bool(chain.ik_links)
+                and controller not in affected
+                and all(
+                    link.bone_index in ancestors
+                    and self.bones[link.bone_index].external_parent_index is None
+                    and (
+                        link.limit_min is None
+                        or self.bones[link.bone_index].fixed_axis is None
+                    )
+                    for link in chain.ik_links
+                )
+            )
+        object.__setattr__(self, "_ik_static_supported", MappingProxyType(ik_static))
+        object.__setattr__(self, "_ik_link_indices", MappingProxyType(ik_links_map))
+        object.__setattr__(self, "_descendants_cache", {})
+        object.__setattr__(self, "_full_dep_entry", [])
+        object.__setattr__(self, "_dep_cache", OrderedDict())
 
     @classmethod
     def compile(cls, model: PmxModel) -> Self:
@@ -514,29 +608,68 @@ class PmxSkeleton:
             PmxKinematicsError: 任一输入索引无效。
         """
         requested = tuple(dict.fromkeys(bone_indices))
+        bone_count = len(self.bones)
         for index in requested:
-            if type(index) is not int or not 0 <= index < len(self.bones):
+            if type(index) is not int or not 0 <= index < bone_count:
                 raise PmxKinematicsError(f"骨骼索引无效: {index!r}")
+        return self._dependencies_entry(requested).report
+
+    def _dependencies_entry(
+        self, requested: tuple[int, ...] | None
+    ) -> _DependencyCacheEntry:
+        """按请求索引元组查表或计算并缓存依赖报告与拓扑顺序。"""
+        is_full = requested is None or requested == self._all_bone_indices
+        if is_full:
+            if self._full_dep_entry:
+                return self._full_dep_entry[0]
+            target_requested = self._all_bone_indices
+        else:
+            assert requested is not None
+            cached = self._dep_cache.get(requested)
+            if cached is not None:
+                self._dep_cache.move_to_end(requested)
+                return cached
+            target_requested = requested
+
         # IK 的控制点、末端和链接独立于 FK 拓扑。
-        required_paths = self._walk(requested, self._prerequisites, with_ik=True)
-        affected_paths = self._walk(requested, self._dependents)
-        return PmxDependencyReport(
-            requested,
-            tuple(sorted(required_paths)),
-            tuple(sorted(affected_paths)),
-            MappingProxyType(required_paths),
-            MappingProxyType(affected_paths),
-            tuple(index for index in self.ik_order if index in required_paths),
+        required_paths = self._walk_edges(target_requested, self._prerequisites_with_ik)
+        affected_paths = self._walk_edges(target_requested, self._dependents)
+        morph_by_bone = self._morph_by_bone
+        morphs = (
             tuple(
                 sorted(
                     {
                         morph
                         for index in required_paths
-                        for morph in self._morph_by_bone[index]
+                        for morph in morph_by_bone[index]
                     }
                 )
-            ),
+            )
+            if morph_by_bone
+            else ()
         )
+        report = PmxDependencyReport(
+            target_requested,
+            tuple(sorted(required_paths)),
+            tuple(sorted(affected_paths)),
+            MappingProxyType(required_paths),
+            MappingProxyType(affected_paths),
+            tuple(index for index in self.ik_order if index in required_paths),
+            morphs,
+        )
+        order = (
+            self.topological_order
+            if is_full
+            else tuple(i for i in self.topological_order if i in required_paths)
+        )
+        entry = _DependencyCacheEntry(report, order, {})
+        if is_full:
+            self._full_dep_entry.append(entry)
+        else:
+            self._dep_cache[target_requested] = entry
+            if len(self._dep_cache) > _DEPENDENCIES_CACHE_MAXSIZE:
+                self._dep_cache.popitem(last=False)
+        return entry
 
     def ik_affected(self, controller: int) -> tuple[int, ...]:
         """返回控制骨的链接及父级和付与关系的下游索引。"""
@@ -545,7 +678,11 @@ class PmxSkeleton:
     def descendants(self, index: int) -> Mapping[int, tuple[int, ...]]:
         """查询包括自身在内的父级及付与下游路径。"""
         self.bone(index)
-        return MappingProxyType(self._walk_edges((index,), self._dependents))
+        cached = self._descendants_cache.get(index)
+        if cached is None:
+            cached = MappingProxyType(self._walk_edges((index,), self._dependents))
+            self._descendants_cache[index] = cached
+        return cached
 
     @staticmethod
     def _morph_affects(
@@ -636,19 +773,7 @@ class PmxSkeleton:
     ) -> dict[int, tuple[int, ...]]:
         if not with_ik:
             return self._walk_edges(starts, edges)
-        combined: list[tuple[int, ...]] = []
-        for index, parents in enumerate(edges):
-            bone = self.bones[index]
-            ik_inputs = (
-                ()
-                if bone.ik_target_index is None
-                else (
-                    bone.ik_target_index,
-                    *(link.bone_index for link in bone.ik_links),
-                )
-            )
-            combined.append((*parents, *self._ik_by_bone[index], *ik_inputs))
-        return self._walk_edges(starts, tuple(combined))
+        return self._walk_edges(starts, self._prerequisites_with_ik)
 
     @staticmethod
     def _walk_edges(

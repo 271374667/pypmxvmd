@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
-from math import hypot, isfinite
+from math import isfinite
 from types import MappingProxyType
 from typing import Literal, Protocol
 
@@ -19,6 +19,7 @@ from .pmx_skeleton import (
     PmxDependencyReport,
     PmxKinematicsError,
     PmxSkeleton,
+    _DependencyCacheEntry,
 )
 
 try:
@@ -200,12 +201,17 @@ class PmxPoseResult:
             raise KeyError(f"骨骼 {index} 不在本次姿态结果中") from exc
 
 
+_IDENTITY_TRANSFORM = PmxTransform()
+_DEFAULT_OPTIONS = PmxPoseOptions()
+
+
 class PmxPoseEvaluator:
     """使用编译骨架和单帧输入求值 FK、变形和受限 IK。"""
 
     def __init__(self, skeleton: PmxSkeleton) -> None:
         """创建绑定到不可变骨架快照的可复用求值器。"""
         self._skeleton = skeleton
+        self._morph_graph = PmxMorphDependencies(skeleton)
 
     def evaluate(
         self,
@@ -230,16 +236,22 @@ class PmxPoseEvaluator:
         if pose.skeleton_fingerprint not in (None, self._skeleton.fingerprint):
             raise PmxKinematicsError("姿态输入绑定到不同的 PMX 骨架快照")
         self._validate_pose_indices(pose)
-        settings = options or PmxPoseOptions()
-        requested = (
-            tuple(range(len(self._skeleton.bones)))
-            if bone_indices is None
-            else tuple(dict.fromkeys(bone_indices))
-        )
-        dependencies = self._skeleton.dependencies(requested)
-        for index in settings.physics_transforms:
-            self._skeleton.bone(index)
-        frame = _PoseFrame(self._skeleton, pose, settings, dependencies)
+        settings = _DEFAULT_OPTIONS if options is None else options
+        if bone_indices is None:
+            dep_entry = self._skeleton._dependencies_entry(None)
+            requested = self._skeleton._all_bone_indices
+        else:
+            requested = tuple(dict.fromkeys(bone_indices))
+            bone_count = len(self._skeleton.bones)
+            for index in requested:
+                if type(index) is not int or not 0 <= index < bone_count:
+                    raise PmxKinematicsError(f"骨骼索引无效: {index!r}")
+            dep_entry = self._skeleton._dependencies_entry(requested)
+        dependencies = dep_entry.report
+        if settings.physics_transforms:
+            for index in settings.physics_transforms:
+                self._skeleton.bone(index)
+        frame = _PoseFrame(self._skeleton, pose, settings, dep_entry, self._morph_graph)
         ik_results = frame.compute()
         return PmxPoseResult(
             self._skeleton.fingerprint,
@@ -251,20 +263,23 @@ class PmxPoseEvaluator:
         )
 
     def _validate_pose_indices(self, pose: PmxPoseInput) -> None:
-        for label, indices in (
-            ("Bone", pose.bone_deltas),
-            ("IK", pose.ik_enabled),
-        ):
-            limit = len(self._skeleton.bones)
-            for index in indices:
-                if index >= limit:
-                    raise PmxKinematicsError(f"{label} 姿态索引超出骨架: {index}")
-        for index in pose.morph_weights:
-            if index >= len(self._skeleton.morphs):
-                raise PmxKinematicsError(f"Morph 姿态索引超出骨架: {index}")
-        for index in pose.ik_enabled:
-            if self._skeleton.bones[index].ik_target_index is None:
-                raise PmxKinematicsError(f"IK 姿态索引不是控制骨: {index}")
+        bone_limit = len(self._skeleton.bones)
+        if pose.bone_deltas:
+            for index in pose.bone_deltas:
+                if index >= bone_limit:
+                    raise PmxKinematicsError(f"Bone 姿态索引超出骨架: {index}")
+        if pose.ik_enabled:
+            bones = self._skeleton.bones
+            for index in pose.ik_enabled:
+                if index >= bone_limit:
+                    raise PmxKinematicsError(f"IK 姿态索引超出骨架: {index}")
+                if bones[index].ik_target_index is None:
+                    raise PmxKinematicsError(f"IK 姿态索引不是控制骨: {index}")
+        if pose.morph_weights:
+            morph_limit = len(self._skeleton.morphs)
+            for index in pose.morph_weights:
+                if index >= morph_limit:
+                    raise PmxKinematicsError(f"Morph 姿态索引超出骨架: {index}")
 
 
 class _IkSolver(Protocol):
@@ -287,20 +302,21 @@ class _PoseFrame:
         skeleton: PmxSkeleton,
         pose: PmxPoseInput,
         options: PmxPoseOptions,
-        dependencies: PmxDependencyReport,
+        dep_entry: _DependencyCacheEntry,
+        morph_graph: PmxMorphDependencies,
     ) -> None:
         self.skeleton = skeleton
         self.pose = pose
         self.options = options
-        self.dependencies = dependencies
-        required = set(dependencies.required)
-        self.order = tuple(i for i in skeleton.topological_order if i in required)
+        self.dependencies = dep_entry.report
+        self.order = dep_entry.order
+        self._morph_graph = morph_graph
         self.bones: dict[int, PmxBonePose] = {}
         self.local_ik: dict[int, Quaternion] = {}
         self._diagnostics: dict[int, list[PmxPoseDiagnostic]] = {}
         self._base = dict(pose.bone_deltas)
-        self._dirty: dict[int, tuple[int, ...]] = {}
-        self._identity = PmxTransform()
+        self._dirty = dep_entry.dirty_orders
+        self._identity = _IDENTITY_TRANSFORM
         self._after_physics = False
         self._solver: _IkSolver | None = None
         self._python_solver: PmxIkSolver | None = None
@@ -308,16 +324,14 @@ class _PoseFrame:
         for issue in pose.binding_diagnostics:
             self._diagnostics.setdefault(issue.bone_path[0], []).append(issue)
 
-    def compute(self) -> tuple[PmxIkResult, ...]:
-        """执行 Morph、变形、物理前后的 IK 与外部姿态组合。"""
-        self._apply_morphs()
-        for index in self.order:
-            self._compute_bone(index)
+    def _ensure_solver(self) -> _IkSolver:
+        if self._solver is not None:
+            return self._solver
         self._python_solver = PmxIkSolver(
             self.local_ik,
             self._position,
             self._local_rotation,
-            lambda index: self._parent(self.skeleton.bones[index]).rotation,
+            self._parent_rotation,
             self._update,
         )
         self._solver = self._python_solver
@@ -327,30 +341,45 @@ class _PoseFrame:
                     self.local_ik,
                     self._position,
                     self._local_rotation,
-                    lambda index: self._parent(self.skeleton.bones[index]).rotation,
+                    self._parent_rotation,
                     self._update,
                 )
                 self._cython_active = True
             except Exception:
                 self._solver = self._python_solver
+        return self._solver
+
+    def _parent_rotation(self, index: int) -> Quaternion:
+        return self._parent(self.skeleton.bones[index]).rotation
+
+    def compute(self) -> tuple[PmxIkResult, ...]:
+        """执行 Morph、变形、物理前后的 IK 与外部姿态组合。"""
+        self._apply_morphs()
+        for index in self.order:
+            self._compute_bone(index)
+        controllers = self.dependencies.ik_controllers
+        bones = self.skeleton.bones
         results = [
             self._solve(index)
-            for index in self.dependencies.ik_controllers
-            if not self.skeleton.bones[index].deform_after_physics
+            for index in controllers
+            if not bones[index].deform_after_physics
         ]
         self._after_physics = self.options.phase == "after_physics"
         if self._after_physics:
             for index in self.order:
                 self._compute_bone(index)
-        results.extend(
-            self._solve(index)
-            for index in self.dependencies.ik_controllers
-            if self.skeleton.bones[index].deform_after_physics
-        )
+        if controllers:
+            results.extend(
+                self._solve(index)
+                for index in controllers
+                if bones[index].deform_after_physics
+            )
         return tuple(results)
 
     def _apply_morphs(self) -> None:
-        graph = PmxMorphDependencies(self.skeleton)
+        if not self.pose.morph_weights:
+            return
+        graph = self._morph_graph
         weights: dict[int, float] = {}
         relevant = frozenset(self.dependencies.morph_indices)
         for source, weight in sorted(self.pose.morph_weights.items()):
@@ -395,15 +424,22 @@ class _PoseFrame:
     def _compute_bone(self, index: int) -> None:
         bone = self.skeleton.bones[index]
         delta = self.pose.bone_deltas.get(index, self._identity)
-        diagnostics = list(self._diagnostics.get(index, ()))
+        raw_diag = self._diagnostics.get(index)
+        diagnostics: list[PmxPoseDiagnostic] | None = (
+            list(raw_diag) if raw_diag else None
+        )
         external = None
         if bone.external_parent_index is not None:
             external = self.options.external_parents.get(bone.external_parent_index)
             if external is None:
+                if diagnostics is None:
+                    diagnostics = []
                 diagnostics.append(
                     PmxPoseDiagnostic("external_parent_transform_required", (index,))
                 )
         if bone.deform_after_physics and not self._after_physics:
+            if diagnostics is None:
+                diagnostics = []
             diagnostics.append(
                 PmxPoseDiagnostic("after_physics_bone_deferred", (index,))
             )
@@ -415,16 +451,38 @@ class _PoseFrame:
             and index in self.skeleton.physics_bones
             and physics is None
         ):
+            if diagnostics is None:
+                diagnostics = []
             diagnostics.append(
                 PmxPoseDiagnostic("physics_transform_required", (index,))
             )
-        for dependency in dict.fromkeys((bone.parent_index, bone.inherit_parent_index)):
-            if dependency is not None and dependency >= 0:
+        parent_index = bone.parent_index
+        inherit_index = bone.inherit_parent_index
+        if parent_index >= 0:
+            parent_diag = self.bones[parent_index].diagnostics
+            if parent_diag:
+                if diagnostics is None:
+                    diagnostics = []
                 diagnostics.extend(
                     replace(issue, bone_path=(*issue.bone_path, index))
-                    for issue in self.bones[dependency].diagnostics
+                    for issue in parent_diag
                 )
-        if bone.fixed_axis is not None and hypot(*bone.fixed_axis) <= 1e-12:
+        if (
+            inherit_index is not None
+            and inherit_index >= 0
+            and inherit_index != parent_index
+        ):
+            inherit_diag = self.bones[inherit_index].diagnostics
+            if inherit_diag:
+                if diagnostics is None:
+                    diagnostics = []
+                diagnostics.extend(
+                    replace(issue, bone_path=(*issue.bone_path, index))
+                    for issue in inherit_diag
+                )
+        if index in self.skeleton._invalid_fixed_axis:
+            if diagnostics is None:
+                diagnostics = []
             diagnostics.append(PmxPoseDiagnostic("invalid_fixed_axis", (index,)))
         if diagnostics:
             self.bones[index] = PmxBonePose(
@@ -457,12 +515,14 @@ class _PoseFrame:
                 else Math.multiply(ik_rotation, base.rotation)
             )
         )
-        if bone.inherit_parent_index is not None:
+        if inherit_index is not None:
             inherited_translation, inherited_rotation = self._append(bone, parent)
             translation = Math.add(translation, inherited_translation)
             rotation = Math.multiply(rotation, inherited_rotation)
         if bone.fixed_axis is not None:
-            rotation = Math.fixed_axis(rotation, bone.fixed_axis)
+            rotation = Math.fixed_axis_unit(
+                rotation, self.skeleton._unit_fixed_axis[index]
+            )
         local = PmxTransform._from_trusted(translation, rotation)
         model = self._compose(parent, local) if physics is None else physics
         if physics is not None:
@@ -534,8 +594,7 @@ class _PoseFrame:
         ):
             reason = "unavailable_dependencies"
         else:
-            solver = self._solver
-            assert solver is not None
+            solver = self._ensure_solver()
             if not self._cython_active:
                 return solver.solve(chain, affected, source, self.options.ik_tolerance)
             rotation_indices = tuple(link.bone_index for link in chain.ik_links)
@@ -575,27 +634,14 @@ class _PoseFrame:
     def _supported(
         self, chain: PmxBoneSnapshot, target: int, affected: tuple[int, ...]
     ) -> bool:
-        ancestors: set[int] = set()
-        parent = self.skeleton.bones[target].parent_index
-        while parent >= 0:
-            ancestors.add(parent)
-            parent = self.skeleton.bones[parent].parent_index
-        return (
-            bool(chain.ik_links)
-            and chain.index not in affected
-            and all(
-                link.bone_index in ancestors
-                and self.skeleton.bones[link.bone_index].external_parent_index is None
-                and (
-                    not self._after_physics
-                    or link.bone_index not in self.options.physics_transforms
-                )
-                and (
-                    link.limit_min is None
-                    or self.skeleton.bones[link.bone_index].fixed_axis is None
-                )
-                for link in chain.ik_links
-            )
+        if not self.skeleton._ik_static_supported.get(chain.index, False):
+            return False
+        if not self._after_physics or not self.options.physics_transforms:
+            return True
+        physics = self.options.physics_transforms
+        return all(
+            bone_index not in physics
+            for bone_index in self.skeleton._ik_link_indices[chain.index]
         )
 
     def _mark(

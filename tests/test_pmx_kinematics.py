@@ -593,3 +593,28 @@ def test_external_and_physics_inputs_propagate_only_to_dependents() -> None:
     tip = supplied.bone(2).model_transform
     assert tip is not None
     assert tip.translation == (6, 3, 0)
+
+
+def test_skeleton_dependency_and_descendant_caches_enforce_bounds_and_validation() -> (
+    None
+):
+    """验证依赖缓存具备容量上限且不会绕过布尔或越界校验。"""
+    model = _model(
+        *(PmxBone(f"b{i}", parent_index=i - 1 if i > 0 else -1) for i in range(140))
+    )
+    skeleton = PmxSkeleton.compile(model)
+    first = skeleton.dependencies([1])
+    second = skeleton.dependencies([1])
+    assert first is second
+    with pytest.raises(PmxKinematicsError):
+        skeleton.dependencies([True])  # type: ignore[list-item]
+    with pytest.raises(PmxKinematicsError):
+        skeleton.dependencies([-1])
+
+    desc_first = skeleton.descendants(0)
+    desc_second = skeleton.descendants(0)
+    assert desc_first is desc_second
+
+    for index in range(140):
+        skeleton.dependencies([index])
+    assert len(skeleton._dep_cache) <= 128

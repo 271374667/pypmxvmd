@@ -85,10 +85,10 @@ class PmxKinematicsMath:
         sine = sin(half)
         return x * sine, y * sine, z * sine, cos(half)
 
-    @classmethod
-    def fixed_axis(cls, rotation: Quaternion, axis: Vec3) -> Quaternion:
-        """取四元数绕指定固定轴的扭转分量。"""
-        dx, dy, dz = cls.unit_vector(axis)
+    @staticmethod
+    def fixed_axis_unit(rotation: Quaternion, unit_axis: Vec3) -> Quaternion:
+        """取四元数绕已单位化固定轴的扭转分量。"""
+        dx, dy, dz = unit_axis
         projection = rotation[0] * dx + rotation[1] * dy + rotation[2] * dz
         w = rotation[3]
         length = hypot(projection, w)
@@ -96,6 +96,11 @@ class PmxKinematicsMath:
             return 0.0, 0.0, 0.0, 1.0
         scale = projection / length
         return dx * scale, dy * scale, dz * scale, w / length
+
+    @classmethod
+    def fixed_axis(cls, rotation: Quaternion, axis: Vec3) -> Quaternion:
+        """取四元数绕指定固定轴的扭转分量。"""
+        return cls.fixed_axis_unit(rotation, cls.unit_vector(axis))
 
     @staticmethod
     def euler_xyz(angles: Vec3) -> Quaternion:

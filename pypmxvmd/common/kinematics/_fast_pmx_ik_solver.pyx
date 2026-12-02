@@ -212,12 +212,16 @@ class _FastPmxIkSolver(PmxIkSolver):
         low = link.limit_min
         high = link.limit_max
         if low is not None and high is not None:
-            movable = tuple(i for i in range(3) if high[i] - low[i] > _EPS)
-            if not movable:
+            m0 = high[0] - low[0] > _EPS
+            m1 = high[1] - low[1] > _EPS
+            m2 = high[2] - low[2] > _EPS
+            movable_count = m0 + m1 + m2
+            if movable_count == 0:
                 return
-            if len(movable) == 1:
+            if movable_count == 1:
+                axis = 0 if m0 else (1 if m1 else 2)
                 angle = self._hinge(
-                    first, second, angles[index], movable[0], low, high, step
+                    first, second, angles[index], axis, low, high, step
                 )
                 angles[index] = angle
                 self._apply_local(index, current, Math.euler_xyz(angle))
