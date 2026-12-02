@@ -54,6 +54,14 @@ class PmxTransform:
         )
         object.__setattr__(self, "rotation", normalized)
 
+    @classmethod
+    def _from_trusted(cls, translation: Vec3, rotation: Quaternion) -> PmxTransform:
+        """内部免校验构造通道,仅接受已验证的 float 平移与单位四元数。"""
+        instance = object.__new__(cls)
+        object.__setattr__(instance, "translation", translation)
+        object.__setattr__(instance, "rotation", rotation)
+        return instance
+
 
 @dataclass(frozen=True, slots=True)
 class PmxPoseInput:
@@ -376,11 +384,11 @@ class _PoseFrame:
                 current = self._base.get(item.target_index, self._identity)
                 assert item.translation is not None
                 assert item.rotation is not None
-                self._base[item.target_index] = PmxTransform(
+                self._base[item.target_index] = PmxTransform._from_trusted(
                     Math.add(current.translation, Math.scale(item.translation, weight)),
                     Math.multiply(
                         current.rotation,
-                        VmdRotation.slerp(_IDENTITY, item.rotation, weight),
+                        Math.slerp_identity(item.rotation, weight),
                     ),
                 )
 
@@ -434,19 +442,32 @@ class _PoseFrame:
         if external is not None:
             parent = self._compose(external, parent)
         base = self._base.get(index, self._identity)
-        translation = Math.add(bone.rest_offset, base.translation)
-        rotation = Math.multiply(self.local_ik.get(index, _IDENTITY), base.rotation)
+        translation = (
+            bone.rest_offset
+            if base is self._identity
+            else Math.add(bone.rest_offset, base.translation)
+        )
+        ik_rotation = self.local_ik.get(index)
+        rotation = (
+            base.rotation
+            if ik_rotation is None
+            else (
+                ik_rotation
+                if base is self._identity
+                else Math.multiply(ik_rotation, base.rotation)
+            )
+        )
         if bone.inherit_parent_index is not None:
             inherited_translation, inherited_rotation = self._append(bone, parent)
             translation = Math.add(translation, inherited_translation)
             rotation = Math.multiply(rotation, inherited_rotation)
         if bone.fixed_axis is not None:
             rotation = Math.fixed_axis(rotation, bone.fixed_axis)
-        local = PmxTransform(translation, rotation)
+        local = PmxTransform._from_trusted(translation, rotation)
         model = self._compose(parent, local) if physics is None else physics
         if physics is not None:
-            inverse = VmdRotation.conjugate(parent.rotation)
-            local = PmxTransform(
+            inverse = Math.conjugate(parent.rotation)
+            local = PmxTransform._from_trusted(
                 Math.rotate(
                     inverse, Math.subtract(model.translation, parent.translation)
                 ),
@@ -478,7 +499,7 @@ class _PoseFrame:
         else:
             transform = grant.model_transform
             assert transform is not None
-            inverse = VmdRotation.conjugate(parent.rotation)
+            inverse = Math.conjugate(parent.rotation)
             rest = self.skeleton.bones[source].position
             displacement = Math.rotate(
                 inverse, Math.subtract(transform.translation, rest)
@@ -489,9 +510,7 @@ class _PoseFrame:
         ratio = bone.inherit_ratio or 0.0
         return (
             Math.scale(displacement, ratio) if bone.inherit_trans else (0.0, 0.0, 0.0),
-            VmdRotation.slerp(_IDENTITY, rotation, ratio)
-            if bone.inherit_rot
-            else _IDENTITY,
+            Math.slerp_identity(rotation, ratio) if bone.inherit_rot else _IDENTITY,
         )
 
     def _solve(self, index: int) -> PmxIkResult:
@@ -619,8 +638,7 @@ class _PoseFrame:
 
     @staticmethod
     def _compose(parent: PmxTransform, local: PmxTransform) -> PmxTransform:
-        return PmxTransform(
-            *Math.compose(
-                parent.translation, parent.rotation, local.translation, local.rotation
-            )
+        translation, rotation = Math.compose(
+            parent.translation, parent.rotation, local.translation, local.rotation
         )
+        return PmxTransform._from_trusted(translation, rotation)

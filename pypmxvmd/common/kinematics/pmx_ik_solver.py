@@ -6,7 +6,6 @@ from math import acos, atan2, hypot, pi
 from typing import Literal
 
 from ..vmd.vmd_frame_codec import Quaternion, Vec3
-from ..vmd.vmd_rotation import VmdRotation
 from .pmx_kinematics_math import PmxKinematicsMath as Math
 from .pmx_skeleton import PmxBoneSnapshot, PmxIkLinkSnapshot
 
@@ -148,7 +147,7 @@ class PmxIkSolver:
     def _apply_local(
         self, index: int, current: Quaternion, desired: Quaternion
     ) -> None:
-        increment = Math.multiply(desired, VmdRotation.conjugate(current))
+        increment = Math.multiply(desired, Math.conjugate(current))
         self._rotations[index] = Math.multiply(
             increment, self._rotations.get(index, _IDENTITY)
         )
@@ -166,7 +165,7 @@ class PmxIkSolver:
             return
         index = link.bone_index
         pivot = self._position(index)
-        inverse = VmdRotation.conjugate(self._parent_rotation(index))
+        inverse = Math.conjugate(self._parent_rotation(index))
         first = Math.rotate(inverse, Math.subtract(self._position(target), pivot))
         second = Math.rotate(inverse, Math.subtract(self._position(controller), pivot))
         if min(hypot(*first), hypot(*second)) <= _EPS:
@@ -184,13 +183,13 @@ class PmxIkSolver:
                 angles[index] = angle
                 self._apply_local(index, current, Math.euler_xyz(angle))
                 return
-        rotation = VmdRotation.between(first, second)
+        rotation = Math.between(first, second)
         angle_size = 2 * acos(min(abs(rotation[3]), 1.0))
         if angle_size <= _EPS:
             return
         fraction = min(1.0, step / angle_size)
         for _ in range(16):
-            delta = VmdRotation.slerp(_IDENTITY, rotation, fraction)
+            delta = Math.slerp_identity(rotation, fraction)
             desired = Math.multiply(delta, current)
             if low is not None and high is not None:
                 bounded = Math.limit_angles(desired, low, high, angles[index])
@@ -219,7 +218,7 @@ class PmxIkSolver:
             current = self._local_rotation(index)
             direction = Math.subtract(self._position(target), self._position(index))
             direction = Math.rotate(
-                VmdRotation.conjugate(self._parent_rotation(index)), direction
+                Math.conjugate(self._parent_rotation(index)), direction
             )
             for axis in sorted(_AXES, key=lambda axis: abs(Math.dot(axis, direction))):
                 for sign in (1, -1):
