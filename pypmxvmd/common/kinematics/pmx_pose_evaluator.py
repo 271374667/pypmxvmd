@@ -6,7 +6,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from math import isfinite
 from types import MappingProxyType
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 from ..pmx.types import MorphType
 from ..vmd.vmd_frame_codec import Quaternion, Vec3
@@ -22,10 +22,38 @@ from .pmx_skeleton import (
     _DependencyCacheEntry,
 )
 
+if TYPE_CHECKING:
+    from ._fast_pmx_ik_solver import (
+        PmxIkSolver as _FastPmxIkSolverType,
+    )
+    from ._fast_pmx_ik_solver import (
+        _NativeIkWorkspace as _FastNativeIkWorkspaceType,
+    )
+    from ._fast_pmx_ik_solver import (
+        _NativeSkeletonPlan as _FastNativeSkeletonPlanType,
+    )
+
+_CythonPmxIkSolver: type[_FastPmxIkSolverType] | None
+_NativeIkWorkspace: type[_FastNativeIkWorkspaceType] | None
+_NativeSkeletonPlan: type[_FastNativeSkeletonPlanType] | None
 try:
-    from ._fast_pmx_ik_solver import PmxIkSolver as _CythonPmxIkSolver
+    from ._fast_pmx_ik_solver import (
+        PmxIkSolver as _FastPmxIkSolver,
+    )
+    from ._fast_pmx_ik_solver import (
+        _NativeIkWorkspace as _FastNativeIkWorkspace,
+    )
+    from ._fast_pmx_ik_solver import (
+        _NativeSkeletonPlan as _FastNativeSkeletonPlan,
+    )
+
+    _CythonPmxIkSolver = _FastPmxIkSolver
+    _NativeIkWorkspace = _FastNativeIkWorkspace
+    _NativeSkeletonPlan = _FastNativeSkeletonPlan
 except Exception:
     _CythonPmxIkSolver = None
+    _NativeIkWorkspace = None
+    _NativeSkeletonPlan = None
 
 _BUILTIN_CYTHON_SOLVER = _CythonPmxIkSolver
 _ZERO_VEC: Vec3 = (0.0, 0.0, 0.0)
@@ -214,6 +242,32 @@ class PmxPoseEvaluator:
         """创建绑定到不可变骨架快照的可复用求值器。"""
         self._skeleton = skeleton
         self._morph_graph = PmxMorphDependencies(skeleton)
+        self._native_workspace: _FastNativeIkWorkspaceType | None = None
+
+    def _get_native_workspace(self) -> _FastNativeIkWorkspaceType | None:
+        """在未替换内置 Cython 求解器时返回可复用的原生 IK 工作缓冲。"""
+        if (
+            _BUILTIN_CYTHON_SOLVER is None
+            or _CythonPmxIkSolver is not _BUILTIN_CYTHON_SOLVER
+            or _NativeSkeletonPlan is None
+            or _NativeIkWorkspace is None
+            or not self._skeleton.ik_order
+        ):
+            return None
+        if self._native_workspace is not None:
+            return self._native_workspace
+        try:
+            plan_cache = self._skeleton._native_ik_plan
+            if plan_cache:
+                plan = plan_cache[0]
+            else:
+                plan = _NativeSkeletonPlan(self._skeleton)
+                plan_cache.append(plan)
+            assert isinstance(plan, _NativeSkeletonPlan)
+            self._native_workspace = _NativeIkWorkspace(plan)
+        except Exception:
+            return None
+        return self._native_workspace
 
     def evaluate(
         self,
@@ -253,7 +307,14 @@ class PmxPoseEvaluator:
         if settings.physics_transforms:
             for index in settings.physics_transforms:
                 self._skeleton.bone(index)
-        frame = _PoseFrame(self._skeleton, pose, settings, dep_entry, self._morph_graph)
+        frame = _PoseFrame(
+            self._skeleton,
+            pose,
+            settings,
+            dep_entry,
+            self._morph_graph,
+            self._get_native_workspace(),
+        )
         ik_results = frame.compute()
         scene = settings.scene_root
         if scene is None:
@@ -332,6 +393,7 @@ class _PoseFrame:
         options: PmxPoseOptions,
         dep_entry: _DependencyCacheEntry,
         morph_graph: PmxMorphDependencies,
+        native_workspace: _FastNativeIkWorkspaceType | None = None,
     ) -> None:
         self.skeleton = skeleton
         self.pose = pose
@@ -356,6 +418,7 @@ class _PoseFrame:
         self._solver: _IkSolver | None = None
         self._python_solver: PmxIkSolver | None = None
         self._cython_active = False
+        self._native_workspace = native_workspace
         self._active_minimal_orders: Mapping[int, tuple[int, ...]] | None = None
         self._active_minimal_union: tuple[int, ...] | None = None
         for issue in pose.binding_diagnostics:
@@ -759,50 +822,90 @@ class _PoseFrame:
         ):
             reason = "unavailable_dependencies"
         else:
-            solver = self._ensure_solver()
             minimal_orders = self.skeleton._ik_minimal_orders[index]
             minimal_union = self.skeleton._ik_minimal_union[index]
-            self._active_minimal_orders = minimal_orders
-            self._active_minimal_union = minimal_union
-            try:
-                if not self._cython_active:
-                    result = solver.solve(
-                        chain, affected, source, self.options.ik_tolerance
+            result: PmxIkResult | None = None
+            if self._native_workspace is not None and not (
+                self._after_physics and self.options.physics_transforms
+            ):
+                rotation_indices = self.skeleton._ik_link_indices[index]
+                rotations_before = {
+                    bone_index: self.local_ik[bone_index]
+                    for bone_index in rotation_indices
+                    if bone_index in self.local_ik
+                }
+                try:
+                    result = self._native_workspace.solve_chain(
+                        index,
+                        affected,
+                        source,
+                        self.options.ik_tolerance,
+                        self._local_trans,
+                        self._local_rot,
+                        self._model_trans,
+                        self._model_rot,
+                        self._base,
+                        self.local_ik,
                     )
-                else:
-                    rotation_indices = self.skeleton._ik_link_indices[index]
-                    rotations_before = {
-                        bone_index: self.local_ik[bone_index]
-                        for bone_index in rotation_indices
-                        if bone_index in self.local_ik
-                    }
-                    try:
+                except Exception:
+                    for bone_index in rotation_indices:
+                        if bone_index in rotations_before:
+                            self.local_ik[bone_index] = rotations_before[bone_index]
+                        else:
+                            self.local_ik.pop(bone_index, None)
+                    for item in self.skeleton._ik_affected_order_for(
+                        self._dep_entry, index
+                    ):
+                        self._compute_bone(item)
+                    self._native_workspace = None
+                    self._ensure_solver()
+                    self._cython_active = False
+                    self._solver = self._python_solver
+            if result is None:
+                solver = self._ensure_solver()
+                self._active_minimal_orders = minimal_orders
+                self._active_minimal_union = minimal_union
+                try:
+                    if not self._cython_active:
                         result = solver.solve(
                             chain, affected, source, self.options.ik_tolerance
                         )
-                    except Exception:
-                        self._active_minimal_orders = None
-                        self._active_minimal_union = None
-                        for bone_index in rotation_indices:
-                            if bone_index in rotations_before:
-                                self.local_ik[bone_index] = rotations_before[bone_index]
-                            else:
-                                self.local_ik.pop(bone_index, None)
-                        for item in self.skeleton._ik_affected_order_for(
-                            self._dep_entry, index
-                        ):
-                            self._compute_bone(item)
-                        self._cython_active = False
-                        self._solver = self._python_solver
-                        assert self._python_solver is not None
-                        self._active_minimal_orders = minimal_orders
-                        self._active_minimal_union = minimal_union
-                        result = self._python_solver.solve(
-                            chain, affected, source, self.options.ik_tolerance
-                        )
-            finally:
-                self._active_minimal_orders = None
-                self._active_minimal_union = None
+                    else:
+                        rotation_indices = self.skeleton._ik_link_indices[index]
+                        rotations_before = {
+                            bone_index: self.local_ik[bone_index]
+                            for bone_index in rotation_indices
+                            if bone_index in self.local_ik
+                        }
+                        try:
+                            result = solver.solve(
+                                chain, affected, source, self.options.ik_tolerance
+                            )
+                        except Exception:
+                            self._active_minimal_orders = None
+                            self._active_minimal_union = None
+                            for bone_index in rotation_indices:
+                                if bone_index in rotations_before:
+                                    self.local_ik[bone_index] = rotations_before[
+                                        bone_index
+                                    ]
+                                else:
+                                    self.local_ik.pop(bone_index, None)
+                            for item in self.skeleton._ik_affected_order_for(
+                                self._dep_entry, index
+                            ):
+                                self._compute_bone(item)
+                            self._cython_active = False
+                            self._solver = self._python_solver
+                            assert self._python_solver is not None
+                            self._active_minimal_orders = minimal_orders
+                            self._active_minimal_union = minimal_union
+                            result = self._python_solver.solve(
+                                chain, affected, source, self.options.ik_tolerance
+                            )
+                finally:
+                    self._active_minimal_orders = None
+                    self._active_minimal_union = None
             order_set = self._order_set
             for item in minimal_union:
                 if item in order_set:

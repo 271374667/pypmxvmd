@@ -200,6 +200,7 @@ class PmxSkeleton:
     _dep_cache: OrderedDict[tuple[int, ...], _DependencyCacheEntry] = field(
         init=False, repr=False, compare=False
     )
+    _native_ik_plan: list[object] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         """预计算静态依赖边、固定轴单位向量、IK 静态支持条件与缓存容器。"""
@@ -299,6 +300,7 @@ class PmxSkeleton:
         object.__setattr__(self, "_descendants_cache", {})
         object.__setattr__(self, "_full_dep_entry", [])
         object.__setattr__(self, "_dep_cache", OrderedDict())
+        object.__setattr__(self, "_native_ik_plan", [])
 
     @classmethod
     def compile(cls, model: PmxModel) -> Self:
