@@ -339,6 +339,30 @@ def test_cython_runtime_failure_restores_state_and_uses_python(monkeypatch) -> N
     assert actual == expected
 
 
+def test_missing_native_symbols_fall_back_to_python(monkeypatch) -> None:
+    """原生符号全部缺失时求值仍走纯 Python 且结果与参考一致。"""
+    skeleton = PmxSkeleton.compile(_folding_model())
+    pose = PmxPoseInput(ik_enabled={3: True})
+
+    # 参考结果只禁用 5 参数兼容入口, 此时常驻通道也随之失效
+    monkeypatch.setattr(pmx_pose_evaluator, "_CythonPmxIkSolver", None)
+    reference = _evaluate(skeleton)
+
+    # 模拟扩展整体导入失败: 模块级三个原生符号同时为 None
+    monkeypatch.setattr(pmx_pose_evaluator, "_NativeIkWorkspace", None)
+    monkeypatch.setattr(pmx_pose_evaluator, "_NativeSkeletonPlan", None)
+    evaluator = PmxPoseEvaluator(skeleton)
+    assert evaluator._get_native_workspace() is None
+
+    actual = evaluator.evaluate(pose)
+
+    assert len(actual.ik_results) == 1
+    assert actual.ik_results[0].iterations > 0
+    assert actual.ik_results[0].stop_reason != "disabled"
+    _assert_pose_equivalent(actual, reference)
+    _assert_pose_equivalent(evaluator.evaluate(pose), actual)
+
+
 def test_native_ik_workspace_failure_restores_state_and_uses_python(
     monkeypatch,
 ) -> None:
