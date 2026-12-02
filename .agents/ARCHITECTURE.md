@@ -1,7 +1,7 @@
 # PyPMXVMD · 架构总览
 
-> 类型: 活文档（原地更新，不编号、不归档）  |  最后更新: 2026-11-29
-> 基线 commit: `5e6d6af` 后的骨架求值验收节点  |  适用版本: `2.9.0` 开发分支
+> 类型: 活文档（原地更新，不编号、不归档）  |  最后更新: 2026-12-02
+> 基线 commit: `e831b18`  |  适用版本: `2.9.0` 开发分支
 > 维护: AI 在四个关键节点更新（见 `.agents/rules/15_architecture_doc.md` §4）
 
 ## 1. 这个项目是干什么的
@@ -36,7 +36,7 @@
 | `pypmxvmd/common/parsers/` | PMX/VMD/VPD 标准、fast、Cython 解析选择 | `PmxParser`、`VmdParser`、`VpdParser` | 模型解析、VMD/VPD 写出 | models、io、PMX cursor/report | 顶层门面、document |
 | `pypmxvmd/common/vmd/` | VMD 0002 来源快照、分段编辑、新路径发布 | `VmdDocument`、`VmdEditTransaction` | 段边界、原始骨骼与相机等记录、`VmdEditPlan`、`apply_vmd_edit` | models、io/vmd_codec、标准库 | 顶层 API、VMD 调用方 |
 | `pypmxvmd/common/vmd/{vmd_track_operations,vmd_sampler}.py` | 轨道选择与时间轴变换、显式采样 | `VmdTrackOperations`、`VmdSampler` | 纯内存动作变换、分段曲线和离散采样 | VMD 语义模型、原始记录与文档 | 顶层 API、VMD 调用方 |
-| `pypmxvmd/common/kinematics/` | 编译骨架依赖、按索引求值姿态、绑定 VMD 轨道 | `PmxSkeleton`、`PmxPoseEvaluator`、`VmdPoseBinding` | 只读骨架、FK、付与、Bone Morph、受限 CCD IK、绑定报告 | PMX 模型、VMD 文档和采样 | 顶层 API |
+| `pypmxvmd/common/kinematics/` | 编译骨架依赖、按索引求值姿态、绑定 VMD 轨道 | `PmxSkeleton`、`PmxPoseEvaluator`、`VmdPoseBinding` | 只读骨架、FK、付与、Bone Morph、受限 CCD IK（可选 Cython 加速与 Python 回退）、绑定报告 | PMX 模型、VMD 文档和采样、可选 Cython 扩展 | 顶层 API |
 | `pypmxvmd/common/kinematics/vmd_camera_sampler.py` | 将镜头关键帧映射为空间位姿 | `VmdCameraSampler`、`VmdCameraPose` | 相机位置、朝向、关注点和投影状态 | VMD 采样、刚性变换 | 顶层 API |
 | `pypmxvmd/common/kinematics/pmx_eye_aim.py` | 使用已求值的眼骨和父级计算限幅视线 | `PmxEyeAim` | 可交给眼部控制器的动画旋转和角度 | 骨架与姿态结果 | 顶层 API、视线调用方 |
 | `pypmxvmd/common/expressions/` | PMX 表情目录、Tda 内置目录、配置与表情绑定 | `ExpressionProfile`、`ExpressionResolution` | Unicode 预设、离散姿态组合、跨模型映射报告 | models、PMX 文档、VMD 名称编解码 | 顶层 API、表情调用方 |
@@ -81,7 +81,8 @@
   Camera、Light、Shadow、IK 整段可以按类型重建或从供体文档原样复制。
 - **骨架求值流程**：`PmxSkeleton.compile` 复制求值字段并验证依赖；`VmdPoseBinding.bind`
   按唯一可编码名映射轨道并记录冲突；`PmxPoseEvaluator` 按依赖闭包求值。结果只读，写回仍需
-  显式 VMD 编辑事务。`PmxMorphDependencies` 与 `PmxEyeAim` 复用同一骨架指纹，不写模型。
+  显式 VMD 编辑事务。IK 优先使用可选 Cython 数值内核；扩展不可用或求解失败时恢复本次 IK 状态并由
+  Python 求解器继续。`PmxMorphDependencies` 与 `PmxEyeAim` 复用同一骨架指纹，不写模型。
 - 表情目录从严格 PMX 提取或按内置模型版本加载。写出使用唯一可编码的模型原名，显式映射绑定目录
   指纹，近似和可选省略由调用方决定。
 - 面部门面按实际轨道、帧号和字段仲裁冲突并保护用户选定的旧轨道。校准视线时使用显式空间及继承
@@ -109,6 +110,7 @@
 ## 6. 关键不变量（最容易改错的地方）
 
 - 骨架编译复制求值字段，VMD 绑定以骨架指纹和源哈希标识来源。求值使用 PMX 原生坐标及 xyzw，按索引查询与全骨架求值应一致。生效范围为 `common/kinematics/`。
+- IK 的 Cython 与 Python 路径必须产生相同姿态和 `PmxIkResult` 类型；扩展加载或运行失败时必须恢复本次求解已变更的旋转与骨骼状态，再切换 Python 路径 —— **违反**：优化路径改变姿态语义或将部分结果泄漏到回退路径 —— **生效范围**：`common/kinematics/`。
 - Saba MCP 是独立验收工具。骨架编译、姿态求值、默认测试和 wheel 安装使用本库实现，无需启动 Saba。
 
 - update_joint只在显式allow_free_axes=True时保留有限lower>upper的Bullet自由轴；默认/IK/新增Joint仍校验有序限位，不交换或清零 —— 违反：误锁定源物理或放宽无关API —— 生效范围：common/pmx/transaction.py。
@@ -142,8 +144,8 @@
   的 resource-assets preflight/apply 边界。
 - 核心解析保持零运行时依赖，numpy/scipy 必须惰性加载且能力缺失时明确失败 —— **违反**：
   基础导入被重型可选依赖绑死 —— **生效范围**：`pypmxvmd/`，尤其 `outfit.py`。
-- 标准实现是优化路径的语义基准，性能证据与正确性证据分开 —— **违反**：优化掩盖字段丢失或拒绝条件漂移
-  —— **生效范围**：parsers、Cython 扩展、benchmark。
+- 标准实现是解析与骨架求值优化路径的语义基准，性能证据与正确性证据分开 —— **违反**：优化掩盖字段丢失、拒绝条件或姿态语义漂移
+  —— **生效范围**：parsers、kinematics、Cython 扩展、benchmark。
 
 ## 7. 深潜入口
 
@@ -164,6 +166,7 @@
 
 | 日期 | commit | 改了什么 |
 | --- | --- | --- |
+| 2026-12-02 | `e831b18` 后 | IK 求值增加可选 Cython 数值内核与失败回退 |
 | 2026-11-29 | `ac0f714` 后 | 移除 GitHub Actions CI 工作流；构建、测试与发布继续由本地脚本和人工流程执行 |
 | 2026-11-28 | `7d46fea` 后 | 公开文档补全骨架求值的依赖查询、Morph 路径与视线用法；README 与文档首页同步特性入口；AGENTS 增加能力索引与 2.9.0 交付状态 |
 | 2026-11-28 | `86db59c` 后 | 版本号提升到 2.9.0；公开文档补齐骨架求值章节、目录层级与 README 快速上手及变更日志 |

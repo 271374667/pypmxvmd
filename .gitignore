@@ -26,6 +26,7 @@ site/
 pypmxvmd/common/io/_fast_binary.c
 pypmxvmd/common/parsers/_fast_pmx.c
 pypmxvmd/common/parsers/_fast_vmd.c
+pypmxvmd/common/kinematics/_fast_pmx_ik_solver.c
 
 # IDE and operating system files
 .idea/

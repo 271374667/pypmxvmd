@@ -69,6 +69,7 @@ license-files = []
 pypmxvmd = ["py.typed"]
 "pypmxvmd.common.io" = ["*.pyx", "*.pyi"]
 "pypmxvmd.common.parsers" = ["*.pyx", "*.pyi"]
+"pypmxvmd.common.kinematics" = ["*.pyx", "*.pyi"]
 
 [tool.uv]
 default-groups = ["dev"]

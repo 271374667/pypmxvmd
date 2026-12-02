@@ -6,7 +6,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from math import hypot, isfinite
 from types import MappingProxyType
-from typing import Literal
+from typing import Literal, Protocol
 
 from ..pmx.types import MorphType
 from ..vmd.vmd_frame_codec import Quaternion, Vec3
@@ -20,6 +20,11 @@ from .pmx_skeleton import (
     PmxKinematicsError,
     PmxSkeleton,
 )
+
+try:
+    from ._fast_pmx_ik_solver import PmxIkSolver as _CythonPmxIkSolver
+except Exception:
+    _CythonPmxIkSolver = None
 
 _IDENTITY: Quaternion = (0.0, 0.0, 0.0, 1.0)
 
@@ -254,6 +259,18 @@ class PmxPoseEvaluator:
                 raise PmxKinematicsError(f"IK 姿态索引不是控制骨: {index}")
 
 
+class _IkSolver(Protocol):
+    """描述 Python 与 Cython IK 求解器共用的调用面。"""
+
+    def solve(
+        self,
+        chain: PmxBoneSnapshot,
+        affected: tuple[int, ...],
+        source: str,
+        tolerance: float,
+    ) -> PmxIkResult: ...
+
+
 class _PoseFrame:
     """保存单次求值的数据并在链接旋转后更新受影响节点。"""
 
@@ -277,6 +294,9 @@ class _PoseFrame:
         self._dirty: dict[int, tuple[int, ...]] = {}
         self._identity = PmxTransform()
         self._after_physics = False
+        self._solver: _IkSolver | None = None
+        self._python_solver: PmxIkSolver | None = None
+        self._cython_active = False
         for issue in pose.binding_diagnostics:
             self._diagnostics.setdefault(issue.bone_path[0], []).append(issue)
 
@@ -285,15 +305,28 @@ class _PoseFrame:
         self._apply_morphs()
         for index in self.order:
             self._compute_bone(index)
-        solver = PmxIkSolver(
+        self._python_solver = PmxIkSolver(
             self.local_ik,
             self._position,
             self._local_rotation,
             lambda index: self._parent(self.skeleton.bones[index]).rotation,
             self._update,
         )
+        self._solver = self._python_solver
+        if _CythonPmxIkSolver is not None:
+            try:
+                self._solver = _CythonPmxIkSolver(
+                    self.local_ik,
+                    self._position,
+                    self._local_rotation,
+                    lambda index: self._parent(self.skeleton.bones[index]).rotation,
+                    self._update,
+                )
+                self._cython_active = True
+            except Exception:
+                self._solver = self._python_solver
         results = [
-            self._solve(solver, index)
+            self._solve(index)
             for index in self.dependencies.ik_controllers
             if not self.skeleton.bones[index].deform_after_physics
         ]
@@ -302,7 +335,7 @@ class _PoseFrame:
             for index in self.order:
                 self._compute_bone(index)
         results.extend(
-            self._solve(solver, index)
+            self._solve(index)
             for index in self.dependencies.ik_controllers
             if self.skeleton.bones[index].deform_after_physics
         )
@@ -461,7 +494,7 @@ class _PoseFrame:
             else _IDENTITY,
         )
 
-    def _solve(self, solver: PmxIkSolver, index: int) -> PmxIkResult:
+    def _solve(self, index: int) -> PmxIkResult:
         chain = self.skeleton.bones[index]
         target = chain.ik_target_index
         assert target is not None
@@ -482,7 +515,36 @@ class _PoseFrame:
         ):
             reason = "unavailable_dependencies"
         else:
-            return solver.solve(chain, affected, source, self.options.ik_tolerance)
+            solver = self._solver
+            assert solver is not None
+            if not self._cython_active:
+                return solver.solve(chain, affected, source, self.options.ik_tolerance)
+            rotation_indices = tuple(link.bone_index for link in chain.ik_links)
+            rotations_before = {
+                bone_index: self.local_ik[bone_index]
+                for bone_index in rotation_indices
+                if bone_index in self.local_ik
+            }
+            bones_before = {
+                bone_index: self.bones[bone_index]
+                for bone_index in affected
+                if bone_index in self.bones
+            }
+            try:
+                return solver.solve(chain, affected, source, self.options.ik_tolerance)
+            except Exception:
+                for bone_index in rotation_indices:
+                    if bone_index in rotations_before:
+                        self.local_ik[bone_index] = rotations_before[bone_index]
+                    else:
+                        self.local_ik.pop(bone_index, None)
+                self.bones.update(bones_before)
+                self._cython_active = False
+                self._solver = self._python_solver
+                assert self._python_solver is not None
+                return self._python_solver.solve(
+                    chain, affected, source, self.options.ik_tolerance
+                )
         if reason in ("unsupported_chain", "unavailable_dependencies"):
             for link in chain.ik_links:
                 self._mark(link.bone_index, reason, ik_controller=index)

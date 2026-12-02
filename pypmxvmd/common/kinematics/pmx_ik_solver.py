@@ -1,7 +1,5 @@
 """在指定的 PMX 链链接上迭代求解受限旋转。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from math import acos, atan2, hypot, pi
@@ -215,7 +213,8 @@ class PmxIkSolver:
         """在停滞时尝试一次小角度试弯以脱离共线位置。"""
         if step <= _EPS:
             return None
-        for link in links[:-1]:
+        for link_index in range(max(0, len(links) - 1)):
+            link = links[link_index]
             index = link.bone_index
             current = self._local_rotation(index)
             direction = Math.subtract(self._position(target), self._position(index))

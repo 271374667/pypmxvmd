@@ -11,6 +11,7 @@ MODULES = (
     ("pypmxvmd.common.io._fast_binary", "FastBinaryReader"),
     ("pypmxvmd.common.parsers._fast_vmd", "parse_vmd_cython"),
     ("pypmxvmd.common.parsers._fast_pmx", "parse_pmx_cython"),
+    ("pypmxvmd.common.kinematics._fast_pmx_ik_solver", "PmxIkSolver"),
 )
 
 
@@ -22,16 +23,21 @@ def verify_compilation() -> bool:
     for module_name, symbol in MODULES:
         try:
             module = importlib.import_module(module_name)
-            module_path = Path(module.__file__ or "")
-            native_module = module_path.suffix.lower() in {".pyd", ".so"}
-            symbol_available = hasattr(module, symbol)
-            if not (native_module and symbol_available):
-                raise RuntimeError(
-                    f"expected native module with symbol {symbol}, got {module_path}"
-                )
-            print(f"[OK] {module_name}: {module_path.name}")
-        except (ImportError, RuntimeError) as exc:
-            print(f"[FAIL] {module_name}: {exc}")
+        except (ImportError, OSError, RuntimeError) as exc:
+            sys.stdout.write(f"[FAIL] {module_name}: {exc}\n")
+            success = False
+            continue
+
+        module_path = Path(module.__file__ or "")
+        native_module = module_path.suffix.lower() in {".pyd", ".so"}
+        symbol_available = hasattr(module, symbol)
+        if native_module and symbol_available:
+            sys.stdout.write(f"[OK] {module_name}: {module_path.name}\n")
+        else:
+            sys.stdout.write(
+                f"[FAIL] {module_name}: expected native module with symbol "
+                f"{symbol}, got {module_path}\n"
+            )
             success = False
 
     return success
@@ -46,7 +52,7 @@ def build_cython_modules() -> int:
         "--inplace",
         "--force",
     ]
-    print("Building PyPMXVMD Cython extensions...")
+    sys.stdout.write("Building PyPMXVMD Cython extensions...\n")
     completed = subprocess.run(command, cwd=ROOT_DIR, check=False)
     if completed.returncode:
         return completed.returncode

@@ -15,11 +15,11 @@ COMPILER_DIRECTIVES = {
 
 
 def build_extensions():
-    """除非请求纯 Python 构建，否则返回 Cython 扩展。"""
+    """纯 Python 构建未启用时返回 Cython 扩展。"""
     if os.environ.get("PYPMXVMD_BUILD_CYTHON", "1") == "0":
         return []
 
-    from Cython.Build import cythonize
+    from Cython.Build import cythonize  # noqa: PLC0415  # 按需导入支持纯 Python 构建
 
     extensions = [
         Extension(
@@ -33,6 +33,10 @@ def build_extensions():
         Extension(
             "pypmxvmd.common.parsers._fast_pmx",
             ["pypmxvmd/common/parsers/_fast_pmx.pyx"],
+        ),
+        Extension(
+            "pypmxvmd.common.kinematics._fast_pmx_ik_solver",
+            ["pypmxvmd/common/kinematics/_fast_pmx_ik_solver.pyx"],
         ),
     ]
 
