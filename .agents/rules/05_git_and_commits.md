@@ -30,6 +30,27 @@ git status --short            # 识别已有修改、未跟踪文件和删除文
 > 注：Git Bash 下若报 `detected dubious ownership`，先执行
 > `git config --global --add safe.directory "G:/CodingSpace/Project/pypmxvmd"`。
 
+### 1.1 「发布」必须同步主干（2026-12-02 起）
+
+用户说「发布 / 可以发布 / 现在发布」时，**发布动作包含把 `master` 更新到最新并推送**，
+与 tag、GitHub Release、PyPI 属于同一批已授权操作，**不需要再单独申请**：
+
+```bash
+git fetch origin
+git switch master
+git merge --ff-only dev    # 只接受快进；分叉就停下报告
+git push origin master
+git switch dev
+```
+
+- **顺序**：先确认 `dev` 已推送 → 再同步 `master` → 再打 tag / 建 Release / 发 PyPI，
+  保证主干指向的提交与发布物一致。
+- `master` **只接受快进**，仍然**禁止直接在 master 上提交或 amend**。
+  `--ff-only` 失败说明分支分叉：如实报告分叉情况并等用户决定，**不得 `--force`**、不得制造 merge commit。
+- 工作树有未提交改动时不切分支，可用 `git push origin dev:master` 完成快进推送，
+  并在交付说明里注明本地 `master` 未跟手。
+- 发布收尾报告必须写出 `master` 的提交哈希，证明主干已同步。
+
 ## 2. 提交权限（默认授权自行提交）
 
 **AI 应在关键节点自行执行 `git commit`。** 长任务、多功能点开发、大型重构

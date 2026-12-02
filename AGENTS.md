@@ -35,7 +35,7 @@
 | 构建 | `python scripts/build_cython.py` → `python scripts/build_wheels.py` |
 | 目标平台 | Windows 10/11 64bit（`uv build` 覆盖 cp311/cp312/cp313/cp314/cp315） |
 | 远程 | `origin` → https://github.com/271374667/pypmxvmd.git |
-| 规范版本 | v5（2026-11-27，对齐 project-ai-normalize v1.0.0：中文注释、新增模块强制 OOP、分阶段分支、无 AI trailer、只装 pre-commit、temp 五类归位） |
+| 规范版本 | v5.1（2026-12-02：发布需同步 `master` 并推送，见 `rules/05` §1.1；v5 基线为 2026-11-27 对齐 project-ai-normalize v1.0.0：中文注释、新增模块强制 OOP、分阶段分支、无 AI trailer、只装 pre-commit、temp 五类归位） |
 | **架构总览** | **`.agents/ARCHITECTURE.md`——每次会话无条件必读**（目标、模块职责、交互与关键不变量） |
 
 **目录地图**
@@ -104,6 +104,7 @@ pypmxvmd/
 1. **先读后做**：任何需求（改代码或只是查看）都先读本文件 + `.agents/ARCHITECTURE.md` + 对应规则，再动手。
 2. **分支纪律**：按项目阶段走——用户说过"项目稳定了"之前**直接在 `dev` 上开发并提交**，不开特性分支；
    说稳定后每个任务开 `feat/*` / `fix/*`；主分支任何阶段都禁止直接提交（详见 `rules/05` §1）。
+   **用户说「发布」即视为授权把 `master` 快进到 `dev` 并推送**，与 tag / Release / PyPI 同批执行（`rules/05` §1.1）。
 3. **禁止推送**：未得到明确许可，**绝不** `git push`（含 force 与 tag）。远程同步权只在用户手里；
    但**提交本身应当在关键节点自行执行**（见第 6 条）。
 4. **提交身份**：使用全局 git 配置（`Bemake <271374667@qq.com>`），不伪造、不设仓库级 local 覆盖。

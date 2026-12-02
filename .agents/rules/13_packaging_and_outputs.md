@@ -90,6 +90,8 @@ GitHub Release 与 PyPI 共同构成对外发布面，面向公开用户，硬�
 
 - **版本准备必须先完成并停在本地检查点**：严格按 §2.1 更新版本、英文 README、英中 API/文档首页、英文 release notes，并构建、核验全部受支持 wheel 和 sdist。核对内容和资产后汇报并等待用户检查。
 - **发布操作必须等用户检查并明确授权**：在用户批准前，不推送 Git、tag，不创建或修改 GitHub Release，不上传或发布 PyPI。构建成功本身不代表发布授权。
+- **发布同时同步主干**：用户授权发布后，先按 `rules/05_git_and_commits.md` §1.1 把 `master`
+  快进到 `dev` 并推送，再打 tag、建 GitHub Release、上传 PyPI；主干、tag 与发布物必须指向同一提交。
 - **Release notes 文件**：每个新版本必须有 `outputs/01_dist/release-notes-v<版本>.md`。标题、正文、变更列表与安装说明全部为英文，不包含 AI 来源字段。GitHub Release 使用该文件作为说明。
 
 - **每次构建前先清空旧产物**：`scripts/build_wheels.py` 在开始构建前删除
