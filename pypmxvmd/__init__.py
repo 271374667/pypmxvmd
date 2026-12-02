@@ -2,7 +2,7 @@
 """
 PyPMXVMD - Python MikuMikuDance 文件解析器
 
-用于解析和修改 MikuMikuDance (MMD) 文件的 Python 库：
+用于解析和修改 MikuMikuDance (MMD) 文件的 Python 库:
 - VMD (Vocaloid Motion Data) - 动作与动画数据
 - PMX (PolygonMoviemaker eXtended) - 3D 模型数据
 - VPD (Vocaloid Pose Data) - 姿势/帧数据
@@ -24,7 +24,7 @@ Usage:
 """
 
 from pathlib import Path
-from typing import Literal, Optional, Union, overload
+from typing import Literal, overload
 
 from .common.expressions.expression_profile import (
     ExpressionDiagnostic,
@@ -344,11 +344,11 @@ from .common.vmd.vmd_track_operations import (
     VmdTrackOperations,
 )
 
-__version__ = "2.9.0"
+__version__ = "2.10.0"
 __author__ = "PythonImporter"
 __description__ = "Python MikuMikuDance File Parser"
 
-# 核心解析器实例（复用以提升效率）
+# 复用解析器实例以提升效率
 _vmd_parser = VmdParser()
 _pmx_parser = PmxParser()
 _vpd_parser = VpdParser()
@@ -376,7 +376,7 @@ merge_vmd_tracks = VmdTrackOperations.merge
 retime_vmd = VmdTrackOperations.retime
 
 
-def load_vmd(file_path: Union[str, Path], more_info: bool = False) -> VmdMotion:
+def load_vmd(file_path: str | Path, more_info: bool = False) -> VmdMotion:
     """
     加载 VMD 动作文件。
 
@@ -394,7 +394,7 @@ def load_vmd(file_path: Union[str, Path], more_info: bool = False) -> VmdMotion:
     return _vmd_parser.parse_file(file_path, more_info=more_info)
 
 
-def save_vmd(motion: VmdMotion, file_path: Union[str, Path]) -> None:
+def save_vmd(motion: VmdMotion, file_path: str | Path) -> None:
     """
     将 VMD 动作保存到文件。
 
@@ -411,87 +411,87 @@ def save_vmd(motion: VmdMotion, file_path: Union[str, Path]) -> None:
 
 @overload
 def load_pmx(
-    file_path: Union[str, Path],
+    file_path: str | Path,
     more_info: bool = False,
     *,
     mode: Literal["strict"] = "strict",
     implementation: str = "auto",
-    strict_eof: Optional[bool] = None,
+    strict_eof: bool | None = None,
     track_spans: Literal[True],
 ) -> PmxDocument: ...
 
 
 @overload
 def load_pmx(
-    file_path: Union[str, Path],
+    file_path: str | Path,
     more_info: bool = False,
     *,
     mode: Literal["document"],
     implementation: str = "auto",
-    strict_eof: Optional[bool] = None,
+    strict_eof: bool | None = None,
     track_spans: bool = False,
 ) -> PmxDocument: ...
 
 
 @overload
 def load_pmx(
-    file_path: Union[str, Path],
+    file_path: str | Path,
     more_info: bool = False,
     *,
     mode: Literal["strict"] = "strict",
     implementation: str = "auto",
-    strict_eof: Optional[bool] = None,
+    strict_eof: bool | None = None,
     track_spans: Literal[False] = False,
 ) -> PmxModel: ...
 
 
 @overload
 def load_pmx(
-    file_path: Union[str, Path],
+    file_path: str | Path,
     more_info: bool = False,
     *,
     mode: Literal["partial"],
     implementation: str = "auto",
-    strict_eof: Optional[bool] = None,
+    strict_eof: bool | None = None,
     track_spans: bool = False,
 ) -> PmxParseResult: ...
 
 
 @overload
 def load_pmx(
-    file_path: Union[str, Path],
+    file_path: str | Path,
     more_info: bool = False,
     *,
     mode: str,
     implementation: str = "auto",
-    strict_eof: Optional[bool] = None,
+    strict_eof: bool | None = None,
     track_spans: bool = False,
-) -> Union[PmxDocument, PmxModel, PmxParseResult]: ...
+) -> PmxDocument | PmxModel | PmxParseResult: ...
 
 
 def load_pmx(
-    file_path: Union[str, Path],
+    file_path: str | Path,
     more_info: bool = False,
     *,
     mode: str = "strict",
     implementation: str = "auto",
-    strict_eof: Optional[bool] = None,
+    strict_eof: bool | None = None,
     track_spans: bool = False,
-) -> Union[PmxDocument, PmxModel, PmxParseResult]:
+) -> PmxDocument | PmxModel | PmxParseResult:
     """
     加载 PMX 模型文件。
 
     Args:
         file_path: PMX 文件路径
         more_info: 是否包含额外的解析信息
-        mode: ``strict`` 返回 PmxModel；``partial`` 返回 PmxParseResult；
+        mode: ``strict`` 返回 PmxModel, ``partial`` 返回 PmxParseResult;
             ``document`` 返回带有源数据的 PmxDocument
         implementation: ``auto``、``python``、``fast`` 或 ``cython``
-        strict_eof: strict 模式默认为 True，partial 模式默认为 False
-        track_spans: 在 strict 模式下，返回带字段跨度的 PmxDocument
+        strict_eof: strict 模式默认为 True, partial 模式默认为 False
+        track_spans: 在 strict 模式下, 返回带字段跨度的 PmxDocument
 
     Returns:
-        PmxModel，或在 partial 模式下返回明确的 PmxParseResult
+        PmxModel, 或在 partial 模式下返回明确的 PmxParseResult
 
     Raises:
         FileNotFoundError: 文件不存在
@@ -499,7 +499,7 @@ def load_pmx(
         ValueError: mode、implementation 或文件格式无效
     """
     if not isinstance(mode, str):
-        raise ValueError("PMX read mode must be a string")
+        raise ValueError("PMX read mode must be a string")  # noqa: TRY004
     if strict_eof is not None and type(strict_eof) is not bool:
         raise ValueError("strict_eof must be a bool or None")
     if type(track_spans) is not bool:
@@ -550,18 +550,18 @@ def load_pmx(
 
 
 def load_pmx_partial(
-    file_path: Union[str, Path],
+    file_path: str | Path,
     more_info: bool = False,
     implementation: str = "auto",
     *,
     track_spans: bool = False,
 ) -> PmxParseResult:
-    """使用指定的实现加载 PMX，并返回完整性证据。
+    """使用指定的实现加载 PMX, 并返回完整性证据。
 
-    结果中包含一个 :class:`PmxParseReport`，描述已加载的区段、
-    字节偏移以及缺失的必需区段。受支持的 PMX 2.0/2.1 结果可以是完整的；
+    结果中包含一个 :class:`PmxParseReport`, 描述已加载的区段、
+    字节偏移以及缺失的必需区段。受支持的 PMX 2.0/2.1 结果可以是完整的;
     格式错误或未知的记录则明确标记为不完整。
-    该诊断 API 返回的不完整模型会被规范写入器拒绝，
+    该诊断 API 返回的不完整模型会被规范写入器拒绝,
     并不代表可以使用高层 PMX 编辑功能。
     """
     return _pmx_parser.parse_file_partial(
@@ -573,7 +573,7 @@ def load_pmx_partial(
 
 
 def load_pmx_document(
-    file_path: Union[str, Path],
+    file_path: str | Path,
     more_info: bool = False,
     *,
     implementation: str = "auto",
@@ -592,8 +592,8 @@ def load_pmx_document(
 
 
 def write_pmx(
-    model: Union[PmxModel, PmxDocument],
-    file_path: Union[str, Path],
+    model: PmxModel | PmxDocument,
+    file_path: str | Path,
     *,
     mode: str = "canonical",
 ) -> None:
@@ -602,8 +602,8 @@ def write_pmx(
 
 
 def save_pmx(
-    model: Union[PmxModel, PmxDocument],
-    file_path: Union[str, Path],
+    model: PmxModel | PmxDocument,
+    file_path: str | Path,
     *,
     mode: str = "canonical",
 ) -> None:
@@ -613,7 +613,7 @@ def save_pmx(
     Args:
         model: 要保存的 PmxModel 对象
         file_path: 输出文件路径
-        mode: PmxModel 使用 ``canonical``，PmxDocument 使用 ``lossless_patch``
+        mode: PmxModel 使用 ``canonical``, PmxDocument 使用 ``lossless_patch``
 
     Raises:
         PmxValidationError: 模型无效、不完整或不受支持
@@ -622,7 +622,7 @@ def save_pmx(
     write_pmx(model, file_path, mode=mode)
 
 
-def load_vpd(file_path: Union[str, Path], more_info: bool = False) -> VpdPose:
+def load_vpd(file_path: str | Path, more_info: bool = False) -> VpdPose:
     """
     加载 VPD 姿势文件。
 
@@ -640,7 +640,7 @@ def load_vpd(file_path: Union[str, Path], more_info: bool = False) -> VpdPose:
     return _vpd_parser.parse_file(file_path, more_info=more_info)
 
 
-def save_vpd(pose: VpdPose, file_path: Union[str, Path]) -> None:
+def save_vpd(pose: VpdPose, file_path: str | Path) -> None:
     """
     将 VPD 姿势保存到文件。
 
@@ -657,21 +657,21 @@ def save_vpd(pose: VpdPose, file_path: Union[str, Path]) -> None:
 
 # 用于自动检测的便捷函数
 def load(
-    file_path: Union[str, Path],
+    file_path: str | Path,
     more_info: bool = False,
     *,
-    mode: Optional[str] = None,
+    mode: str | None = None,
     implementation: str = "auto",
-    strict_eof: Optional[bool] = None,
+    strict_eof: bool | None = None,
     track_spans: bool = False,
-) -> Union[VmdMotion, PmxDocument, PmxModel, PmxParseResult, VpdPose]:
+) -> VmdMotion | PmxDocument | PmxModel | PmxParseResult | VpdPose:
     """
     自动检测文件类型并加载相应格式。
 
     Args:
         file_path: 文件路径
         more_info: 是否包含额外的解析信息
-        mode: PMX 读取模式；VMD/VPD 请省略
+        mode: PMX 读取模式; VMD/VPD 请省略
         implementation: PMX 解析器实现
         strict_eof: PMX EOF 策略
         track_spans: PMX strict 读取时返回带源数据的 PMX 文档
@@ -695,7 +695,7 @@ def load(
         if pmx_options_used:
             raise ValueError("PMX mode options cannot be used when loading VMD")
         return load_vmd(file_path, more_info)
-    elif suffix == ".pmx":
+    if suffix == ".pmx":
         return load_pmx(
             file_path,
             more_info,
@@ -704,19 +704,18 @@ def load(
             strict_eof=strict_eof,
             track_spans=track_spans,
         )
-    elif suffix == ".vpd":
+    if suffix == ".vpd":
         if pmx_options_used:
             raise ValueError("PMX mode options cannot be used when loading VPD")
         return load_vpd(file_path, more_info)
-    else:
-        raise ValueError(f"Unsupported file type: {suffix}")
+    raise ValueError(f"Unsupported file type: {suffix}")
 
 
 def save(
-    data: Union[VmdMotion, PmxDocument, PmxModel, VpdPose],
-    file_path: Union[str, Path],
+    data: VmdMotion | PmxDocument | PmxModel | VpdPose,
+    file_path: str | Path,
     *,
-    mode: Optional[str] = None,
+    mode: str | None = None,
 ) -> None:
     """
     自动检测数据类型并以相应格式保存。
@@ -724,7 +723,7 @@ def save(
     Args:
         data: VmdMotion、PmxModel 或 VpdPose 对象
         file_path: 输出文件路径
-        mode: PMX 写入模式；VMD/VPD 请省略
+        mode: PMX 写入模式; VMD/VPD 请省略
 
     Raises:
         ValueError: 数据类型不受支持
@@ -742,13 +741,13 @@ def save(
             raise ValueError("PMX write mode cannot be used when saving VPD")
         save_vpd(data, file_path)
     else:
-        raise ValueError(f"Unsupported data type: {type(data)}")
+        raise ValueError(f"Unsupported data type: {type(data)}")  # noqa: TRY004
 
 
 # ===== 文本解析和导出功能 =====
 
 
-def load_vmd_text(file_path: Union[str, Path], more_info: bool = False) -> VmdMotion:
+def load_vmd_text(file_path: str | Path, more_info: bool = False) -> VmdMotion:
     """
     从文本格式加载 VMD 动作文件。
 
@@ -766,7 +765,7 @@ def load_vmd_text(file_path: Union[str, Path], more_info: bool = False) -> VmdMo
     return _vmd_parser.parse_text_file(file_path, more_info=more_info)
 
 
-def save_vmd_text(motion: VmdMotion, file_path: Union[str, Path]) -> None:
+def save_vmd_text(motion: VmdMotion, file_path: str | Path) -> None:
     """
     将 VMD 动作保存到文本文件。
 
@@ -781,7 +780,7 @@ def save_vmd_text(motion: VmdMotion, file_path: Union[str, Path]) -> None:
     _vmd_parser.write_text_file(motion, file_path)
 
 
-def load_pmx_text(file_path: Union[str, Path], more_info: bool = False) -> PmxModel:
+def load_pmx_text(file_path: str | Path, more_info: bool = False) -> PmxModel:
     """
     从文本格式加载 PMX 模型文件。
 
@@ -799,7 +798,7 @@ def load_pmx_text(file_path: Union[str, Path], more_info: bool = False) -> PmxMo
     return _pmx_parser.parse_text_file(file_path, more_info=more_info)
 
 
-def save_pmx_text(model: PmxModel, file_path: Union[str, Path]) -> None:
+def save_pmx_text(model: PmxModel, file_path: str | Path) -> None:
     """
     将 PMX 模型保存到文本文件。
 
@@ -814,12 +813,12 @@ def save_pmx_text(model: PmxModel, file_path: Union[str, Path]) -> None:
     _pmx_parser.write_text_file(model, file_path)
 
 
-def load_vpd_text(file_path: Union[str, Path], more_info: bool = False) -> VpdPose:
+def load_vpd_text(file_path: str | Path, more_info: bool = False) -> VpdPose:
     """
     从结构化文本格式加载 VPD 姿势文件。
 
     Args:
-        file_path: VPD 文本文件路径（可以是原始 VPD 或结构化文本）
+        file_path: VPD 文本文件路径(可以是原始 VPD 或结构化文本)
         more_info: 是否包含额外的解析信息
 
     Returns:
@@ -832,7 +831,7 @@ def load_vpd_text(file_path: Union[str, Path], more_info: bool = False) -> VpdPo
     return _vpd_parser.parse_text_file(file_path, more_info=more_info)
 
 
-def save_vpd_text(pose: VpdPose, file_path: Union[str, Path]) -> None:
+def save_vpd_text(pose: VpdPose, file_path: str | Path) -> None:
     """
     将 VPD 姿势保存到结构化文本文件。
 
@@ -847,7 +846,7 @@ def save_vpd_text(pose: VpdPose, file_path: Union[str, Path]) -> None:
     _vpd_parser.write_text_file(pose, file_path)
 
 
-def load_text(file_path: Union[str, Path], more_info: bool = False):
+def load_text(file_path: str | Path, more_info: bool = False):
     """
     自动检测文本文件类型并加载相应格式。
 
@@ -865,11 +864,11 @@ def load_text(file_path: Union[str, Path], more_info: bool = False):
 
     # 尝试通过读取前几行来检测格式
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with path.open(encoding="utf-8") as f:
             first_lines = [f.readline().strip() for _ in range(3)]
     except UnicodeDecodeError:
         # 对 VPD 文件尝试使用 shift_jis 编码
-        with open(path, "r", encoding="shift_jis") as f:
+        with path.open(encoding="shift_jis") as f:
             first_lines = [f.readline().strip() for _ in range(3)]
 
     # 检查文件格式标识
@@ -878,7 +877,7 @@ def load_text(file_path: Union[str, Path], more_info: bool = False):
             "boneframe_ct:" in line or "morphframe_ct:" in line for line in first_lines
         ):
             return load_vmd_text(file_path, more_info)
-        elif any("vertex_count:" in line for line in first_lines):
+        if any("vertex_count:" in line for line in first_lines):
             return load_pmx_text(file_path, more_info)
     elif first_lines[0] == "Vocaloid Pose Data file" or any(
         "model_name:" in line for line in first_lines
@@ -888,7 +887,7 @@ def load_text(file_path: Union[str, Path], more_info: bool = False):
     # 回退到使用文件扩展名判断
     suffix = path.suffix.lower()
     if suffix == ".txt":
-        # 先尝试 VMD 文本格式（最常见）
+        # 先尝试 VMD 文本格式(最常见)
         try:
             return load_vmd_text(file_path, more_info)
         except ValueError:
@@ -900,7 +899,7 @@ def load_text(file_path: Union[str, Path], more_info: bool = False):
         raise ValueError(f"Cannot determine text file format for: {file_path}")
 
 
-def save_text(data, file_path: Union[str, Path]) -> None:
+def save_text(data, file_path: str | Path) -> None:
     """
     自动检测数据类型并以相应的文本格式保存。
 
@@ -918,11 +917,11 @@ def save_text(data, file_path: Union[str, Path]) -> None:
     elif isinstance(data, VpdPose):
         save_vpd_text(data, file_path)
     else:
-        raise ValueError(f"Unsupported data type: {type(data)}")
+        raise ValueError(f"Unsupported data type: {type(data)}")  # noqa: TRY004
 
 
-# 导出公共 API
-__all__ = [
+# 导出公共 API: 按功能分组维护, 不按字母序排序
+__all__ = [  # noqa: RUF022
     # 版本信息
     "__version__",
     "__author__",
@@ -1053,7 +1052,7 @@ __all__ = [
     "save",
     "load_text",
     "save_text",
-    # 模型类（用于类型提示）
+    # 模型类(用于类型提示)
     "VmdMotion",
     "PmxModel",
     "PmxDocument",
@@ -1198,4 +1197,57 @@ __all__ = [
     "PmxPatchError",
     "UnsupportedPmxFeatureError",
     "VpdPose",
+    # 换装、变体与完整性诊断入口
+    "PmxAssemblyResult",
+    "PmxBakeResult",
+    "PmxBoneBinding",
+    "PmxBoneCandidate",
+    "PmxBoneSuggestion",
+    "PmxCapabilities",
+    "PmxCapabilityError",
+    "PmxComparison",
+    "PmxComparisonError",
+    "PmxCoordinateTransform",
+    "PmxDependencyGraph",
+    "PmxDiagnostic",
+    "PmxEvidence",
+    "PmxInputSnapshot",
+    "PmxInspection",
+    "PmxInspectionError",
+    "PmxInspectionLimits",
+    "PmxMorphEvaluation",
+    "PmxMorphState",
+    "PmxPartResult",
+    "PmxPartSelection",
+    "PmxPlanApproval",
+    "PmxPlanError",
+    "PmxPlanStaleError",
+    "PmxQueryError",
+    "PmxQueryResult",
+    "PmxRemovalPolicy",
+    "PmxResourceCandidate",
+    "PmxResourcePolicy",
+    "PmxResourceRef",
+    "PmxSurfaceFitConfig",
+    "PmxWorkspace",
+    "PmxWorkspaceError",
+    "PmxWorkspaceSnapshot",
+    "analyze_part",
+    "apply_plan",
+    "assemble_part",
+    "bake_morph_state",
+    "bake_or_preserve",
+    "bind_part_to_target",
+    "compare_pmx_models",
+    "evaluate_morph_state",
+    "explain_pmx_dependencies",
+    "extract_part",
+    "find_pmx_resources",
+    "fit_part_to_surface",
+    "get_pmx_capabilities",
+    "inspect_pmx",
+    "plan_pmx_operation",
+    "preview_morph_state",
+    "suggest_bone_bindings",
+    "who_references",
 ]

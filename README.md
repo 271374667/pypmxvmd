@@ -6,9 +6,9 @@
 
 Python MikuMikuDance File Parser Library
 
-[![Python Version](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue.svg)](https://www.python.org/downloads/)
+[![Python Version](https://img.shields.io/badge/python-3.11%20%E2%80%93%203.15-blue.svg)](https://www.python.org/downloads/)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.9.0-orange.svg)](https://github.com/271374667/pypmxvmd)
+[![Version](https://img.shields.io/badge/version-2.10.0-orange.svg)](https://github.com/271374667/pypmxvmd)
 
 PyPMXVMD is a Python library for parsing and modifying MikuMikuDance (MMD) files, supporting the following formats:
 
@@ -35,10 +35,11 @@ PyPMXVMD is a Python library for parsing and modifying MikuMikuDance (MMD) files
 - Conversion between binary and text formats
 - Object-oriented API design, easy to use
 - Distributed type information via `py.typed`
-- Optional Cython acceleration for core parsing and binary I/O; PMX currently uses the canonical Cursor model for complete public results
+- Optional Cython acceleration for VMD/PMX parsing, binary I/O and IK evaluation, with automatic Python fallback
+- PMX parsing currently uses the canonical Cursor model for complete public results
 - PMX core parsing remains dependency-light; surface fitting is available with
   the optional `all` extra (`numpy` and `scipy`)
-- Supports Python 3.11, 3.12 and 3.13; 3.11 remains the development baseline
+- Supports CPython 3.11–3.15; 3.11.12 remains the development and native-build baseline
 
 ## Installation
 
@@ -64,13 +65,14 @@ The core package has no mandatory third-party runtime dependencies. Install the
 
 ### Optional: Build Cython Accelerators
 
-The core parsing path supports Cython-accelerated modules for VMD/PMX and binary I/O.
-`uv sync` builds the three native extensions through the project's setuptools backend.
-The runtime automatically falls back to pure Python when compiled modules are unavailable.
+Optional Cython extensions accelerate VMD/PMX parsing, binary I/O and CCD IK pose evaluation.
+`uv sync` builds the four native extensions through the project's setuptools backend.
+The runtime falls back to Python when an extension is unavailable or an IK solve fails.
 
 ```bash
 uv run --python 3.11.12 --no-sync python scripts/build_cython.py
 uv run --python 3.11.12 --no-sync pytest tests/test_cython_parsers.py -m "cython and not benchmark" -ra
+uv run --python 3.11.12 --no-sync pytest tests/test_cython_kinematics.py -m "not benchmark" -ra
 ```
 
 Set `PYPMXVMD_BUILD_CYTHON=0` before `uv sync` when a pure-Python environment is
@@ -491,6 +493,14 @@ uv build
 ```
 
 ## Changelog
+
+### v2.10.0
+- Added optional Cython acceleration for IK vector and quaternion calculations
+- Restored the current pose state and retried with Python when an IK extension solve fails
+- Included the IK extension in wheel build and distribution verification
+- Expanded the supported Windows CPython wheel matrix to 3.11, 3.12, 3.13, 3.14 and 3.15
+- Declared the supported runtime range as Python 3.11 through 3.15
+- Kept Python 3.11.12 as the development baseline
 
 ### v2.9.0
 - Added `PmxSkeleton`, an immutable PMX bone and morph snapshot with topological order,

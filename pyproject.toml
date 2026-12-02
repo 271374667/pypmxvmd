@@ -1,9 +1,9 @@
 [project]
 name = "pypmxvmd"
-version = "2.9.0"
+version = "2.10.0"
 description = "Wrapper for reading and modifying VMD and PMX files"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.16"
 authors = [
     {name = "PythonImporter", email = "271374667@qq.com"}
 ]
@@ -14,6 +14,10 @@ classifiers = [
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Multimedia :: Graphics :: 3D Modeling",
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]

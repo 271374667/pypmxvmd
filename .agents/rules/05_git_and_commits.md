@@ -42,6 +42,10 @@ git status --short            # 识别已有修改、未跟踪文件和删除文
 3. `docs/` 下**非公开** Markdown 入库（`docs/API.md`、`docs/API_CN.md`、`docs/index.md`
    之外的）—— 需取得用户对本次提交的明确审批。
 
+**新版本发布检查门槛**：版本准备、双语文档、英文 release notes、完整 wheel 矩阵和 sdist 都在本地完成并汇报后，
+停止等待用户检查。用户明确授权前不得 `git push`、推送 tag、创建 GitHub Release 或上传 PyPI。
+用户已授权的具体发布范围按本节对应动作执行，不能把“请准备新版本”视作发布授权。
+
 **自行提交时的范围纪律：**
 
 - 用 `git add <明确路径>` 精确选择本次任务相关的文件，**不要 `git add -A`**。

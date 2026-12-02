@@ -32,6 +32,18 @@
 | 命令行程序 | `--version` 参数 + 启动横幅 / 帮助信息中显示 |
 | Python 库 | `__init__.py` 导出 `__version__` |
 
+## 2.1 用户提出“创建新版本”时的版本准备流程
+
+1. 用户提供版本号时使用该版本号。用户未提供时，检查当前版本、最近正式版本、提交记录和已有变更日志，按 SemVer 自动选择：不兼容变更升主版本，向后兼容的新能力升次版本，修复、性能和文档变更升补丁版本。信息不足以证明不兼容时，按已确认变化选择最小合理的递增，并在交付报告中说明依据，不因此中断版本准备。
+2. 只用 `python scripts/change_version.py <版本>` 同步版本声明，然后检查 `python scripts/change_version.py --check`。
+3. 更新英文 `README.md`、`docs/API.md`、中文 `docs/API_CN.md`、`docs/index.md`，以及本次变更影响的其他公开文档。中英文文档中的功能和限制保持一致。
+4. 编写 `outputs/01_dist/release-notes-v<版本>.md`，使用英文，列出本版本实际变化和兼容信息。该说明留在分发输出目录，供用户审阅及 GitHub Release 使用。
+5. 完成文档后运行 `python scripts/build_wheels.py`。脚本清理旧 wheel 和 sdist，构建 `PYTHON_VERSIONS` 中每个 Python 版本的 Windows wheel 和一个 sdist，并核对每个 wheel 的版本、解释器标签、类型文件与原生扩展。
+6. 构建成功后核对 `outputs/01_dist/` 中本版本的完整资产集合及英文 release notes。执行 `python scripts/verify_wheel.py outputs/01_dist`，确认每个 wheel、sdist 和 release notes 均对应同一个版本。
+7. 将版本变更、文档、release notes 和全部本地核验结果报告给用户，然后停止等待检查。不得自行推送 GitHub、创建/更新 Release、推送 tag 或发布 PyPI。用户检查并明确授权后，才执行其授权的发布动作。
+
+轮子矩阵和输出目录由脚本统一控制。项目使用 `outputs/01_dist/`，不得另建 `outputs/01/dist/` 平行目录。
+
 ## 3. 输出目录 `outputs/`（根目录只留一个出口）
 
 **所有构建与运行输出统一放根目录 `outputs/` 下**：
@@ -61,7 +73,7 @@ outputs/
 - **没有二进制依赖就不要创建 `bin/`** —— 根目录保持简洁。
 - `bin/` 下大文件（>100MB）按 `rules/08` §6 处理；是否进 Git 由许可证与体积决定，默认问用户。
 
-## 5. pypmxvmd 现状对照（版本 2.8.2；规范升级前基线 `487225c`）
+## 5. pypmxvmd 现状对照（版本 2.10.0；IK Cython 构建基线 `b6d9962`）
 
 | 规则 | 现状 | 结论 |
 | --- | --- | --- |
@@ -72,9 +84,13 @@ outputs/
 | 构建缓存 | setuptools/Cython 可生成工具中间文件；工具自管缓存按工具生命周期处理 | 保持被忽略，不纳入源码提交 |
 | `bin/` | 无独立二进制依赖（Cython 编译的 `.pyd` 在包内随 wheel 发布） | ✓ 不创建 |
 
-## 6. 构建与 GitHub Release 发布要求
+## 6. 构建与 GitHub Release / PyPI 发布要求
 
 GitHub Release 与 PyPI 共同构成对外发布面，面向公开用户，硬约束如下：
+
+- **版本准备必须先完成并停在本地检查点**：严格按 §2.1 更新版本、英文 README、英中 API/文档首页、英文 release notes，并构建、核验全部受支持 wheel 和 sdist。核对内容和资产后汇报并等待用户检查。
+- **发布操作必须等用户检查并明确授权**：在用户批准前，不推送 Git、tag，不创建或修改 GitHub Release，不上传或发布 PyPI。构建成功本身不代表发布授权。
+- **Release notes 文件**：每个新版本必须有 `outputs/01_dist/release-notes-v<版本>.md`。标题、正文、变更列表与安装说明全部为英文，不包含 AI 来源字段。GitHub Release 使用该文件作为说明。
 
 - **每次构建前先清空旧产物**：`scripts/build_wheels.py` 在开始构建前删除
   `outputs/01_dist/` 下的 `*.whl` 与 `*.tar.gz`，避免上一次版本的产物混进本次发布；
@@ -84,7 +100,7 @@ GitHub Release 与 PyPI 共同构成对外发布面，面向公开用户，硬�
   **禁止**写中文，也**禁止**任何来源字段。中文说明只留在仓库内 `.agents/docs/`。
 - **必须附全部支持的 wheel 与 sdist**：
   - wheel 矩阵由 `scripts/build_wheels.py` 的 `PYTHON_VERSIONS` 决定，必须覆盖
-    `requires-python` 允许的全部版本，当前为 3.11 / 3.12 / 3.13，由 `uv build --python`
+    `requires-python` 允许的全部版本，当前为 3.11 / 3.12 / 3.13 / 3.14 / 3.15，由 `uv build --python`
     逐个构建；
   - **低于最低支持版本的构建未经测试、不受支持，不得发布**（例如 cp38/39/310）；
     不能因为“可能装得上”就纳入发布面；
@@ -96,4 +112,4 @@ GitHub Release 与 PyPI 共同构成对外发布面，面向公开用户，硬�
   补传资产用 `gh release upload <tag> <文件> --clobber`。`GITHUB_TOKEN` 失效时用
   `env -u GITHUB_TOKEN gh ...` 走 keyring 凭据，不要为此回退到手改网页。
 - **发布后核对**：`gh release view <tag> --json assets` 的资产数量必须等于
-  wheel 版本数 + 1（sdist），并与 PyPI 同版本的文件清单一致。
+  wheel 版本数 + 1（sdist），并与 PyPI 同版本的文件清单一致。PyPI 上传后逐项核对文件名、版本和 wheel 标签与本地构建清单一致。

@@ -6,13 +6,13 @@
 
 | 项 | 约束 |
 | --- | --- |
-| Python | 元数据 `>=3.11`；开发、CI 和原生构建固定 3.11.12 |
+| Python | 元数据 `>=3.11,<3.16`，支持 CPython 3.11–3.15；开发与原生构建基线为 3.11.12 |
 | 依赖管理 | `uv`；`pyproject.toml` + `uv.lock` 是唯一真源 |
 | 测试 | `pytest`；默认 `-n auto`，benchmark 必须 `-n 0` |
 | 格式化 / import / lint | 只用 `ruff`，禁止 black / isort / flake8 |
 | 类型检查 | 只用 `ty`，禁止 mypy / pyright |
 | 运行时依赖 | 核心为零；`numpy` / `scipy` 仅在 extras `all` |
-| 目标平台 | Windows 10/11 64bit；wheel 仅 `cp311-win_amd64` |
+| 目标平台 | Windows 10/11 64bit；wheel 矩阵 `cp311`–`cp315-win_amd64` |
 
 `ruff` 与 `ty` 都是开发依赖，不得放进核心 `dependencies`。存量配置、依赖、pre-commit hook
 或现行命令中不得继续调用 black / isort / flake8 / mypy / pyright。

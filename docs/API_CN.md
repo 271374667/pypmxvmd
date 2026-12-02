@@ -2,9 +2,9 @@
 
 PyPMXVMD 是一个用于解析和修改 MikuMikuDance (MMD) 文件的 Python 库。
 
-**版本**: 2.9.0
-**Python要求**: >= 3.11
-**加速**: 支持可选 Cython 快速解析与二进制 I/O，若不可用将自动回退到纯 Python 解析。
+**版本**: 2.10.0
+**Python要求**: >= 3.11, < 3.16（CPython 3.11–3.15）
+**加速**: 支持可选 Cython 解析、二进制 I/O 与 IK 求值；扩展不可用或 IK 求解失败时自动回退到 Python。
 
 ---
 
@@ -204,6 +204,8 @@ camera = VmdCameraSampler(motion).sample(12.5)
 - 求值覆盖 FK、付与、固定轴扭转、Bone/Group Morph 和受限 CCD。普通付与取来源骨的有效局部
   增量；AppendLocal 把来源骨的模型变换表达在接收骨父级坐标中。IK 结果记录开关来源、迭代数、
   残差和停机原因。多条链按阶段、变形层和索引依次执行。
+- 2.10.0 起，编译版可选用 Cython 加速 IK 向量和四元数内核。扩展不可用或求解失败时会恢复当前
+  链状态并由纯 Python 求解器重试。
 - `PmxPoseOptions` 选择求值阶段（`before_physics` / `after_physics`），提供按外部父级键编号的变换，
   以及按骨骼索引的物理后模型变换。缺少必要输入或遇到未支持的依赖时，受影响骨骼的变换为
   `None`，并附上依赖路径。物理由调用方求解，库只接收结果。

@@ -1,7 +1,7 @@
 # PyPMXVMD · 架构总览
 
 > 类型: 活文档（原地更新，不编号、不归档）  |  最后更新: 2026-12-02
-> 基线 commit: `e831b18`  |  适用版本: `2.9.0` 开发分支
+> 基线 commit: `b6d9962`  |  适用版本: `2.10.0` 本地构建待确认
 > 维护: AI 在四个关键节点更新（见 `.agents/rules/15_architecture_doc.md` §4）
 
 ## 1. 这个项目是干什么的
@@ -15,7 +15,7 @@
 
 ## 2. 外部形态
 
-- **交付物**：Python 库、sdist 与 Windows CPython 3.11 64bit wheel；没有 CLI、GUI、服务或数据库。
+- **交付物**：Python 库、sdist 与 Windows CPython 3.11–3.15 64bit wheel；没有 CLI、GUI、服务或数据库。
 - **调用入口**：`import pypmxvmd`；公开加载/保存、PMX 文档、编辑器、事务、换装和运动修复 API
   从 `pypmxvmd/__init__.py` 导出。
 - **运行方式**：核心库零运行时依赖；`pip install "pypmxvmd[all]"` 才启用 numpy/scipy 数值能力；
@@ -166,6 +166,7 @@
 
 | 日期 | commit | 改了什么 |
 | --- | --- | --- |
+| 2026-12-02 | `b6d9962` 后 | 版本提升至 2.10.0；加入 IK Cython 加速与失败回退，扩展 Windows CPython 支持至 3.11–3.15，并将 wheel 构建矩阵对齐 `requires-python` |
 | 2026-12-02 | `e831b18` 后 | IK 求值增加可选 Cython 数值内核与失败回退 |
 | 2026-11-29 | `ac0f714` 后 | 移除 GitHub Actions CI 工作流；构建、测试与发布继续由本地脚本和人工流程执行 |
 | 2026-11-28 | `7d46fea` 后 | 公开文档补全骨架求值的依赖查询、Morph 路径与视线用法；README 与文档首页同步特性入口；AGENTS 增加能力索引与 2.9.0 交付状态 |

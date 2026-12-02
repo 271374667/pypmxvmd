@@ -1,8 +1,8 @@
 # PyPMXVMD
 
 PyPMXVMD reads, validates, edits and writes MikuMikuDance PMX, VMD and VPD files from
-Python. The core package has no required third-party runtime dependencies, and the optional
-Cython extensions fall back to pure Python when they are unavailable.
+Python. The core package has no required third-party runtime dependencies, and optional
+Cython extensions accelerate parsing, binary I/O and IK evaluation with Python fallback.
 
 ## Features
 
@@ -11,6 +11,7 @@ Cython extensions fall back to pure Python when they are unavailable.
 - Transactional PMX editing for bones, rigid bodies, joints and materials
 - Read-only pose evaluation: FK, append transforms, fixed-axis twist, Bone/Group Morphs,
   constrained CCD IK, VMD binding, camera sampling and bounded gaze rotation
+- Optional Cython acceleration for IK evaluation, with state restoration and Python retry on solve failure
 - Facial control with the built-in Tda V4X catalog and cross-model expression resolution
 - Outfit observation, weight transfer, motion diagnostics and protected repair plans
 
@@ -48,4 +49,5 @@ uv run python scripts/build_cython.py
 uv build
 ```
 
-The `pypmxvmd` package is tested on Windows with CPython 3.11, 3.12 and 3.13.
+The package supports Windows CPython 3.11 through 3.15. Python 3.11.12 remains the
+development and native-build baseline.

@@ -16,24 +16,24 @@
 
 ## 1. 项目速览
 
-> 当前战略（2026-11-28）：PyPMXVMD 是三项目主线，先建设 Python AI 操作层。2.9.0 已交付只读
-> PMX 骨架求值与 VMD 绑定；第一阶段按损坏 IK、换装/权重迁移、PMXEditor 常用 API、空物理生成
+> 当前战略（2026-12-02）：PyPMXVMD 是三项目主线，先建设 Python AI 操作层。2.10.0 增加 IK Cython
+> 数值加速、纯 Python 自动回退，并扩展 Windows CPython 支持至 3.11–3.15；第一阶段按损坏 IK、换装/权重迁移、PMXEditor 常用 API、空物理生成
 > 继续推进。当前执行清单见 `.agents/docs/todo/0006_PyPMXVMD第一阶段AI操作层路线.md`，战略说明见
 > `.agents/docs/knowledge/software/0004_三项目战略路线_以PyPMXVMD为主线.md`，动态状态见
 > `.agents/docs/checkpoint/0001_当前进度与接手指南.md`。
 
 | 项目 | 内容 |
 | --- | --- |
-| 名称 | `pypmxvmd` 2.9.0 |
+| 名称 | `pypmxvmd` 2.10.0 |
 | 简介 | MikuMikuDance 的 PMX / VMD / VPD 文件读写与编辑库 |
-| 技术栈 | Python 3.11.12 + uv + setuptools + Cython（可选加速）+ pytest |
+| 技术栈 | 支持 CPython 3.11–3.15；开发与原生构建基线 Python 3.11.12 + uv + setuptools + Cython（可选加速）+ pytest |
 | 代码入口 | `pypmxvmd/__init__.py`（公开 API 与便捷函数） |
-| 能力索引 | 骨架求值与 VMD 绑定在 `pypmxvmd/common/kinematics/`；换装、诊断与修复在 `pypmxvmd/common/pmx/`；公开用法见 `docs/API_CN.md` 对应章节 |
+| 能力索引 | 骨架求值、VMD 绑定与可选 Cython IK 在 `pypmxvmd/common/kinematics/`；换装、诊断与修复在 `pypmxvmd/common/pmx/`；公开用法见 `docs/API_CN.md` 对应章节 |
 | 运行时依赖 | **无**（核心解析零依赖）；`numpy` / `scipy` 为可选 extras `all` |
 | 环境同步 | `uv sync` |
 | 测试 | `uv run pytest`（默认 `-n auto` 并行；benchmark 必须 `-n 0`） |
 | 构建 | `python scripts/build_cython.py` → `python scripts/build_wheels.py` |
-| 目标平台 | Windows 10/11 64bit（`uv build` 覆盖 cp311/cp312/cp313） |
+| 目标平台 | Windows 10/11 64bit（`uv build` 覆盖 cp311/cp312/cp313/cp314/cp315） |
 | 远程 | `origin` → https://github.com/271374667/pypmxvmd.git |
 | 规范版本 | v5（2026-11-27，对齐 project-ai-normalize v1.0.0：中文注释、新增模块强制 OOP、分阶段分支、无 AI trailer、只装 pre-commit、temp 五类归位） |
 | **架构总览** | **`.agents/ARCHITECTURE.md`——每次会话无条件必读**（目标、模块职责、交互与关键不变量） |
@@ -144,10 +144,11 @@ pypmxvmd/
     **禁止**在 `outputs/` 根下直接放文件（见 `rules/13`）。
     **版本号只通过 `scripts/change_version.py <版本>` 修改**（一次同步 pyproject、`__version__`、
     uv.lock、README 徽章、公开文档与架构总览），**禁止**手工逐处替换。
-    **GitHub Release 必须附全部支持的 wheel 与 sdist**：矩阵由 `scripts/build_wheels.py`
-    的 `PYTHON_VERSIONS` 决定并覆盖 `requires-python` 允许的全部版本，**禁止只传单一版本**；
-    低于最低支持版本的构建未经测试、不得发布；构建前先清空 `outputs/01_dist/` 旧产物；
-    标题与说明一律英文（见 `rules/13` §6）。
+    **新版本流程**：用户给出版本号时原样采用；未给出时根据上一正式版本、提交记录和变更内容按 SemVer 自动选择。
+    用 `change_version.py` 后更新英文 README、`docs/API.md`、中文 `docs/API_CN.md`、`docs/index.md` 和受影响的双语文档，
+    在 `outputs/01_dist/release-notes-v<版本>.md` 写英文说明，再构建并核验完整 wheel 矩阵和 sdist。
+    本地构建成功后报告版本、提交与产物并停止，等用户检查并明确授权，才可推送 GitHub、创建 Release 或发布 PyPI。
+    细则见 `rules/13` §6。
 19. **交接优先**：用户表示「上下文过长 / 要开始新的对话」或类似意思时，**立即停下手上的任务**，
     先检查并更新架构总览，再写交接 checkpoint 到 `.agents/docs/checkpoint/` 并同步动态交接页（0001），
     再输出可复制的新对话启动提示词（流程与模板见 `rules/01` §7）；不许边继续干活边交接。
@@ -157,6 +158,7 @@ pypmxvmd/
     `Args` / `Returns` 等与专有名词保留原文）；存量英文注释按模块分批改写，只动注释文字不动代码语义（见 `rules/02` §4）。
 22. **新增模块强制 OOP**：新写的 `.py` 业务函数一律入类，并有与模块同名的门面类；`pypmxvmd/` 现有公开 API
     属存量例外，不迁移、不顺手重构（见 `rules/02` §2.1）。
+23. **新版本发布需用户检查**：版本准备必须更新 release notes 并完成全矩阵本地构建和产物核验；用户检查前不得推送、创建 GitHub Release 或上传 PyPI（见 `rules/13` §6）。
 
 ---
 
@@ -211,7 +213,7 @@ uv run ruff format .             # 格式化
 uv run ruff check . --fix        # lint + import 排序 + 自动修复
 uv run ty check pypmxvmd         # 类型检查
 python scripts/build_cython.py   # 编译 Cython 扩展
-python scripts/build_wheels.py   # 打包 cp311-win_amd64 wheel 到 outputs/01_dist/
+python scripts/build_wheels.py   # 打包 cp311-cp315-win_amd64 wheel 到 outputs/01_dist/
 python scripts/change_version.py 2.8.1  # 统一改版本号；--check 校验各处是否一致
 python .agents/tools/taskmgr.py list         # 查看激活任务与队列
 python .agents/tools/newdoc.py --root . check # 校验文档编号、链接与任务索引
