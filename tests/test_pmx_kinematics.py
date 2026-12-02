@@ -618,3 +618,70 @@ def test_skeleton_dependency_and_descendant_caches_enforce_bounds_and_validation
     for index in range(140):
         skeleton.dependencies([index])
     assert len(skeleton._dep_cache) <= 128
+
+
+def test_ik_pruning_preserves_branch_grant_fixed_axis_and_scene_root() -> None:
+    """验证 IK 局部子图剪枝与延后刷新不改变旁支、付与、固定轴与场景变换。"""
+    model = _model(
+        PmxBone("根"),
+        PmxBone("中段", parent_index=0, position=[1, 0, 0]),
+        PmxBone(
+            "中间固定轴",
+            parent_index=1,
+            position=[1.5, 0, 0],
+            fixed_axis=[0, 0, 1],
+        ),
+        PmxBone("末端", parent_index=2, position=[2, 0, 0]),
+        PmxBone(
+            "控制",
+            position=[1.4, 0.8, 0],
+            bone_flags=BoneFlags(ik=True),
+            ik_target_index=3,
+            ik_loop_count=60,
+            ik_angle_limit=0.3,
+            ik_links=[PmxBoneIkLink(1), PmxBoneIkLink(0)],
+        ),
+        PmxBone("旁支饰品", parent_index=0, position=[0, 1, 0]),
+        PmxBone("旁支末梢", parent_index=5, position=[0, 2, 0]),
+        PmxBone(
+            "旁支付与",
+            parent_index=0,
+            position=[0, -1, 0],
+            bone_flags=BoneFlags(inherit_rot=True),
+            inherit_parent_index=1,
+            inherit_ratio=0.5,
+        ),
+    )
+    skeleton = PmxSkeleton.compile(model)
+    evaluator = PmxPoseEvaluator(skeleton)
+    pose = PmxPoseInput(ik_enabled={4: True})
+    scene_root = PmxTransform((10.0, 20.0, 30.0), (0.0, 0.0, 0.0, 1.0))
+    options = PmxPoseOptions(scene_root=scene_root)
+
+    full = evaluator.evaluate(pose, options=options)
+    partial = evaluator.evaluate(pose, bone_indices=(3, 6, 7), options=options)
+
+    assert full.ik_results[0].converged
+    for idx in (3, 6, 7):
+        assert partial.bone(idx) == full.bone(idx)
+    # 旁支与场景变换均应正确刷新
+    for idx in range(len(model.bones)):
+        bone_pose = full.bone(idx)
+        assert bone_pose.model_transform is not None
+        assert bone_pose.scene_transform is not None
+        assert bone_pose.scene_transform.translation == pytest.approx(
+            (
+                bone_pose.model_transform.translation[0] + 10.0,
+                bone_pose.model_transform.translation[1] + 20.0,
+                bone_pose.model_transform.translation[2] + 30.0,
+            ),
+            abs=1e-12,
+        )
+    # 旁支饰品应随根骨旋转而偏离初始 (0, 1, 0)
+    branch_tip = full.bone(6).model_transform
+    assert branch_tip is not None
+    assert branch_tip.translation != pytest.approx((0.0, 2.0, 0.0), abs=1e-3)
+    # 旁支付与应继承中段一半旋转
+    grant_pose = full.bone(7).local_transform
+    assert grant_pose is not None
+    assert grant_pose.rotation != (0.0, 0.0, 0.0, 1.0)

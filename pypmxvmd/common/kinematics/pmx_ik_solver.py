@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from math import acos, atan2, hypot, pi
+from math import acos, atan2, hypot, pi, sqrt
 from typing import Literal
 
 from ..vmd.vmd_frame_codec import Quaternion, Vec3
@@ -10,6 +10,7 @@ from .pmx_kinematics_math import PmxKinematicsMath as Math
 from .pmx_skeleton import PmxBoneSnapshot, PmxIkLinkSnapshot
 
 _EPS = 1e-12
+_EPS_SQ = _EPS * _EPS
 _IDENTITY: Quaternion = (0.0, 0.0, 0.0, 1.0)
 _AXES: tuple[Vec3, ...] = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
 
@@ -53,12 +54,15 @@ class PmxIkSolver:
         local_rotation: Callable[[int], Quaternion],
         parent_rotation: Callable[[int], Quaternion],
         update: Callable[[int], None],
+        *,
+        flush: Callable[[], None] | None = None,
     ) -> None:
         self._rotations = rotations
         self._position = position
         self._local_rotation = local_rotation
         self._parent_rotation = parent_rotation
         self._update = update
+        self._flush = flush
 
     def solve(
         self,
@@ -70,56 +74,87 @@ class PmxIkSolver:
         """执行链接顺序和每步弧度上限并保留残差最小的合法姿态。"""
         target = chain.ik_target_index
         assert target is not None
-        initial = self._distance(chain.index, target)
+        controller_pos = self._position(chain.index)
+        initial = self._distance_to(controller_pos, target)
         angles: dict[int, Vec3] = {}
-        for link in chain.ik_links:
-            if link.limit_min is None or link.limit_max is None:
+        links = chain.ik_links
+        link_axes: list[tuple[int, int]] = []
+        for link in links:
+            low, high = link.limit_min, link.limit_max
+            if low is None or high is None:
+                link_axes.append((-1, -1))
                 continue
+            m0 = high[0] - low[0] > _EPS
+            m1 = high[1] - low[1] > _EPS
+            m2 = high[2] - low[2] > _EPS
+            movable_count = m0 + m1 + m2
+            single_axis = 0 if m0 else (1 if m1 else 2)
+            link_axes.append((movable_count, single_axis))
             local = self._local_rotation(link.bone_index)
-            bounded = Math.limit_angles(
-                local, link.limit_min, link.limit_max, (0.0, 0.0, 0.0)
-            )
+            bounded = Math.limit_angles(local, low, high, (0.0, 0.0, 0.0))
             angles[link.bone_index] = bounded
             self._apply_local(link.bone_index, local, Math.euler_xyz(bounded))
 
-        best = self._distance(chain.index, target)
-        saved = self._snapshot(chain)
+        unique_links = tuple(dict.fromkeys(link.bone_index for link in links))
+        rotations = self._rotations
+        saved: list[Quaternion] = [
+            rotations.get(idx, _IDENTITY) for idx in unique_links
+        ]
+        best_sq = self._distance_sq_to(controller_pos, target)
+        best = sqrt(best_sq)
+        tolerance_sq = tolerance * tolerance
+        dirty_since_save = False
         iterations = 0
         tried_fold = False
         seed: int | None = None
         reason: Literal["converged", "iteration_limit", "stalled"] = "iteration_limit"
         step = chain.ik_angle_limit or 0.0
-        for _ in range(chain.ik_loop_count or 0):
+        loop_count = chain.ik_loop_count or 0
+        for _ in range(loop_count):
             if best <= tolerance:
                 break
             iterations += 1
             previous = best
-            for link in chain.ik_links:
+            for link, movable_info in zip(links, link_axes, strict=True):
                 if link.bone_index == seed:
                     continue
-                self._step(chain.index, target, link, step, angles)
-                residual = self._distance(chain.index, target)
-                if residual < best:
-                    best = residual
-                    saved = self._snapshot(chain)
-                if best <= tolerance:
-                    break
+                self._step(
+                    chain.index,
+                    target,
+                    link,
+                    step,
+                    angles,
+                    controller_pos,
+                    movable_info,
+                )
+                dirty_since_save = True
+                residual_sq = self._distance_sq_to(controller_pos, target)
+                if residual_sq < best_sq:
+                    best_sq = residual_sq
+                    best = sqrt(residual_sq)
+                    for idx_pos, bone_idx in enumerate(unique_links):
+                        saved[idx_pos] = rotations.get(bone_idx, _IDENTITY)
+                    dirty_since_save = False
+                    if best_sq <= tolerance_sq:
+                        break
             seed = None
             if previous - best <= _EPS:
-                if (
-                    not tried_fold
-                    and iterations < (chain.ik_loop_count or 0)
-                    and len(chain.ik_links) > 1
-                ):
+                if not tried_fold and iterations < loop_count and len(links) > 1:
                     tried_fold = True
-                    seed = self._seed_fold(target, chain.ik_links, step, angles)
+                    seed = self._seed_fold(target, links, step, angles)
                     if seed is not None:
+                        dirty_since_save = True
                         continue
                 reason = "stalled"
                 break
-        for index, rotation in saved.items():
-            self._rotations[index] = rotation
-            self._update(index)
+        if dirty_since_save:
+            for bone_idx, rotation in zip(unique_links, saved, strict=True):
+                rotations[bone_idx] = rotation
+            if self._flush is not None:
+                self._flush()
+            else:
+                for bone_idx in unique_links:
+                    self._update(bone_idx)
         if best <= tolerance:
             reason = "converged"
         return PmxIkResult(
@@ -129,7 +164,7 @@ class PmxIkSolver:
             source,
             iterations,
             initial,
-            self._distance(chain.index, target),
+            self._distance_to(controller_pos, target),
             best,
             reason,
             affected,
@@ -142,7 +177,17 @@ class PmxIkSolver:
         }
 
     def _distance(self, first: int, second: int) -> float:
-        return hypot(*Math.subtract(self._position(first), self._position(second)))
+        return self._distance_to(self._position(first), second)
+
+    def _distance_sq_to(self, origin: Vec3, target: int) -> float:
+        pos = self._position(target)
+        dx = origin[0] - pos[0]
+        dy = origin[1] - pos[1]
+        dz = origin[2] - pos[2]
+        return dx * dx + dy * dy + dz * dz
+
+    def _distance_to(self, origin: Vec3, target: int) -> float:
+        return sqrt(self._distance_sq_to(origin, target))
 
     def _apply_local(
         self, index: int, current: Quaternion, desired: Quaternion
@@ -160,27 +205,54 @@ class PmxIkSolver:
         link: PmxIkLinkSnapshot,
         step: float,
         angles: dict[int, Vec3],
+        controller_pos: Vec3 | None = None,
+        movable_info: tuple[int, int] | None = None,
     ) -> None:
         if step <= _EPS:
             return
         index = link.bone_index
         pivot = self._position(index)
         inverse = Math.conjugate(self._parent_rotation(index))
-        first = Math.rotate(inverse, Math.subtract(self._position(target), pivot))
-        second = Math.rotate(inverse, Math.subtract(self._position(controller), pivot))
-        if min(hypot(*first), hypot(*second)) <= _EPS:
+        target_pos = self._position(target)
+        ctrl_pos = (
+            self._position(controller) if controller_pos is None else controller_pos
+        )
+        first = Math.rotate(
+            inverse,
+            (
+                target_pos[0] - pivot[0],
+                target_pos[1] - pivot[1],
+                target_pos[2] - pivot[2],
+            ),
+        )
+        second = Math.rotate(
+            inverse,
+            (
+                ctrl_pos[0] - pivot[0],
+                ctrl_pos[1] - pivot[1],
+                ctrl_pos[2] - pivot[2],
+            ),
+        )
+        first_sq = first[0] * first[0] + first[1] * first[1] + first[2] * first[2]
+        second_sq = (
+            second[0] * second[0] + second[1] * second[1] + second[2] * second[2]
+        )
+        if first_sq <= _EPS_SQ or second_sq <= _EPS_SQ:
             return
         current = self._local_rotation(index)
         low, high = link.limit_min, link.limit_max
         if low is not None and high is not None:
-            m0 = high[0] - low[0] > _EPS
-            m1 = high[1] - low[1] > _EPS
-            m2 = high[2] - low[2] > _EPS
-            movable_count = m0 + m1 + m2
+            if movable_info is None:
+                m0 = high[0] - low[0] > _EPS
+                m1 = high[1] - low[1] > _EPS
+                m2 = high[2] - low[2] > _EPS
+                movable_count = m0 + m1 + m2
+                axis = 0 if m0 else (1 if m1 else 2)
+            else:
+                movable_count, axis = movable_info
             if movable_count == 0:
                 return
             if movable_count == 1:
-                axis = 0 if m0 else (1 if m1 else 2)
                 angle = self._hinge(first, second, angles[index], axis, low, high, step)
                 angles[index] = angle
                 self._apply_local(index, current, Math.euler_xyz(angle))
@@ -196,7 +268,12 @@ class PmxIkSolver:
             if low is not None and high is not None:
                 bounded = Math.limit_angles(desired, low, high, angles[index])
                 desired = Math.euler_xyz(bounded)
-                dot = abs(sum(a * b for a, b in zip(current, desired, strict=True)))
+                dot = abs(
+                    current[0] * desired[0]
+                    + current[1] * desired[1]
+                    + current[2] * desired[2]
+                    + current[3] * desired[3]
+                )
                 if 2 * acos(min(dot, 1.0)) > step + 1e-9:
                     fraction /= 2
                     continue
@@ -233,7 +310,10 @@ class PmxIkSolver:
                         )
                         candidate = Math.euler_xyz(bounded)
                     dot = abs(
-                        sum(a * b for a, b in zip(current, candidate, strict=True))
+                        current[0] * candidate[0]
+                        + current[1] * candidate[1]
+                        + current[2] * candidate[2]
+                        + current[3] * candidate[3]
                     )
                     magnitude = 2 * acos(min(1.0, dot))
                     if not 1e-8 < magnitude <= step + 1e-9:

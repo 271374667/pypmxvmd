@@ -140,7 +140,10 @@ class _DependencyCacheEntry:
 
     report: PmxDependencyReport
     order: tuple[int, ...]
+    order_set: frozenset[int]
     dirty_orders: dict[int, tuple[int, ...]]
+    ik_affected_orders: dict[int, tuple[int, ...]]
+    ik_deferred_orders: dict[int, tuple[int, ...]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,6 +177,18 @@ class PmxSkeleton:
         init=False, repr=False, compare=False
     )
     _ik_link_indices: Mapping[int, tuple[int, ...]] = field(
+        init=False, repr=False, compare=False
+    )
+    _ik_minimal_orders: Mapping[int, Mapping[int, tuple[int, ...]]] = field(
+        init=False, repr=False, compare=False
+    )
+    _ik_minimal_union: Mapping[int, tuple[int, ...]] = field(
+        init=False, repr=False, compare=False
+    )
+    _ik_affected_order: Mapping[int, tuple[int, ...]] = field(
+        init=False, repr=False, compare=False
+    )
+    _ik_deferred_order: Mapping[int, tuple[int, ...]] = field(
         init=False, repr=False, compare=False
     )
     _descendants_cache: dict[int, Mapping[int, tuple[int, ...]]] = field(
@@ -216,13 +231,20 @@ class PmxSkeleton:
 
         ik_static: dict[int, bool] = {}
         ik_links_map: dict[int, tuple[int, ...]] = {}
+        ik_minimal_orders: dict[int, Mapping[int, tuple[int, ...]]] = {}
+        ik_minimal_union: dict[int, tuple[int, ...]] = {}
+        ik_affected_order: dict[int, tuple[int, ...]] = {}
+        ik_deferred_order: dict[int, tuple[int, ...]] = {}
+        topo = self.topological_order
         for controller in self.ik_order:
             chain = self.bones[controller]
             target = chain.ik_target_index
             if target is None:
                 continue
-            ik_links_map[controller] = tuple(link.bone_index for link in chain.ik_links)
+            link_indices = tuple(link.bone_index for link in chain.ik_links)
+            ik_links_map[controller] = link_indices
             affected = self._ik_affected.get(controller, ())
+            affected_set = set(affected)
             ancestors: set[int] = set()
             parent = self.bones[target].parent_index
             while parent >= 0:
@@ -230,7 +252,7 @@ class PmxSkeleton:
                 parent = self.bones[parent].parent_index
             ik_static[controller] = (
                 bool(chain.ik_links)
-                and controller not in affected
+                and controller not in affected_set
                 and all(
                     link.bone_index in ancestors
                     and self.bones[link.bone_index].external_parent_index is None
@@ -241,8 +263,39 @@ class PmxSkeleton:
                     for link in chain.ik_links
                 )
             )
+            # 预计算 IK 迭代期最小更新子图与链尾旁支刷新表。
+            read_nodes = (target, *link_indices)
+            prereqs_of_reads = set(self._walk_edges(read_nodes, self._prerequisites))
+            per_link: dict[int, tuple[int, ...]] = {}
+            minimal_union: set[int] = set()
+            for link_index in link_indices:
+                if link_index in per_link:
+                    continue
+                desc = self._walk_edges((link_index,), self._dependents)
+                minimal_set = set(desc) & prereqs_of_reads
+                minimal_union.update(minimal_set)
+                per_link[link_index] = tuple(i for i in topo if i in minimal_set)
+            ik_minimal_orders[controller] = MappingProxyType(per_link)
+            ik_minimal_union[controller] = tuple(i for i in topo if i in minimal_union)
+            aff_order = tuple(i for i in topo if i in affected_set)
+            ik_affected_order[controller] = aff_order
+            ik_deferred_order[controller] = tuple(
+                i for i in aff_order if i not in minimal_union
+            )
         object.__setattr__(self, "_ik_static_supported", MappingProxyType(ik_static))
         object.__setattr__(self, "_ik_link_indices", MappingProxyType(ik_links_map))
+        object.__setattr__(
+            self, "_ik_minimal_orders", MappingProxyType(ik_minimal_orders)
+        )
+        object.__setattr__(
+            self, "_ik_minimal_union", MappingProxyType(ik_minimal_union)
+        )
+        object.__setattr__(
+            self, "_ik_affected_order", MappingProxyType(ik_affected_order)
+        )
+        object.__setattr__(
+            self, "_ik_deferred_order", MappingProxyType(ik_deferred_order)
+        )
         object.__setattr__(self, "_descendants_cache", {})
         object.__setattr__(self, "_full_dep_entry", [])
         object.__setattr__(self, "_dep_cache", OrderedDict())
@@ -662,7 +715,14 @@ class PmxSkeleton:
             if is_full
             else tuple(i for i in self.topological_order if i in required_paths)
         )
-        entry = _DependencyCacheEntry(report, order, {})
+        entry = _DependencyCacheEntry(
+            report,
+            order,
+            frozenset(order),
+            {},
+            dict(self._ik_affected_order) if is_full else {},
+            dict(self._ik_deferred_order) if is_full else {},
+        )
         if is_full:
             self._full_dep_entry.append(entry)
         else:
@@ -674,6 +734,34 @@ class PmxSkeleton:
     def ik_affected(self, controller: int) -> tuple[int, ...]:
         """返回控制骨的链接及父级和付与关系的下游索引。"""
         return self._ik_affected[controller]
+
+    def _ik_affected_order_for(
+        self, entry: _DependencyCacheEntry, controller: int
+    ) -> tuple[int, ...]:
+        """返回指定依赖项内按拓扑序排列的受影响骨骼索引。"""
+        cached = entry.ik_affected_orders.get(controller)
+        if cached is not None:
+            return cached
+        order_set = entry.order_set
+        filtered = tuple(
+            i for i in self._ik_affected_order.get(controller, ()) if i in order_set
+        )
+        entry.ik_affected_orders[controller] = filtered
+        return filtered
+
+    def _ik_deferred_order_for(
+        self, entry: _DependencyCacheEntry, controller: int
+    ) -> tuple[int, ...]:
+        """返回指定依赖项内 IK 迭代期延后刷新的旁支骨骼拓扑序。"""
+        cached = entry.ik_deferred_orders.get(controller)
+        if cached is not None:
+            return cached
+        order_set = entry.order_set
+        filtered = tuple(
+            i for i in self._ik_deferred_order.get(controller, ()) if i in order_set
+        )
+        entry.ik_deferred_orders[controller] = filtered
+        return filtered
 
     def descendants(self, index: int) -> Mapping[int, tuple[int, ...]]:
         """查询包括自身在内的父级及付与下游路径。"""

@@ -27,6 +27,8 @@ try:
 except Exception:
     _CythonPmxIkSolver = None
 
+_BUILTIN_CYTHON_SOLVER = _CythonPmxIkSolver
+_ZERO_VEC: Vec3 = (0.0, 0.0, 0.0)
 _IDENTITY: Quaternion = (0.0, 0.0, 0.0, 1.0)
 
 
@@ -253,10 +255,36 @@ class PmxPoseEvaluator:
                 self._skeleton.bone(index)
         frame = _PoseFrame(self._skeleton, pose, settings, dep_entry, self._morph_graph)
         ik_results = frame.compute()
+        scene = settings.scene_root
+        if scene is None:
+            result_bones = {index: frame.bones[index] for index in requested}
+        else:
+            scene_trans = scene.translation
+            scene_rot = scene.rotation
+            result_bones = {}
+            for index in requested:
+                bone_pose = frame.bones[index]
+                model_tf = bone_pose.model_transform
+                if model_tf is None:
+                    result_bones[index] = bone_pose
+                else:
+                    s_trans, s_rot = Math.compose(
+                        scene_trans, scene_rot, model_tf.translation, model_tf.rotation
+                    )
+                    result_bones[index] = PmxBonePose(
+                        bone_pose.index,
+                        bone_pose.rest_offset,
+                        bone_pose.animation_delta,
+                        bone_pose.local_transform,
+                        model_tf,
+                        PmxTransform._from_trusted(s_trans, s_rot),
+                        bone_pose.status,
+                        bone_pose.diagnostics,
+                    )
         return PmxPoseResult(
             self._skeleton.fingerprint,
             settings.phase,
-            {index: frame.bones[index] for index in requested},
+            result_bones,
             dependencies,
             ik_results,
             pose.display_enabled,
@@ -308,10 +336,17 @@ class _PoseFrame:
         self.skeleton = skeleton
         self.pose = pose
         self.options = options
+        self._dep_entry = dep_entry
         self.dependencies = dep_entry.report
         self.order = dep_entry.order
+        self._order_set = dep_entry.order_set
         self._morph_graph = morph_graph
+        bone_count = len(skeleton.bones)
         self.bones: dict[int, PmxBonePose] = {}
+        self._local_trans: list[Vec3 | None] = [None] * bone_count
+        self._local_rot: list[Quaternion | None] = [None] * bone_count
+        self._model_trans: list[Vec3 | None] = [None] * bone_count
+        self._model_rot: list[Quaternion | None] = [None] * bone_count
         self.local_ik: dict[int, Quaternion] = {}
         self._diagnostics: dict[int, list[PmxPoseDiagnostic]] = {}
         self._base = dict(pose.bone_deltas)
@@ -321,6 +356,8 @@ class _PoseFrame:
         self._solver: _IkSolver | None = None
         self._python_solver: PmxIkSolver | None = None
         self._cython_active = False
+        self._active_minimal_orders: Mapping[int, tuple[int, ...]] | None = None
+        self._active_minimal_union: tuple[int, ...] | None = None
         for issue in pose.binding_diagnostics:
             self._diagnostics.setdefault(issue.bone_path[0], []).append(issue)
 
@@ -333,24 +370,40 @@ class _PoseFrame:
             self._local_rotation,
             self._parent_rotation,
             self._update,
+            flush=self._flush_active_ik,
         )
         self._solver = self._python_solver
         if _CythonPmxIkSolver is not None:
             try:
-                self._solver = _CythonPmxIkSolver(
-                    self.local_ik,
-                    self._position,
-                    self._local_rotation,
-                    self._parent_rotation,
-                    self._update,
-                )
+                if _CythonPmxIkSolver is _BUILTIN_CYTHON_SOLVER:
+                    self._solver = _CythonPmxIkSolver(
+                        self.local_ik,
+                        self._position,
+                        self._local_rotation,
+                        self._parent_rotation,
+                        self._update,
+                        flush=self._flush_active_ik,
+                    )
+                else:
+                    self._solver = _CythonPmxIkSolver(
+                        self.local_ik,
+                        self._position,
+                        self._local_rotation,
+                        self._parent_rotation,
+                        self._update,
+                    )
                 self._cython_active = True
             except Exception:
                 self._solver = self._python_solver
         return self._solver
 
     def _parent_rotation(self, index: int) -> Quaternion:
-        return self._parent(self.skeleton.bones[index]).rotation
+        parent_index = self.skeleton.bones[index].parent_index
+        if parent_index < 0:
+            return _IDENTITY
+        rot = self._model_rot[parent_index]
+        assert rot is not None
+        return rot
 
     def compute(self) -> tuple[PmxIkResult, ...]:
         """执行 Morph、变形、物理前后的 IK 与外部姿态组合。"""
@@ -485,6 +538,10 @@ class _PoseFrame:
                 diagnostics = []
             diagnostics.append(PmxPoseDiagnostic("invalid_fixed_axis", (index,)))
         if diagnostics:
+            self._local_trans[index] = None
+            self._local_rot[index] = None
+            self._model_trans[index] = None
+            self._model_rot[index] = None
             self.bones[index] = PmxBonePose(
                 index,
                 bone.rest_offset,
@@ -496,9 +553,20 @@ class _PoseFrame:
                 tuple(dict.fromkeys(diagnostics)),
             )
             return
-        parent = self._parent(bone)
+        if parent_index < 0:
+            parent_trans = _ZERO_VEC
+            parent_rot = _IDENTITY
+        else:
+            p_trans = self._model_trans[parent_index]
+            p_rot = self._model_rot[parent_index]
+            assert p_trans is not None
+            assert p_rot is not None
+            parent_trans = p_trans
+            parent_rot = p_rot
         if external is not None:
-            parent = self._compose(external, parent)
+            parent_trans, parent_rot = Math.compose(
+                external.translation, external.rotation, parent_trans, parent_rot
+            )
         base = self._base.get(index, self._identity)
         translation = (
             bone.rest_offset
@@ -516,62 +584,159 @@ class _PoseFrame:
             )
         )
         if inherit_index is not None:
-            inherited_translation, inherited_rotation = self._append(bone, parent)
+            inherited_translation, inherited_rotation = self._append_raw(
+                bone, parent_rot
+            )
             translation = Math.add(translation, inherited_translation)
             rotation = Math.multiply(rotation, inherited_rotation)
         if bone.fixed_axis is not None:
             rotation = Math.fixed_axis_unit(
                 rotation, self.skeleton._unit_fixed_axis[index]
             )
-        local = PmxTransform._from_trusted(translation, rotation)
-        model = self._compose(parent, local) if physics is None else physics
-        if physics is not None:
-            inverse = Math.conjugate(parent.rotation)
-            local = PmxTransform._from_trusted(
-                Math.rotate(
-                    inverse, Math.subtract(model.translation, parent.translation)
-                ),
-                Math.multiply(inverse, model.rotation),
+        if physics is None:
+            model_trans, model_rot = Math.compose(
+                parent_trans, parent_rot, translation, rotation
             )
-        scene = self.options.scene_root
+        else:
+            model_trans = physics.translation
+            model_rot = physics.rotation
+            inverse = Math.conjugate(parent_rot)
+            translation = Math.rotate(inverse, Math.subtract(model_trans, parent_trans))
+            rotation = Math.multiply(inverse, model_rot)
+        self._local_trans[index] = translation
+        self._local_rot[index] = rotation
+        self._model_trans[index] = model_trans
+        self._model_rot[index] = model_rot
         self.bones[index] = PmxBonePose(
             index,
             bone.rest_offset,
             delta,
-            local,
-            model,
-            None if scene is None else self._compose(scene, model),
+            PmxTransform._from_trusted(translation, rotation),
+            PmxTransform._from_trusted(model_trans, model_rot),
+            None,
             "available",
         )
 
-    def _append(
-        self, bone: PmxBoneSnapshot, parent: PmxTransform
+    def _compute_bone_fast(self, index: int) -> None:
+        """IK 迭代期轻量更新单骨局部与模型变换,跳过对象与诊断分配。"""
+        bone = self.skeleton.bones[index]
+        parent_index = bone.parent_index
+        if parent_index < 0:
+            parent_trans = _ZERO_VEC
+            parent_rot = _IDENTITY
+        else:
+            p_trans = self._model_trans[parent_index]
+            p_rot = self._model_rot[parent_index]
+            assert p_trans is not None
+            assert p_rot is not None
+            parent_trans = p_trans
+            parent_rot = p_rot
+        ext_index = bone.external_parent_index
+        if ext_index is not None:
+            external = self.options.external_parents[ext_index]
+            parent_trans, parent_rot = Math.compose(
+                external.translation, external.rotation, parent_trans, parent_rot
+            )
+        base = self._base.get(index)
+        if base is None:
+            translation = bone.rest_offset
+            ik_rotation = self.local_ik.get(index)
+            rotation = _IDENTITY if ik_rotation is None else ik_rotation
+        else:
+            translation = Math.add(bone.rest_offset, base.translation)
+            ik_rotation = self.local_ik.get(index)
+            rotation = (
+                base.rotation
+                if ik_rotation is None
+                else Math.multiply(ik_rotation, base.rotation)
+            )
+        if bone.inherit_parent_index is not None:
+            inherited_translation, inherited_rotation = self._append_raw(
+                bone, parent_rot
+            )
+            translation = Math.add(translation, inherited_translation)
+            rotation = Math.multiply(rotation, inherited_rotation)
+        if bone.fixed_axis is not None:
+            rotation = Math.fixed_axis_unit(
+                rotation, self.skeleton._unit_fixed_axis[index]
+            )
+        physics = (
+            self.options.physics_transforms.get(index) if self._after_physics else None
+        )
+        if physics is None:
+            model_trans, model_rot = Math.compose(
+                parent_trans, parent_rot, translation, rotation
+            )
+        else:
+            model_trans = physics.translation
+            model_rot = physics.rotation
+            inverse = Math.conjugate(parent_rot)
+            translation = Math.rotate(inverse, Math.subtract(model_trans, parent_trans))
+            rotation = Math.multiply(inverse, model_rot)
+        self._local_trans[index] = translation
+        self._local_rot[index] = rotation
+        self._model_trans[index] = model_trans
+        self._model_rot[index] = model_rot
+
+    def _materialize_bone(self, index: int) -> None:
+        """从扁平变换缓存物化单骨的不可变 PmxBonePose。"""
+        bone = self.skeleton.bones[index]
+        delta = self.pose.bone_deltas.get(index, self._identity)
+        l_trans = self._local_trans[index]
+        l_rot = self._local_rot[index]
+        m_trans = self._model_trans[index]
+        m_rot = self._model_rot[index]
+        assert l_trans is not None
+        assert l_rot is not None
+        assert m_trans is not None
+        assert m_rot is not None
+        self.bones[index] = PmxBonePose(
+            index,
+            bone.rest_offset,
+            delta,
+            PmxTransform._from_trusted(l_trans, l_rot),
+            PmxTransform._from_trusted(m_trans, m_rot),
+            None,
+            "available",
+        )
+
+    def _append_raw(
+        self, bone: PmxBoneSnapshot, parent_rot: Quaternion
     ) -> tuple[Vec3, Quaternion]:
         source = bone.inherit_parent_index
         assert source is not None
-        grant = self.bones[source]
         if not bone.inherit_local:
             # 普通付与使用局部增量。父节点旋转会在 FK 时另行应用。
-            transform = grant.local_transform
-            assert transform is not None
-            displacement = Math.subtract(transform.translation, grant.rest_offset)
-            rotation = transform.rotation
+            l_trans = self._local_trans[source]
+            l_rot = self._local_rot[source]
+            assert l_trans is not None
+            assert l_rot is not None
+            displacement = Math.subtract(
+                l_trans, self.skeleton.bones[source].rest_offset
+            )
+            rotation = l_rot
         else:
-            transform = grant.model_transform
-            assert transform is not None
-            inverse = Math.conjugate(parent.rotation)
+            m_trans = self._model_trans[source]
+            m_rot = self._model_rot[source]
+            assert m_trans is not None
+            assert m_rot is not None
+            inverse = Math.conjugate(parent_rot)
             rest = self.skeleton.bones[source].position
-            displacement = Math.rotate(
-                inverse, Math.subtract(transform.translation, rest)
-            )
-            rotation = Math.multiply(
-                Math.multiply(inverse, transform.rotation), parent.rotation
-            )
+            displacement = Math.rotate(inverse, Math.subtract(m_trans, rest))
+            rotation = Math.multiply(Math.multiply(inverse, m_rot), parent_rot)
         ratio = bone.inherit_ratio or 0.0
         return (
-            Math.scale(displacement, ratio) if bone.inherit_trans else (0.0, 0.0, 0.0),
+            Math.scale(displacement, ratio) if bone.inherit_trans else _ZERO_VEC,
             Math.slerp_identity(rotation, ratio) if bone.inherit_rot else _IDENTITY,
         )
+
+    def _flush_active_ik(self) -> None:
+        """在写回最佳局部旋转后按拓扑序一次性刷新当前 IK 最小子图。"""
+        minimal_union = self._active_minimal_union
+        if minimal_union is None:
+            return
+        for item in minimal_union:
+            self._compute_bone_fast(item)
 
     def _solve(self, index: int) -> PmxIkResult:
         chain = self.skeleton.bones[index]
@@ -589,40 +754,62 @@ class _PoseFrame:
         elif not self._supported(chain, target, affected):
             reason = "unsupported_chain"
         elif any(
-            self.bones[item].model_transform is None
-            for item in (index, target, *(link.bone_index for link in chain.ik_links))
+            self._model_trans[item] is None
+            for item in (index, target, *self.skeleton._ik_link_indices[index])
         ):
             reason = "unavailable_dependencies"
         else:
             solver = self._ensure_solver()
-            if not self._cython_active:
-                return solver.solve(chain, affected, source, self.options.ik_tolerance)
-            rotation_indices = tuple(link.bone_index for link in chain.ik_links)
-            rotations_before = {
-                bone_index: self.local_ik[bone_index]
-                for bone_index in rotation_indices
-                if bone_index in self.local_ik
-            }
-            bones_before = {
-                bone_index: self.bones[bone_index]
-                for bone_index in affected
-                if bone_index in self.bones
-            }
+            minimal_orders = self.skeleton._ik_minimal_orders[index]
+            minimal_union = self.skeleton._ik_minimal_union[index]
+            self._active_minimal_orders = minimal_orders
+            self._active_minimal_union = minimal_union
             try:
-                return solver.solve(chain, affected, source, self.options.ik_tolerance)
-            except Exception:
-                for bone_index in rotation_indices:
-                    if bone_index in rotations_before:
-                        self.local_ik[bone_index] = rotations_before[bone_index]
-                    else:
-                        self.local_ik.pop(bone_index, None)
-                self.bones.update(bones_before)
-                self._cython_active = False
-                self._solver = self._python_solver
-                assert self._python_solver is not None
-                return self._python_solver.solve(
-                    chain, affected, source, self.options.ik_tolerance
-                )
+                if not self._cython_active:
+                    result = solver.solve(
+                        chain, affected, source, self.options.ik_tolerance
+                    )
+                else:
+                    rotation_indices = self.skeleton._ik_link_indices[index]
+                    rotations_before = {
+                        bone_index: self.local_ik[bone_index]
+                        for bone_index in rotation_indices
+                        if bone_index in self.local_ik
+                    }
+                    try:
+                        result = solver.solve(
+                            chain, affected, source, self.options.ik_tolerance
+                        )
+                    except Exception:
+                        self._active_minimal_orders = None
+                        self._active_minimal_union = None
+                        for bone_index in rotation_indices:
+                            if bone_index in rotations_before:
+                                self.local_ik[bone_index] = rotations_before[bone_index]
+                            else:
+                                self.local_ik.pop(bone_index, None)
+                        for item in self.skeleton._ik_affected_order_for(
+                            self._dep_entry, index
+                        ):
+                            self._compute_bone(item)
+                        self._cython_active = False
+                        self._solver = self._python_solver
+                        assert self._python_solver is not None
+                        self._active_minimal_orders = minimal_orders
+                        self._active_minimal_union = minimal_union
+                        result = self._python_solver.solve(
+                            chain, affected, source, self.options.ik_tolerance
+                        )
+            finally:
+                self._active_minimal_orders = None
+                self._active_minimal_union = None
+            order_set = self._order_set
+            for item in minimal_union:
+                if item in order_set:
+                    self._materialize_bone(item)
+            for item in self.skeleton._ik_deferred_order_for(self._dep_entry, index):
+                self._compute_bone(item)
+            return result
         if reason in ("unsupported_chain", "unavailable_dependencies"):
             for link in chain.ik_links:
                 self._mark(link.bone_index, reason, ik_controller=index)
@@ -657,6 +844,13 @@ class _PoseFrame:
         )
 
     def _update(self, index: int) -> None:
+        minimal_orders = self._active_minimal_orders
+        if minimal_orders is not None:
+            order = minimal_orders.get(index)
+            if order is not None:
+                for item in order:
+                    self._compute_bone_fast(item)
+                return
         if index not in self._dirty:
             downstream = self.skeleton.descendants(index)
             self._dirty[index] = tuple(
@@ -665,26 +859,12 @@ class _PoseFrame:
         for item in self._dirty[index]:
             self._compute_bone(item)
 
-    def _parent(self, bone: PmxBoneSnapshot) -> PmxTransform:
-        if bone.parent_index < 0:
-            return self._identity
-        parent = self.bones[bone.parent_index].model_transform
-        assert parent is not None
-        return parent
-
     def _position(self, index: int) -> Vec3:
-        transform = self.bones[index].model_transform
-        assert transform is not None
-        return transform.translation
+        trans = self._model_trans[index]
+        assert trans is not None
+        return trans
 
     def _local_rotation(self, index: int) -> Quaternion:
-        transform = self.bones[index].local_transform
-        assert transform is not None
-        return transform.rotation
-
-    @staticmethod
-    def _compose(parent: PmxTransform, local: PmxTransform) -> PmxTransform:
-        translation, rotation = Math.compose(
-            parent.translation, parent.rotation, local.translation, local.rotation
-        )
-        return PmxTransform._from_trusted(translation, rotation)
+        rot = self._local_rot[index]
+        assert rot is not None
+        return rot

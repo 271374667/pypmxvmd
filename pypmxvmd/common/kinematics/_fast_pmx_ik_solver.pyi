@@ -12,6 +12,8 @@ class PmxIkSolver:
         local_rotation: Callable[[int], Quaternion],
         parent_rotation: Callable[[int], Quaternion],
         update: Callable[[int], None],
+        *,
+        flush: Callable[[], None] | None = None,
     ) -> None: ...
     def solve(
         self,
