@@ -1,7 +1,7 @@
 # PyPMXVMD · 架构总览
 
 > 类型: 活文档（原地更新，不编号、不归档）  |  最后更新: 2026-12-02
-> 基线 commit: `b6d9962`  |  适用版本: `2.10.0` 本地构建待确认
+> 基线 commit: `efd4c8e`  |  适用版本: `2.11.0` 本地构建待确认
 > 维护: AI 在四个关键节点更新（见 `.agents/rules/15_architecture_doc.md` §4）
 
 ## 1. 这个项目是干什么的
@@ -48,7 +48,7 @@
 | `pypmxvmd/common/pmx/motion_diagnostics.py` | PMX + VMD 的根链、IK、显示与名称映射只读诊断 | `diagnose_pmx_motion` | 结构化诊断报告 | models、parsers | motion_repair、顶层 API |
 | `pypmxvmd/common/pmx/motion_repair.py` | 诊断后的候选、编辑、选择和受保护 apply | `propose_*` / `select_*` / `apply_*` | 可审计修复协议 | diagnostics、transaction、writer、validator | 顶层 API |
 | `pypmxvmd/common/pmx/material_compatibility.py` | 检测并拆分超过游戏渲染器局部索引上限的 Material 批次 | `detect_material_vertex_limit_issues`、`repair_material_vertex_limits` | 不可变诊断与受保护新路径修复结果 | models、parser、writer | 顶层 API、Rebuilder |
-| `scripts/` | Cython、wheel、分发验证与版本号维护 | `build_cython.py`、`build_wheels.py`、`verify_wheel.py`、`change_version.py` | 可复现构建流程与单一版本入口 | uv/setuptools | 开发者 |
+| `scripts/` | Cython、wheel、分发验证、基准与版本号维护 | `build_cython.py`、`build_wheels.py`、`verify_wheel.py`、`benchmark_ik.py`、`test_wheels.py`、`change_version.py` | 可复现构建、基准报告、wheel 隔离验证与单一版本入口 | uv/setuptools | 开发者 |
 | `.agents/tools/` | 编号/引用校验与 todo 任务调度 | `newdoc.py`、`taskmgr.py` | 文档检查、单一激活任务索引 | Python 标准库 | 项目协作流程 |
 | `.githooks/` | Git 提交前代码检查 | `pre-commit` | 对暂存 `.py` 跑 ruff + ty（缺工具放行） | uv、ruff、ty | 本地 Git 配置 |
 | `outputs/` | 分发物、构建中间物与正式运行输出 | `01_dist/`、`02_build/`、`03_运行输出/` | 被忽略的工程产物 | 构建/运行工具 | 开发者 |
@@ -81,8 +81,9 @@
   Camera、Light、Shadow、IK 整段可以按类型重建或从供体文档原样复制。
 - **骨架求值流程**：`PmxSkeleton.compile` 复制求值字段并验证依赖；`VmdPoseBinding.bind`
   按唯一可编码名映射轨道并记录冲突；`PmxPoseEvaluator` 按依赖闭包求值。结果只读，写回仍需
-  显式 VMD 编辑事务。IK 优先使用可选 Cython 数值内核；扩展不可用或求解失败时恢复本次 IK 状态并由
-  Python 求解器继续。`PmxMorphDependencies` 与 `PmxEyeAim` 复用同一骨架指纹，不写模型。
+  显式 VMD 编辑事务。IK 优先使用可选 Cython 原生内核（CCD 主循环与全骨架 FK+IK 级联在 C 层，
+  只物化被请求骨骼）；扩展不可用或求解失败时恢复本次 IK 状态并由 Python 求解器继续。
+  `PmxMorphDependencies` 与 `PmxEyeAim` 复用同一骨架指纹，不写模型。
 - 表情目录从严格 PMX 提取或按内置模型版本加载。写出使用唯一可编码的模型原名，显式映射绑定目录
   指纹，近似和可选省略由调用方决定。
 - 面部门面按实际轨道、帧号和字段仲裁冲突并保护用户选定的旧轨道。校准视线时使用显式空间及继承
@@ -166,6 +167,7 @@
 
 | 日期 | commit | 改了什么 |
 | --- | --- | --- |
+| 2026-12-02 | `efd4c8e` 后 | 版本提升至 2.11.0；IK 内核与全骨架 FK/IK 级联下沉 C 层并按需物化，新增基准报告与 wheel 隔离验证脚本 |
 | 2026-12-02 | `b6d9962` 后 | 版本提升至 2.10.0；加入 IK Cython 加速与失败回退，扩展 Windows CPython 支持至 3.11–3.15，并将 wheel 构建矩阵对齐 `requires-python` |
 | 2026-12-02 | `e831b18` 后 | IK 求值增加可选 Cython 数值内核与失败回退 |
 | 2026-11-29 | `ac0f714` 后 | 移除 GitHub Actions CI 工作流；构建、测试与发布继续由本地脚本和人工流程执行 |

@@ -344,7 +344,7 @@ from .common.vmd.vmd_track_operations import (
     VmdTrackOperations,
 )
 
-__version__ = "2.10.0"
+__version__ = "2.11.0"
 __author__ = "PythonImporter"
 __description__ = "Python MikuMikuDance File Parser"
 

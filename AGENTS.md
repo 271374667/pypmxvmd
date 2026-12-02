@@ -24,7 +24,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 名称 | `pypmxvmd` 2.10.0 |
+| 名称 | `pypmxvmd` 2.11.0 |
 | 简介 | MikuMikuDance 的 PMX / VMD / VPD 文件读写与编辑库 |
 | 技术栈 | 支持 CPython 3.11–3.15；开发与原生构建基线 Python 3.11.12 + uv + setuptools + Cython（可选加速）+ pytest |
 | 代码入口 | `pypmxvmd/__init__.py`（公开 API 与便捷函数） |

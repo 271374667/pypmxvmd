@@ -8,7 +8,7 @@ Python MikuMikuDance File Parser Library
 
 [![Python Version](https://img.shields.io/badge/python-3.11%20%E2%80%93%203.15-blue.svg)](https://www.python.org/downloads/)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.10.0-orange.svg)](https://github.com/271374667/pypmxvmd)
+[![Version](https://img.shields.io/badge/version-2.11.0-orange.svg)](https://github.com/271374667/pypmxvmd)
 
 PyPMXVMD is a Python library for parsing and modifying MikuMikuDance (MMD) files, supporting the following formats:
 
@@ -35,7 +35,8 @@ PyPMXVMD is a Python library for parsing and modifying MikuMikuDance (MMD) files
 - Conversion between binary and text formats
 - Object-oriented API design, easy to use
 - Distributed type information via `py.typed`
-- Optional Cython acceleration for VMD/PMX parsing, binary I/O and IK evaluation, with automatic Python fallback
+- Optional Cython acceleration for VMD/PMX parsing, binary I/O and IK evaluation, with automatic Python fallback;
+  the native IK kernel runs the CCD loop and the whole-skeleton FK/IK cascade in C
 - PMX parsing currently uses the canonical Cursor model for complete public results
 - PMX core parsing remains dependency-light; surface fitting is available with
   the optional `all` extra (`numpy` and `scipy`)
@@ -488,11 +489,28 @@ uv run --python 3.11.12 --no-sync ruff check pypmxvmd tests scripts
 # Type checking
 uv run --python 3.11.12 --no-sync ty check pypmxvmd
 
+# Reproduce the IK benchmark report under outputs/03_运行输出/
+uv run --python 3.11.12 --no-sync python scripts/benchmark_ik.py
+
+# Install every built wheel in an isolated environment and run targeted tests
+uv run --python 3.11.12 --no-sync python scripts/test_wheels.py
+
 # Build sdist and the platform wheel
 uv build
 ```
 
 ## Changelog
+
+### v2.11.0
+- Moved the CCD IK solve loop into a native Cython kernel with no Python callbacks
+- Added a resident whole-skeleton FK/IK workspace that only materializes the requested
+  bones, keeping non-requested bones in C buffers
+- Published benchmark tooling (`scripts/benchmark_ik.py`) and isolated wheel verification
+  (`scripts/test_wheels.py`); the bundled scenarios measured roughly 18x-26x end-to-end
+  and around 30x IK kernel speedup on one Windows machine
+- Kept the Python fallback contract: native failures restore the chain state and retry
+  with the Python solver
+- No public API change; existing calls need no migration
 
 ### v2.10.0
 - Added optional Cython acceleration for IK vector and quaternion calculations

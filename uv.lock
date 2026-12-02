@@ -541,7 +541,7 @@ wheels = [
 
 [[package]]
 name = "pypmxvmd"
-version = "2.10.0"
+version = "2.11.0"
 source = { editable = "." }
 
 [package.optional-dependencies]
