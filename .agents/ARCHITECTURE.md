@@ -1,7 +1,7 @@
 # PyPMXVMD · 架构总览
 
 > 类型: 活文档（原地更新，不编号、不归档）  |  最后更新: 2026-12-02
-> 基线 commit: `efd4c8e`  |  适用版本: `2.11.0` 本地构建待确认
+> 基线 commit: `d066c2e`  |  适用版本: `2.11.0`（2026-12-02 已发布 GitHub Release 与 PyPI）
 > 维护: AI 在四个关键节点更新（见 `.agents/rules/15_architecture_doc.md` §4）
 
 ## 1. 这个项目是干什么的
