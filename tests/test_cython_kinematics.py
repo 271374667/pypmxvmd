@@ -5,7 +5,13 @@ from time import perf_counter
 
 import pytest
 
-from pypmxvmd import PmxPoseEvaluator, PmxPoseInput, PmxSkeleton
+from pypmxvmd import (
+    PmxPoseEvaluator,
+    PmxPoseInput,
+    PmxPoseOptions,
+    PmxSkeleton,
+    PmxTransform,
+)
 from pypmxvmd.common.kinematics import pmx_pose_evaluator
 from pypmxvmd.common.models.pmx import BoneFlags, PmxBone, PmxBoneIkLink, PmxModel
 
@@ -460,6 +466,95 @@ def test_native_ik_workspace_matches_python_result(monkeypatch, case_name) -> No
 
 
 @pytest.mark.cython
+@pytest.mark.skipif(
+    _CompiledPmxIkSolver is None,
+    reason="Cython IK 扩展未编译 请先运行 python scripts/build_cython.py",
+)
+def test_native_resident_partial_query_and_scene_root_parity(monkeypatch) -> None:
+    """常驻 C 缓冲在部分查询与 scene_root 组合下与纯 Python 保持 1e-12 等价。"""
+    model, ik_enabled = _realistic_humanoid_model()
+    skeleton = PmxSkeleton.compile(model)
+    pose = PmxPoseInput(
+        bone_deltas={
+            0: PmxTransform((0.25, -0.1, 0.4), (0.0, 0.1, 0.0, 0.99498743710662)),
+        },
+        ik_enabled=ik_enabled,
+    )
+    options = PmxPoseOptions(
+        scene_root=PmxTransform(
+            (1.5, -2.0, 0.75), (0.0, 0.3826834323650898, 0.0, 0.9238795325112867)
+        )
+    )
+    partial_indices = tuple(
+        b.index
+        for b in skeleton.bones
+        if b.name_jp
+        in ("全ての親", "左つま先", "右つま先", "左靴飾0_2", "右足首局部付与")
+    )
+
+    native_eval = PmxPoseEvaluator(skeleton)
+    actual_full = native_eval.evaluate(pose, options=options)
+    actual_partial = native_eval.evaluate(
+        pose, bone_indices=partial_indices, options=options
+    )
+
+    monkeypatch.setattr(pmx_pose_evaluator, "_CythonPmxIkSolver", None)
+    py_eval = PmxPoseEvaluator(skeleton)
+    expected_full = py_eval.evaluate(pose, options=options)
+    expected_partial = py_eval.evaluate(
+        pose, bone_indices=partial_indices, options=options
+    )
+
+    _assert_pose_equivalent(actual_full, expected_full)
+    _assert_pose_equivalent(actual_partial, expected_partial)
+    assert tuple(actual_partial.bones.keys()) == partial_indices
+    for bone_pose in actual_partial.bones.values():
+        assert bone_pose.scene_transform is not None
+
+
+@pytest.mark.cython
+@pytest.mark.skipif(
+    _CompiledPmxIkSolver is None,
+    reason="Cython IK 扩展未编译 请先运行 python scripts/build_cython.py",
+)
+def test_native_resident_failure_exports_and_falls_back_to_python(
+    monkeypatch,
+) -> None:
+    """常驻模式 solve_chain_in_place 异常时导出缓冲并透明回退纯 Python。"""
+    model, ik_enabled = _realistic_humanoid_model()
+    skeleton = PmxSkeleton.compile(model)
+    pose = PmxPoseInput(ik_enabled=ik_enabled)
+
+    monkeypatch.setattr(pmx_pose_evaluator, "_CythonPmxIkSolver", None)
+    expected = PmxPoseEvaluator(skeleton).evaluate(pose)
+    monkeypatch.undo()
+
+    evaluator = PmxPoseEvaluator(skeleton)
+    real_ws = evaluator._get_native_workspace()
+    assert real_ws is not None
+    calls = 0
+
+    class FailingResidentWorkspace:
+        supports_full_fk = True
+
+        def begin_frame_fk(self, order_tuple, base_map):
+            return real_ws.begin_frame_fk(order_tuple, base_map)
+
+        def solve_chain_in_place(self, *args, **kwargs):
+            nonlocal calls
+            calls += 1
+            raise RuntimeError("模拟常驻求解中断")
+
+        def export_to_lists(self, *args, **kwargs):
+            return real_ws.export_to_lists(*args, **kwargs)
+
+    monkeypatch.setattr(evaluator, "_get_native_workspace", FailingResidentWorkspace)
+    actual = evaluator.evaluate(pose)
+    assert calls == 1
+    _assert_pose_equivalent(actual, expected)
+
+
+@pytest.mark.cython
 @pytest.mark.benchmark
 @pytest.mark.skipif(
     _CompiledPmxIkSolver is None,
@@ -524,15 +619,16 @@ def _measure_end_to_end_and_ik(
     pose: PmxPoseInput,
     *,
     repeats: int,
+    bone_indices: tuple[int, ...] | None = None,
 ) -> tuple[float, float, object]:
     """分别测量端到端求值耗时与 IK 求解内核累计耗时。"""
     evaluator = PmxPoseEvaluator(skeleton)
     # 预热一次, 确保静态计划与工作缓冲已就绪
-    result = evaluator.evaluate(pose)
+    result = evaluator.evaluate(pose, bone_indices=bone_indices)
 
     start = perf_counter()
     for _ in range(repeats):
-        result = evaluator.evaluate(pose)
+        result = evaluator.evaluate(pose, bone_indices=bone_indices)
     total_time = perf_counter() - start
 
     # 通过包装 _PoseFrame._solve 统计 IK 内核耗时(不影响默认原生分支选择)
@@ -551,7 +647,7 @@ def _measure_end_to_end_and_ik(
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(pmx_pose_evaluator._PoseFrame, "_solve", timed_solve)
         for _ in range(repeats):
-            evaluator.evaluate(pose)
+            evaluator.evaluate(pose, bone_indices=bone_indices)
 
     return total_time, ik_time, result
 
@@ -565,20 +661,34 @@ def _measure_end_to_end_and_ik(
 def test_ik_native_benchmark_trend(monkeypatch) -> None:
     """串行测量原生 Cython 通道在两节链与 160 骨模型上的端到端与 IK 耗时。"""
     cases = (
-        ("folding-chain(80x)", _folding_model(), {3: True}, 80),
-        ("humanoid-160(80x)", *_realistic_humanoid_model(), 80),
+        ("folding-chain(80x)", _folding_model(), {3: True}, 80, None),
+        ("humanoid-160-all(80x)", *_realistic_humanoid_model(), 80, None),
+        (
+            "humanoid-160-4ikbones(80x)",
+            *_realistic_humanoid_model(),
+            80,
+            "ik_end_bones",
+        ),
     )
-    for label, model, ik_enabled, repeats in cases:
+    for label, model, ik_enabled, repeats, bone_spec in cases:
         skeleton = PmxSkeleton.compile(model)
+        if bone_spec == "ik_end_bones":
+            bone_indices: tuple[int, ...] | None = tuple(
+                b.index
+                for b in skeleton.bones
+                if b.name_jp in ("左つま先", "右つま先", "左靴飾0_2", "右靴飾0_2")
+            )
+        else:
+            bone_indices = bone_spec
         pose = PmxPoseInput(ik_enabled=ik_enabled)
 
         native_total, native_ik, native_res = _measure_end_to_end_and_ik(
-            skeleton, pose, repeats=repeats
+            skeleton, pose, repeats=repeats, bone_indices=bone_indices
         )
 
         monkeypatch.setattr(pmx_pose_evaluator, "_CythonPmxIkSolver", None)
         py_total, py_ik, py_res = _measure_end_to_end_and_ik(
-            skeleton, pose, repeats=repeats
+            skeleton, pose, repeats=repeats, bone_indices=bone_indices
         )
         monkeypatch.undo()
 

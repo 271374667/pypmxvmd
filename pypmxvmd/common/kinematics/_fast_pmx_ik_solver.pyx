@@ -6,6 +6,10 @@
 # cython: nonecheck=False
 # cython: infer_types=True
 
+from cpython.object cimport PyObject, PyTypeObject
+from cpython.ref cimport Py_INCREF, Py_XDECREF
+from cpython.tuple cimport PyTuple_New, PyTuple_SET_ITEM
+from cpython.float cimport PyFloat_FromDouble
 from libc.math cimport (
     acos as c_acos,
     asin as c_asin,
@@ -20,6 +24,7 @@ from libc.math cimport (
     sqrt as c_sqrt,
 )
 from libc.stdlib cimport calloc, free, malloc
+from libc.string cimport memset
 
 include "pmx_ik_solver.py"
 
@@ -850,67 +855,292 @@ cdef inline int _seed_fold_c(
     return -1
 
 
-cdef class _NativeIkChain:
-    """保存单条 IK 链的只读 C 结构化拓扑与限位规划。"""
+cdef void _solve_chain_nogil(
+    Vec3C controller_pos,
+    int target_idx,
+    int num_minimal,
+    int num_links,
+    int loop_count,
+    double step,
+    double tolerance,
+    const _NativeBoneNode *nodes,
+    const _NativeIkLink *links,
+    const int *update_orders,
+    const int *minimal_union,
+    const unsigned char *has_base,
+    const Vec3C *base_trans,
+    const QuatC *base_rot,
+    unsigned char *has_ik,
+    QuatC *ik_rot,
+    Vec3C *local_trans,
+    QuatC *local_rot,
+    Vec3C *model_trans,
+    QuatC *model_rot,
+    Vec3C *angles,
+    QuatC *saved,
+    int *out_iterations,
+    double *out_initial,
+    double *out_final,
+    double *out_best,
+    int *out_reason,
+    int *err,
+) noexcept nogil:
+    """在纯 C nogil 环境中执行单条 IK 链的完整 CCD 求解循环。"""
+    cdef double initial_residual = c_sqrt(_vec3_dist_sq(controller_pos, model_trans[target_idx]))
+    cdef double final_residual = initial_residual
+    cdef double best_sq = 0.0
+    cdef double best = 0.0
+    cdef double tolerance_sq = tolerance * tolerance
+    cdef double previous
+    cdef double residual_sq
+    cdef bint dirty_since_save = False
+    cdef bint tried_fold = False
+    cdef int iterations = 0
+    cdef int seed = -1
+    cdef int reason = _REASON_ITERATION_LIMIT
+    cdef int i, j, it, u
+    cdef Vec3C zero_v = _vec3_make(0.0, 0.0, 0.0)
+    cdef QuatC id_q = _quat_identity()
+    cdef Vec3C bounded
 
-    cdef _NativeBoneNode *nodes
+    for j in range(num_links):
+        if links[j].has_limits != 0:
+            u = links[j].bone_local
+            bounded = _limit_angles_c(
+                local_rot[u], links[j].limit_min, links[j].limit_max, zero_v,
+            )
+            angles[j] = bounded
+            _apply_local_c(
+                j, local_rot[u], _euler_xyz_c(bounded),
+                nodes, links, update_orders, has_base, base_trans, base_rot,
+                has_ik, ik_rot, local_trans, local_rot, model_trans, model_rot, err,
+            )
+            if err[0] != 0:
+                break
+
+    if err[0] == 0:
+        for j in range(num_links):
+            u = links[j].bone_local
+            saved[j] = ik_rot[u] if has_ik[u] != 0 else id_q
+        best_sq = _vec3_dist_sq(controller_pos, model_trans[target_idx])
+        best = c_sqrt(best_sq)
+        for it in range(loop_count):
+            if best <= tolerance:
+                break
+            iterations += 1
+            previous = best
+            for j in range(num_links):
+                if links[j].bone_local == seed:
+                    continue
+                _step_c(
+                    controller_pos, target_idx, j, step,
+                    nodes, links, update_orders, has_base, base_trans, base_rot,
+                    has_ik, ik_rot, local_trans, local_rot, model_trans, model_rot,
+                    angles, err,
+                )
+                if err[0] != 0:
+                    break
+                dirty_since_save = True
+                residual_sq = _vec3_dist_sq(controller_pos, model_trans[target_idx])
+                if residual_sq < best_sq:
+                    best_sq = residual_sq
+                    best = c_sqrt(residual_sq)
+                    for i in range(num_links):
+                        u = links[i].bone_local
+                        saved[i] = ik_rot[u] if has_ik[u] != 0 else id_q
+                    dirty_since_save = False
+                    if best_sq <= tolerance_sq:
+                        break
+            if err[0] != 0:
+                break
+            seed = -1
+            if previous - best <= _C_EPS:
+                if not tried_fold and iterations < loop_count and num_links > 1:
+                    tried_fold = True
+                    seed = _seed_fold_c(
+                        target_idx, num_links, step,
+                        nodes, links, update_orders, has_base, base_trans, base_rot,
+                        has_ik, ik_rot, local_trans, local_rot, model_trans, model_rot,
+                        angles, err,
+                    )
+                    if err[0] != 0:
+                        break
+                    if seed >= 0:
+                        dirty_since_save = True
+                        continue
+                reason = _REASON_STALLED
+                break
+        if err[0] == 0:
+            if dirty_since_save:
+                for j in range(num_links):
+                    u = links[j].bone_local
+                    ik_rot[u] = saved[j]
+                    has_ik[u] = 1
+                for i in range(num_minimal):
+                    _compute_bone_c(
+                        minimal_union[i], nodes, has_base, base_trans, base_rot,
+                        has_ik, ik_rot, local_trans, local_rot, model_trans, model_rot,
+                        err,
+                    )
+                    if err[0] != 0:
+                        break
+            if err[0] == 0:
+                if best <= tolerance:
+                    reason = _REASON_CONVERGED
+                final_residual = c_sqrt(
+                    _vec3_dist_sq(controller_pos, model_trans[target_idx])
+                )
+
+    out_iterations[0] = iterations
+    out_initial[0] = initial_residual
+    out_final[0] = final_residual
+    out_best[0] = best
+    out_reason[0] = reason
+
+
+cdef class _NativeIkChain:
+    """保存单条 IK 链的只读 C 结构化拓扑与限位规划(直接使用全局 PMX 索引)。"""
+
     cdef _NativeIkLink *links
     cdef int *update_orders
+    cdef int *active_nodes
+    cdef int *minimal_union
+    cdef int *full_deferred
     cdef int num_nodes
     cdef int num_minimal
     cdef int num_links
+    cdef int num_full_deferred
     cdef int controller_pmx
     cdef int target_pmx
-    cdef int target_local
     cdef int loop_count
     cdef double angle_limit
     cdef bint has_external_parent
-    cdef tuple active_nodes_pmx
-    cdef tuple minimal_union_pmx
-    cdef tuple link_pmx
+    cdef object full_deferred_obj
 
     def __cinit__(self):
-        self.nodes = NULL
         self.links = NULL
         self.update_orders = NULL
+        self.active_nodes = NULL
+        self.minimal_union = NULL
+        self.full_deferred = NULL
         self.num_nodes = 0
         self.num_minimal = 0
         self.num_links = 0
+        self.num_full_deferred = 0
         self.controller_pmx = -1
         self.target_pmx = -1
-        self.target_local = -1
         self.loop_count = 0
         self.angle_limit = 0.0
         self.has_external_parent = False
+        self.full_deferred_obj = None
 
     def __dealloc__(self):
-        if self.nodes != NULL:
-            free(self.nodes)
-            self.nodes = NULL
         if self.links != NULL:
             free(self.links)
-            self.links = NULL
         if self.update_orders != NULL:
             free(self.update_orders)
-            self.update_orders = NULL
+        if self.active_nodes != NULL:
+            free(self.active_nodes)
+        if self.minimal_union != NULL:
+            free(self.minimal_union)
+        if self.full_deferred != NULL:
+            free(self.full_deferred)
 
 
 cdef class _NativeSkeletonPlan:
-    """为只读 PmxSkeleton 编译所有静态支持 IK 链的原生 C 规划。"""
+    """为只读 PmxSkeleton 编译全骨架静态 FK 节点与所有静态支持 IK 链的原生 C 规划。"""
 
+    cdef _NativeBoneNode *all_nodes
+    cdef int *all_order
+    cdef int num_all_bones
+    cdef int num_all_order
+    cdef bint supports_full_fk
+    cdef object all_order_obj
     cdef dict chains
-    cdef int max_nodes
     cdef int max_links
 
-    def __init__(self, skeleton):
+    def __cinit__(self):
+        self.all_nodes = NULL
+        self.all_order = NULL
+        self.num_all_bones = 0
+        self.num_all_order = 0
+        self.supports_full_fk = False
+        self.all_order_obj = None
         self.chains = {}
-        self.max_nodes = 0
         self.max_links = 0
+
+    def __dealloc__(self):
+        if self.all_nodes != NULL:
+            free(self.all_nodes)
+        if self.all_order != NULL:
+            free(self.all_order)
+
+    def __init__(self, skeleton):
         bones = skeleton.bones
         unit_fixed = skeleton._unit_fixed_axis
+        invalid_fixed = skeleton._invalid_fixed_axis
         ik_static = skeleton._ik_static_supported
         ik_minimal_orders = skeleton._ik_minimal_orders
         ik_minimal_union = skeleton._ik_minimal_union
+        ik_deferred_orders = skeleton._ik_deferred_order
+        eval_order = skeleton.topological_order
+
+        cdef int n_bones = len(bones)
+        cdef int n_order = len(eval_order)
+        cdef int i, j, pmx_idx, flags
+        cdef bint has_special = False
+
+        self.num_all_bones = n_bones
+        self.num_all_order = n_order
+        self.all_order_obj = eval_order
+
+        if n_bones > 0:
+            self.all_nodes = <_NativeBoneNode *>calloc(n_bones, sizeof(_NativeBoneNode))
+            if self.all_nodes == NULL:
+                raise MemoryError("无法分配原生骨架节点内存")
+        if n_order > 0:
+            self.all_order = <int *>malloc(n_order * sizeof(int))
+            if self.all_order == NULL:
+                raise MemoryError("无法分配原生骨架求值顺序内存")
+            for i in range(n_order):
+                self.all_order[i] = <int>eval_order[i]
+
+        for i in range(n_bones):
+            b = bones[i]
+            if (
+                b.external_parent_index is not None
+                or b.deform_after_physics
+                or i in invalid_fixed
+            ):
+                has_special = True
+            self.all_nodes[i].pmx_index = i
+            self.all_nodes[i].parent_local = b.parent_index
+            inh_idx = b.inherit_parent_index
+            self.all_nodes[i].inherit_local_idx = (
+                inh_idx if (inh_idx is not None and inh_idx >= 0) else -1
+            )
+            flags = 0
+            if b.inherit_rot:
+                flags |= _FLAG_INHERIT_ROT
+            if b.inherit_trans:
+                flags |= _FLAG_INHERIT_TRANS
+            if b.inherit_local:
+                flags |= _FLAG_INHERIT_LOCAL
+            if b.fixed_axis is not None:
+                uf = unit_fixed.get(i)
+                if uf is not None:
+                    flags |= _FLAG_FIXED_AXIS
+                    self.all_nodes[i].unit_fixed_axis = _vec3_make(uf[0], uf[1], uf[2])
+            self.all_nodes[i].flags = flags
+            self.all_nodes[i].inherit_ratio = (
+                b.inherit_ratio if b.inherit_ratio is not None else 0.0
+            )
+            ro = b.rest_offset
+            self.all_nodes[i].rest_offset = _vec3_make(ro[0], ro[1], ro[2])
+            pos = b.position
+            self.all_nodes[i].position = _vec3_make(pos[0], pos[1], pos[2])
+
+        self.supports_full_fk = (n_bones > 0) and (not has_special)
 
         for controller in skeleton.ik_order:
             if not ik_static.get(controller, False):
@@ -923,123 +1153,156 @@ cdef class _NativeSkeletonPlan:
             minimal_orders = ik_minimal_orders[controller]
             links_py = chain_bone.ik_links
 
-            # 构造本链紧凑局部索引空间: 0..U-1 为 minimal_union, U..N-1 为外部边界依赖。
             active_list = list(minimal_union)
-            pmx_to_local = {pmx_idx: i for i, pmx_idx in enumerate(active_list)}
+            active_set = set(active_list)
             has_ext = False
             for pmx_idx in minimal_union:
                 b = bones[pmx_idx]
                 if b.external_parent_index is not None:
                     has_ext = True
+                if b.fixed_axis is not None and pmx_idx not in unit_fixed:
+                    has_ext = True
                 p_idx = b.parent_index
-                if p_idx >= 0 and p_idx not in pmx_to_local:
-                    pmx_to_local[p_idx] = len(active_list)
+                if p_idx >= 0 and p_idx not in active_set:
+                    active_set.add(p_idx)
                     active_list.append(p_idx)
                 inh_idx = b.inherit_parent_index
-                if inh_idx is not None and inh_idx >= 0 and inh_idx not in pmx_to_local:
-                    pmx_to_local[inh_idx] = len(active_list)
+                if inh_idx is not None and inh_idx >= 0 and inh_idx not in active_set:
+                    active_set.add(inh_idx)
                     active_list.append(inh_idx)
 
             plan = _NativeIkChain()
             plan.controller_pmx = controller
             plan.target_pmx = target
-            plan.target_local = pmx_to_local[target]
             plan.loop_count = chain_bone.ik_loop_count or 0
             plan.angle_limit = chain_bone.ik_angle_limit or 0.0
             plan.has_external_parent = has_ext
             plan.num_minimal = len(minimal_union)
             plan.num_nodes = len(active_list)
             plan.num_links = len(links_py)
-            plan.active_nodes_pmx = tuple(active_list)
-            plan.minimal_union_pmx = minimal_union
-            plan.link_pmx = tuple(link.bone_index for link in links_py)
 
-            plan.nodes = <_NativeBoneNode *>calloc(
-                plan.num_nodes, sizeof(_NativeBoneNode)
-            )
-            plan.links = <_NativeIkLink *>calloc(
-                plan.num_links, sizeof(_NativeIkLink)
-            )
-            if plan.nodes == NULL or plan.links == NULL:
-                raise MemoryError("无法分配原生 IK 骨架规划内存")
+            plan.links = <_NativeIkLink *>calloc(plan.num_links, sizeof(_NativeIkLink))
+            plan.active_nodes = <int *>malloc(plan.num_nodes * sizeof(int))
+            plan.minimal_union = <int *>malloc(plan.num_minimal * sizeof(int))
+            if (
+                plan.links == NULL
+                or plan.active_nodes == NULL
+                or plan.minimal_union == NULL
+            ):
+                raise MemoryError("无法分配原生 IK 链内存")
 
-            for i, pmx_idx in enumerate(active_list):
-                b = bones[pmx_idx]
-                plan.nodes[i].pmx_index = pmx_idx
-                p_idx = b.parent_index
-                plan.nodes[i].parent_local = (
-                    pmx_to_local[p_idx] if p_idx >= 0 and p_idx in pmx_to_local else -1
-                )
-                inh_idx = b.inherit_parent_index
-                if inh_idx is not None and inh_idx >= 0 and inh_idx in pmx_to_local:
-                    plan.nodes[i].inherit_local_idx = pmx_to_local[inh_idx]
-                else:
-                    plan.nodes[i].inherit_local_idx = -1
-                flags = 0
-                if b.inherit_rot:
-                    flags |= _FLAG_INHERIT_ROT
-                if b.inherit_trans:
-                    flags |= _FLAG_INHERIT_TRANS
-                if b.inherit_local:
-                    flags |= _FLAG_INHERIT_LOCAL
-                if b.fixed_axis is not None:
-                    uf = unit_fixed.get(pmx_idx)
-                    if uf is None:
-                        plan.has_external_parent = True
-                    else:
-                        flags |= _FLAG_FIXED_AXIS
-                        plan.nodes[i].unit_fixed_axis = _vec3_make(uf[0], uf[1], uf[2])
-                plan.nodes[i].flags = flags
-                plan.nodes[i].inherit_ratio = b.inherit_ratio or 0.0
-                ro = b.rest_offset
-                plan.nodes[i].rest_offset = _vec3_make(ro[0], ro[1], ro[2])
-                pos = b.position
-                plan.nodes[i].position = _vec3_make(pos[0], pos[1], pos[2])
+            for i in range(plan.num_nodes):
+                plan.active_nodes[i] = <int>active_list[i]
+            for i in range(plan.num_minimal):
+                plan.minimal_union[i] = <int>minimal_union[i]
+
+            deferred_py = ik_deferred_orders.get(controller, ())
+            plan.full_deferred_obj = deferred_py
+            plan.num_full_deferred = len(deferred_py)
+            if plan.num_full_deferred > 0:
+                plan.full_deferred = <int *>malloc(plan.num_full_deferred * sizeof(int))
+                if plan.full_deferred == NULL:
+                    raise MemoryError("无法分配原生 IK 下游刷新序列内存")
+                for i in range(plan.num_full_deferred):
+                    plan.full_deferred[i] = <int>deferred_py[i]
 
             flat_updates = []
             for j, link in enumerate(links_py):
-                l_pmx = link.bone_index
-                plan.links[j].bone_local = pmx_to_local[l_pmx]
-                low = link.limit_min
-                high = link.limit_max
-                if low is not None and high is not None:
+                plan.links[j].bone_local = link.bone_index
+                if link.limit_min is not None and link.limit_max is not None:
                     plan.links[j].has_limits = 1
-                    m0 = 1 if high[0] - low[0] > _C_EPS else 0
-                    m1 = 1 if high[1] - low[1] > _C_EPS else 0
-                    m2 = 1 if high[2] - low[2] > _C_EPS else 0
+                    lmin = link.limit_min
+                    lmax = link.limit_max
+                    plan.links[j].limit_min = _vec3_make(lmin[0], lmin[1], lmin[2])
+                    plan.links[j].limit_max = _vec3_make(lmax[0], lmax[1], lmax[2])
+                    m0 = 1 if lmax[0] - lmin[0] > _C_EPS else 0
+                    m1 = 1 if lmax[1] - lmin[1] > _C_EPS else 0
+                    m2 = 1 if lmax[2] - lmin[2] > _C_EPS else 0
                     plan.links[j].movable_count = m0 + m1 + m2
-                    plan.links[j].single_axis = 0 if m0 else (1 if m1 else 2)
-                    plan.links[j].limit_min = _vec3_make(low[0], low[1], low[2])
-                    plan.links[j].limit_max = _vec3_make(high[0], high[1], high[2])
+                    plan.links[j].single_axis = 0 if m0 else (1 if m1 else (2 if m2 else -1))
                 else:
                     plan.links[j].has_limits = 0
-                    plan.links[j].movable_count = -1
+                    plan.links[j].movable_count = 0
                     plan.links[j].single_axis = -1
-                ord_tuple = minimal_orders[l_pmx]
+                order_for_link = minimal_orders[link.bone_index]
                 plan.links[j].update_offset = len(flat_updates)
-                plan.links[j].update_len = len(ord_tuple)
-                for item_pmx in ord_tuple:
-                    flat_updates.append(pmx_to_local[item_pmx])
+                plan.links[j].update_len = len(order_for_link)
+                for pmx_idx in order_for_link:
+                    flat_updates.append(pmx_idx)
 
             if flat_updates:
                 plan.update_orders = <int *>malloc(len(flat_updates) * sizeof(int))
                 if plan.update_orders == NULL:
                     raise MemoryError("无法分配原生 IK 更新序列内存")
-                for i, loc in enumerate(flat_updates):
-                    plan.update_orders[i] = loc
+                for i, pmx_idx in enumerate(flat_updates):
+                    plan.update_orders[i] = pmx_idx
 
             self.chains[controller] = plan
-            if plan.num_nodes > self.max_nodes:
-                self.max_nodes = plan.num_nodes
             if plan.num_links > self.max_links:
                 self.max_links = plan.num_links
 
 
+cdef extern from "structmember.h":
+    ctypedef struct PyMemberDef:
+        const char *name
+        int type
+        Py_ssize_t offset
+        int flags
+        const char *doc
+
+cdef extern from "descrobject.h":
+    ctypedef struct PyMemberDescrObject:
+        PyMemberDef *d_member
+
+cdef extern from "Python.h":
+    object PyType_GenericAlloc(PyTypeObject *t, Py_ssize_t nitems)
+
+cdef inline Py_ssize_t _slot_offset(type cls, str name) except -1:
+    cdef object descr = getattr(cls, name)
+    return (<PyMemberDescrObject *><PyObject *>descr).d_member.offset
+
+cdef inline void _slot_set(object inst, Py_ssize_t offset, object value) noexcept:
+    cdef PyObject **slot_ptr = <PyObject **>(<char *><PyObject *>inst + offset)
+    cdef PyObject *old = slot_ptr[0]
+    Py_INCREF(value)
+    slot_ptr[0] = <PyObject *>value
+    Py_XDECREF(old)
+
+cdef inline tuple _vec3_to_tuple(Vec3C v):
+    cdef tuple t = PyTuple_New(3)
+    cdef object x = PyFloat_FromDouble(v.x)
+    cdef object y = PyFloat_FromDouble(v.y)
+    cdef object z = PyFloat_FromDouble(v.z)
+    Py_INCREF(x)
+    Py_INCREF(y)
+    Py_INCREF(z)
+    PyTuple_SET_ITEM(t, 0, x)
+    PyTuple_SET_ITEM(t, 1, y)
+    PyTuple_SET_ITEM(t, 2, z)
+    return t
+
+cdef inline tuple _quat_to_tuple(QuatC q):
+    cdef tuple t = PyTuple_New(4)
+    cdef object x = PyFloat_FromDouble(q.x)
+    cdef object y = PyFloat_FromDouble(q.y)
+    cdef object z = PyFloat_FromDouble(q.z)
+    cdef object w = PyFloat_FromDouble(q.w)
+    Py_INCREF(x)
+    Py_INCREF(y)
+    Py_INCREF(z)
+    Py_INCREF(w)
+    PyTuple_SET_ITEM(t, 0, x)
+    PyTuple_SET_ITEM(t, 1, y)
+    PyTuple_SET_ITEM(t, 2, z)
+    PyTuple_SET_ITEM(t, 3, w)
+    return t
+
+
 cdef class _NativeIkWorkspace:
-    """挂在 PmxPoseEvaluator 上的可复用原生 C 工作缓冲,执行零回调 CCD 求解。"""
+    """挂在 PmxPoseEvaluator 上的可复用原生 C 工作缓冲,支持全骨架 FK 与零回调 CCD 求解。"""
 
     cdef _NativeSkeletonPlan _plan
-    cdef int _cap_nodes
+    cdef int _cap_bones
     cdef int _cap_links
     cdef Vec3C *_local_trans
     cdef QuatC *_local_rot
@@ -1050,24 +1313,34 @@ cdef class _NativeIkWorkspace:
     cdef unsigned char *_has_base
     cdef QuatC *_ik_rot
     cdef unsigned char *_has_ik
+    cdef int *_order_buf
     cdef Vec3C *_angles
     cdef QuatC *_saved
+    cdef QuatC *_backup_ik
+    cdef unsigned char *_backup_has_ik
+
+    @property
+    def supports_full_fk(self) -> bint:
+        return self._plan.supports_full_fk
 
     def __cinit__(self, _NativeSkeletonPlan plan):
         self._plan = plan
-        self._cap_nodes = plan.max_nodes if plan.max_nodes > 0 else 1
+        self._cap_bones = plan.num_all_bones if plan.num_all_bones > 0 else 1
         self._cap_links = plan.max_links if plan.max_links > 0 else 1
-        self._local_trans = <Vec3C *>malloc(self._cap_nodes * sizeof(Vec3C))
-        self._local_rot = <QuatC *>malloc(self._cap_nodes * sizeof(QuatC))
-        self._model_trans = <Vec3C *>malloc(self._cap_nodes * sizeof(Vec3C))
-        self._model_rot = <QuatC *>malloc(self._cap_nodes * sizeof(QuatC))
-        self._base_trans = <Vec3C *>malloc(self._cap_nodes * sizeof(Vec3C))
-        self._base_rot = <QuatC *>malloc(self._cap_nodes * sizeof(QuatC))
-        self._has_base = <unsigned char *>malloc(self._cap_nodes * sizeof(unsigned char))
-        self._ik_rot = <QuatC *>malloc(self._cap_nodes * sizeof(QuatC))
-        self._has_ik = <unsigned char *>malloc(self._cap_nodes * sizeof(unsigned char))
+        self._local_trans = <Vec3C *>malloc(self._cap_bones * sizeof(Vec3C))
+        self._local_rot = <QuatC *>malloc(self._cap_bones * sizeof(QuatC))
+        self._model_trans = <Vec3C *>malloc(self._cap_bones * sizeof(Vec3C))
+        self._model_rot = <QuatC *>malloc(self._cap_bones * sizeof(QuatC))
+        self._base_trans = <Vec3C *>malloc(self._cap_bones * sizeof(Vec3C))
+        self._base_rot = <QuatC *>malloc(self._cap_bones * sizeof(QuatC))
+        self._has_base = <unsigned char *>malloc(self._cap_bones * sizeof(unsigned char))
+        self._ik_rot = <QuatC *>malloc(self._cap_bones * sizeof(QuatC))
+        self._has_ik = <unsigned char *>malloc(self._cap_bones * sizeof(unsigned char))
+        self._order_buf = <int *>malloc(self._cap_bones * sizeof(int))
         self._angles = <Vec3C *>malloc(self._cap_links * sizeof(Vec3C))
         self._saved = <QuatC *>malloc(self._cap_links * sizeof(QuatC))
+        self._backup_ik = <QuatC *>malloc(self._cap_links * sizeof(QuatC))
+        self._backup_has_ik = <unsigned char *>malloc(self._cap_links * sizeof(unsigned char))
         if (
             self._local_trans == NULL
             or self._local_rot == NULL
@@ -1078,8 +1351,11 @@ cdef class _NativeIkWorkspace:
             or self._has_base == NULL
             or self._ik_rot == NULL
             or self._has_ik == NULL
+            or self._order_buf == NULL
             or self._angles == NULL
             or self._saved == NULL
+            or self._backup_ik == NULL
+            or self._backup_has_ik == NULL
         ):
             raise MemoryError("无法分配原生 IK 工作缓冲")
 
@@ -1102,10 +1378,300 @@ cdef class _NativeIkWorkspace:
             free(self._ik_rot)
         if self._has_ik != NULL:
             free(self._has_ik)
+        if self._order_buf != NULL:
+            free(self._order_buf)
         if self._angles != NULL:
             free(self._angles)
         if self._saved != NULL:
             free(self._saved)
+        if self._backup_ik != NULL:
+            free(self._backup_ik)
+        if self._backup_has_ik != NULL:
+            free(self._backup_has_ik)
+
+    def begin_frame_fk(self, tuple order_tuple, dict base_map):
+        """在纯 C 缓冲区中一次性完成整帧初始 FK 求值(结果常驻 C 缓冲)。"""
+        cdef _NativeSkeletonPlan plan = self._plan
+        cdef int n_bones = plan.num_all_bones
+        cdef int n_order
+        cdef int *order_ptr
+        cdef int i, pmx_idx
+        cdef int err = 0
+        cdef tuple t_obj
+        cdef tuple r_obj
+        cdef const _NativeBoneNode *nodes = plan.all_nodes
+
+        memset(self._has_base, 0, n_bones * sizeof(unsigned char))
+        memset(self._has_ik, 0, n_bones * sizeof(unsigned char))
+
+        if base_map:
+            for pmx_idx_obj, base_obj in base_map.items():
+                pmx_idx = <int>pmx_idx_obj
+                self._has_base[pmx_idx] = 1
+                t_obj = base_obj.translation
+                r_obj = base_obj.rotation
+                self._base_trans[pmx_idx] = _vec3_make(t_obj[0], t_obj[1], t_obj[2])
+                self._base_rot[pmx_idx] = _quat_make(r_obj[0], r_obj[1], r_obj[2], r_obj[3])
+
+        if order_tuple is plan.all_order_obj:
+            order_ptr = plan.all_order
+            n_order = plan.num_all_order
+        else:
+            n_order = <int>len(order_tuple)
+            order_ptr = self._order_buf
+            for i in range(n_order):
+                order_ptr[i] = <int>order_tuple[i]
+
+        with nogil:
+            for i in range(n_order):
+                _compute_bone_c(
+                    order_ptr[i],
+                    nodes,
+                    self._has_base,
+                    self._base_trans,
+                    self._base_rot,
+                    self._has_ik,
+                    self._ik_rot,
+                    self._local_trans,
+                    self._local_rot,
+                    self._model_trans,
+                    self._model_rot,
+                    &err,
+                )
+                if err != 0:
+                    break
+
+        if err != 0:
+            raise ValueError("原生 FK 数值归一化遇到零长度向量或四元数")
+
+    def solve_chain_in_place(
+        self,
+        int controller_index,
+        tuple affected,
+        str source,
+        double tolerance,
+        tuple deferred_order,
+    ):
+        """在常驻 C 缓冲区中直接完成单条 IK 链 CCD 求解及其下游 deferred 骨骼刷新。"""
+        cdef _NativeSkeletonPlan plan = self._plan
+        cdef _NativeIkChain chain = plan.chains.get(controller_index)
+        cdef int num_links
+        cdef int i, j, u
+        cdef int n_def
+        cdef int *def_ptr
+        cdef int iterations = 0
+        cdef double initial_residual = 0.0
+        cdef double final_residual = 0.0
+        cdef double best = 0.0
+        cdef int reason = _REASON_ITERATION_LIMIT
+        cdef int err = 0
+        cdef const _NativeBoneNode *nodes = plan.all_nodes
+        cdef Vec3C controller_pos
+
+        if chain is None or chain.has_external_parent:
+            return None
+
+        num_links = chain.num_links
+        controller_pos = self._model_trans[controller_index]
+
+        for j in range(num_links):
+            u = chain.links[j].bone_local
+            self._backup_has_ik[j] = self._has_ik[u]
+            self._backup_ik[j] = self._ik_rot[u]
+
+        if deferred_order is chain.full_deferred_obj:
+            def_ptr = chain.full_deferred
+            n_def = chain.num_full_deferred
+        else:
+            n_def = <int>len(deferred_order)
+            def_ptr = self._order_buf
+            for i in range(n_def):
+                def_ptr[i] = <int>deferred_order[i]
+
+        with nogil:
+            _solve_chain_nogil(
+                controller_pos,
+                chain.target_pmx,
+                chain.num_minimal,
+                num_links,
+                chain.loop_count,
+                chain.angle_limit,
+                tolerance,
+                nodes,
+                chain.links,
+                chain.update_orders,
+                chain.minimal_union,
+                self._has_base,
+                self._base_trans,
+                self._base_rot,
+                self._has_ik,
+                self._ik_rot,
+                self._local_trans,
+                self._local_rot,
+                self._model_trans,
+                self._model_rot,
+                self._angles,
+                self._saved,
+                &iterations,
+                &initial_residual,
+                &final_residual,
+                &best,
+                &reason,
+                &err,
+            )
+            if err == 0 and n_def > 0:
+                for i in range(n_def):
+                    _compute_bone_c(
+                        def_ptr[i],
+                        nodes,
+                        self._has_base,
+                        self._base_trans,
+                        self._base_rot,
+                        self._has_ik,
+                        self._ik_rot,
+                        self._local_trans,
+                        self._local_rot,
+                        self._model_trans,
+                        self._model_rot,
+                        &err,
+                    )
+                    if err != 0:
+                        break
+
+        if err != 0:
+            for j in range(num_links):
+                u = chain.links[j].bone_local
+                self._has_ik[u] = self._backup_has_ik[j]
+                self._ik_rot[u] = self._backup_ik[j]
+            raise ValueError("原生 IK 数值归一化遇到零长度向量或四元数")
+
+        if reason == _REASON_CONVERGED:
+            reason_str = "converged"
+        elif reason == _REASON_STALLED:
+            reason_str = "stalled"
+        else:
+            reason_str = "iteration_limit"
+
+        return PmxIkResult(
+            controller_index,
+            chain.target_pmx,
+            True,
+            source,
+            iterations,
+            initial_residual,
+            final_residual,
+            best,
+            reason_str,
+            affected,
+        )
+
+    def export_to_lists(
+        self,
+        tuple order_tuple,
+        list local_trans_list,
+        list local_rot_list,
+        list model_trans_list,
+        list model_rot_list,
+        dict local_ik_map,
+    ):
+        """异常回退时将常驻 C 缓冲区同步回 Python 扁平列表与 local_ik。"""
+        cdef int i, pmx_idx
+        cdef int n_order = <int>len(order_tuple)
+        cdef Vec3C lt, mt
+        cdef QuatC lr, mr, ikr
+        for i in range(n_order):
+            pmx_idx = <int>order_tuple[i]
+            lt = self._local_trans[pmx_idx]
+            lr = self._local_rot[pmx_idx]
+            mt = self._model_trans[pmx_idx]
+            mr = self._model_rot[pmx_idx]
+            local_trans_list[pmx_idx] = (lt.x, lt.y, lt.z)
+            local_rot_list[pmx_idx] = (lr.x, lr.y, lr.z, lr.w)
+            model_trans_list[pmx_idx] = (mt.x, mt.y, mt.z)
+            model_rot_list[pmx_idx] = (mr.x, mr.y, mr.z, mr.w)
+            if self._has_ik[pmx_idx] != 0:
+                ikr = self._ik_rot[pmx_idx]
+                local_ik_map[pmx_idx] = (ikr.x, ikr.y, ikr.z, ikr.w)
+
+    def materialize_bones(
+        self,
+        tuple requested,
+        tuple bones,
+        object bone_deltas,
+        object identity_tf,
+        object scene_root,
+        object tf_cls,
+        object pose_cls,
+    ):
+        """仅对 requested 骨骼从常驻 C 缓冲一次性物化 PmxBonePose 字典。"""
+        cdef dict result = {}
+        cdef int i, idx
+        cdef int n_req = <int>len(requested)
+        cdef Vec3C lt, mt, s_trans, st
+        cdef QuatC lr, mr, s_rot, sr
+        cdef bint has_scene = scene_root is not None
+        cdef bint has_deltas = bool(bone_deltas)
+        cdef int err = 0
+        cdef tuple t_obj, r_obj
+        cdef object idx_obj, bone, delta, local_tf, model_tf, scene_tf, pose_obj
+        cdef tuple empty_diag = ()
+        cdef str status_available = "available"
+        cdef PyTypeObject *tf_type = <PyTypeObject *><PyObject *>tf_cls
+        cdef PyTypeObject *pose_type = <PyTypeObject *><PyObject *>pose_cls
+        cdef Py_ssize_t off_tf_trans = _slot_offset(tf_cls, "translation")
+        cdef Py_ssize_t off_tf_rot = _slot_offset(tf_cls, "rotation")
+        cdef Py_ssize_t off_p_idx = _slot_offset(pose_cls, "index")
+        cdef Py_ssize_t off_p_rest = _slot_offset(pose_cls, "rest_offset")
+        cdef Py_ssize_t off_p_delta = _slot_offset(pose_cls, "animation_delta")
+        cdef Py_ssize_t off_p_local = _slot_offset(pose_cls, "local_transform")
+        cdef Py_ssize_t off_p_model = _slot_offset(pose_cls, "model_transform")
+        cdef Py_ssize_t off_p_scene = _slot_offset(pose_cls, "scene_transform")
+        cdef Py_ssize_t off_p_status = _slot_offset(pose_cls, "status")
+        cdef Py_ssize_t off_p_diag = _slot_offset(pose_cls, "diagnostics")
+
+        if has_scene:
+            t_obj = scene_root.translation
+            r_obj = scene_root.rotation
+            s_trans = _vec3_make(t_obj[0], t_obj[1], t_obj[2])
+            s_rot = _quat_make(r_obj[0], r_obj[1], r_obj[2], r_obj[3])
+
+        for i in range(n_req):
+            idx_obj = requested[i]
+            idx = <int>idx_obj
+            bone = bones[idx]
+            delta = bone_deltas.get(idx_obj, identity_tf) if has_deltas else identity_tf
+            lt = self._local_trans[idx]
+            lr = self._local_rot[idx]
+            mt = self._model_trans[idx]
+            mr = self._model_rot[idx]
+
+            local_tf = PyType_GenericAlloc(tf_type, 0)
+            _slot_set(local_tf, off_tf_trans, _vec3_to_tuple(lt))
+            _slot_set(local_tf, off_tf_rot, _quat_to_tuple(lr))
+
+            model_tf = PyType_GenericAlloc(tf_type, 0)
+            _slot_set(model_tf, off_tf_trans, _vec3_to_tuple(mt))
+            _slot_set(model_tf, off_tf_rot, _quat_to_tuple(mr))
+
+            if has_scene:
+                _compose_c(s_trans, s_rot, mt, mr, &st, &sr, &err)
+                scene_tf = PyType_GenericAlloc(tf_type, 0)
+                _slot_set(scene_tf, off_tf_trans, _vec3_to_tuple(st))
+                _slot_set(scene_tf, off_tf_rot, _quat_to_tuple(sr))
+            else:
+                scene_tf = None
+
+            pose_obj = PyType_GenericAlloc(pose_type, 0)
+            _slot_set(pose_obj, off_p_idx, idx_obj)
+            _slot_set(pose_obj, off_p_rest, bone.rest_offset)
+            _slot_set(pose_obj, off_p_delta, delta)
+            _slot_set(pose_obj, off_p_local, local_tf)
+            _slot_set(pose_obj, off_p_model, model_tf)
+            _slot_set(pose_obj, off_p_scene, scene_tf)
+            _slot_set(pose_obj, off_p_status, status_available)
+            _slot_set(pose_obj, off_p_diag, empty_diag)
+            result[idx_obj] = pose_obj
+        return result
 
     def solve_chain(
         self,
@@ -1121,53 +1687,28 @@ cdef class _NativeIkWorkspace:
         dict local_ik_map,
     ):
         """在纯 C nogil 内核中完成单条 IK 链的完整 CCD 求解并写回扁平缓存。"""
-        cdef _NativeIkChain chain = self._plan.chains.get(controller_index)
+        cdef _NativeSkeletonPlan plan = self._plan
+        cdef _NativeIkChain chain = plan.chains.get(controller_index)
         cdef int num_nodes
         cdef int num_minimal
         cdef int num_links
-        cdef int target_local
-        cdef int loop_count
-        cdef double step
-        cdef int i
-        cdef int j
-        cdef int u
-        cdef int pmx_idx
+        cdef int i, j, u, pmx_idx
         cdef tuple t_obj
         cdef tuple r_obj
         cdef object base_obj
         cdef object ik_obj
         cdef Vec3C controller_pos
+        cdef int iterations = 0
         cdef double initial_residual = 0.0
         cdef double final_residual = 0.0
-        cdef double best_sq = 0.0
         cdef double best = 0.0
-        cdef double tolerance_sq = tolerance * tolerance
-        cdef double previous
-        cdef double residual_sq
-        cdef bint dirty_since_save = False
-        cdef bint tried_fold = False
-        cdef int iterations = 0
-        cdef int seed = -1
         cdef int reason = _REASON_ITERATION_LIMIT
         cdef int err = 0
-        cdef int it
         cdef Vec3C zero_v = _vec3_make(0.0, 0.0, 0.0)
         cdef QuatC id_q = _quat_identity()
-        cdef Vec3C bounded
-        cdef _NativeBoneNode *nodes
-        cdef _NativeIkLink *links
-        cdef int *update_orders
-        cdef Vec3C *local_trans = self._local_trans
-        cdef QuatC *local_rot = self._local_rot
-        cdef Vec3C *model_trans = self._model_trans
-        cdef QuatC *model_rot = self._model_rot
-        cdef Vec3C *base_trans = self._base_trans
-        cdef QuatC *base_rot = self._base_rot
-        cdef unsigned char *has_base = self._has_base
-        cdef QuatC *ik_rot = self._ik_rot
-        cdef unsigned char *has_ik = self._has_ik
-        cdef Vec3C *angles = self._angles
-        cdef QuatC *saved = self._saved
+        cdef const _NativeBoneNode *nodes = plan.all_nodes
+        cdef int *active_nodes
+        cdef int *minimal_union
 
         if chain is None or chain.has_external_parent:
             return None
@@ -1175,227 +1716,110 @@ cdef class _NativeIkWorkspace:
         num_nodes = chain.num_nodes
         num_minimal = chain.num_minimal
         num_links = chain.num_links
-        target_local = chain.target_local
-        loop_count = chain.loop_count
-        step = chain.angle_limit
-        nodes = chain.nodes
-        links = chain.links
-        update_orders = chain.update_orders
+        active_nodes = chain.active_nodes
+        minimal_union = chain.minimal_union
 
         t_obj = model_trans_list[controller_index]
         controller_pos = _vec3_make(t_obj[0], t_obj[1], t_obj[2])
 
-        # 仅拷贝本链 active_nodes (4-12 骨) 进入 C 扁平工作缓冲。
         for i in range(num_nodes):
-            pmx_idx = nodes[i].pmx_index
+            pmx_idx = active_nodes[i]
             t_obj = local_trans_list[pmx_idx]
             r_obj = local_rot_list[pmx_idx]
-            local_trans[i] = _vec3_make(t_obj[0], t_obj[1], t_obj[2])
-            local_rot[i] = _quat_make(r_obj[0], r_obj[1], r_obj[2], r_obj[3])
+            self._local_trans[pmx_idx] = _vec3_make(t_obj[0], t_obj[1], t_obj[2])
+            self._local_rot[pmx_idx] = _quat_make(r_obj[0], r_obj[1], r_obj[2], r_obj[3])
             t_obj = model_trans_list[pmx_idx]
             r_obj = model_rot_list[pmx_idx]
-            model_trans[i] = _vec3_make(t_obj[0], t_obj[1], t_obj[2])
-            model_rot[i] = _quat_make(r_obj[0], r_obj[1], r_obj[2], r_obj[3])
+            self._model_trans[pmx_idx] = _vec3_make(t_obj[0], t_obj[1], t_obj[2])
+            self._model_rot[pmx_idx] = _quat_make(r_obj[0], r_obj[1], r_obj[2], r_obj[3])
             if i < num_minimal:
                 base_obj = base_map.get(pmx_idx)
                 if base_obj is None:
-                    has_base[i] = 0
-                    base_trans[i] = zero_v
-                    base_rot[i] = id_q
+                    self._has_base[pmx_idx] = 0
+                    self._base_trans[pmx_idx] = zero_v
+                    self._base_rot[pmx_idx] = id_q
                 else:
-                    has_base[i] = 1
+                    self._has_base[pmx_idx] = 1
                     t_obj = base_obj.translation
                     r_obj = base_obj.rotation
-                    base_trans[i] = _vec3_make(t_obj[0], t_obj[1], t_obj[2])
-                    base_rot[i] = _quat_make(r_obj[0], r_obj[1], r_obj[2], r_obj[3])
+                    self._base_trans[pmx_idx] = _vec3_make(t_obj[0], t_obj[1], t_obj[2])
+                    self._base_rot[pmx_idx] = _quat_make(r_obj[0], r_obj[1], r_obj[2], r_obj[3])
                 ik_obj = local_ik_map.get(pmx_idx)
                 if ik_obj is None:
-                    has_ik[i] = 0
-                    ik_rot[i] = id_q
+                    self._has_ik[pmx_idx] = 0
+                    self._ik_rot[pmx_idx] = id_q
                 else:
-                    has_ik[i] = 1
+                    self._has_ik[pmx_idx] = 1
                     r_obj = <tuple>ik_obj
-                    ik_rot[i] = _quat_make(r_obj[0], r_obj[1], r_obj[2], r_obj[3])
+                    self._ik_rot[pmx_idx] = _quat_make(r_obj[0], r_obj[1], r_obj[2], r_obj[3])
 
         with nogil:
-            initial_residual = c_sqrt(_vec3_dist_sq(controller_pos, model_trans[target_local]))
-            for j in range(num_links):
-                if links[j].has_limits != 0:
-                    u = links[j].bone_local
-                    bounded = _limit_angles_c(
-                        local_rot[u],
-                        links[j].limit_min,
-                        links[j].limit_max,
-                        zero_v,
-                    )
-                    angles[j] = bounded
-                    _apply_local_c(
-                        j,
-                        local_rot[u],
-                        _euler_xyz_c(bounded),
-                        nodes,
-                        links,
-                        update_orders,
-                        has_base,
-                        base_trans,
-                        base_rot,
-                        has_ik,
-                        ik_rot,
-                        local_trans,
-                        local_rot,
-                        model_trans,
-                        model_rot,
-                        &err,
-                    )
-                    if err != 0:
-                        break
-            if err == 0:
-                for j in range(num_links):
-                    u = links[j].bone_local
-                    saved[j] = ik_rot[u] if has_ik[u] != 0 else id_q
-                best_sq = _vec3_dist_sq(controller_pos, model_trans[target_local])
-                best = c_sqrt(best_sq)
-                for it in range(loop_count):
-                    if best <= tolerance:
-                        break
-                    iterations += 1
-                    previous = best
-                    for j in range(num_links):
-                        if links[j].bone_local == seed:
-                            continue
-                        _step_c(
-                            controller_pos,
-                            target_local,
-                            j,
-                            step,
-                            nodes,
-                            links,
-                            update_orders,
-                            has_base,
-                            base_trans,
-                            base_rot,
-                            has_ik,
-                            ik_rot,
-                            local_trans,
-                            local_rot,
-                            model_trans,
-                            model_rot,
-                            angles,
-                            &err,
-                        )
-                        if err != 0:
-                            break
-                        dirty_since_save = True
-                        residual_sq = _vec3_dist_sq(
-                            controller_pos, model_trans[target_local]
-                        )
-                        if residual_sq < best_sq:
-                            best_sq = residual_sq
-                            best = c_sqrt(residual_sq)
-                            for i in range(num_links):
-                                u = links[i].bone_local
-                                saved[i] = ik_rot[u] if has_ik[u] != 0 else id_q
-                            dirty_since_save = False
-                            if best_sq <= tolerance_sq:
-                                break
-                    if err != 0:
-                        break
-                    seed = -1
-                    if previous - best <= _C_EPS:
-                        if not tried_fold and iterations < loop_count and num_links > 1:
-                            tried_fold = True
-                            seed = _seed_fold_c(
-                                target_local,
-                                num_links,
-                                step,
-                                nodes,
-                                links,
-                                update_orders,
-                                has_base,
-                                base_trans,
-                                base_rot,
-                                has_ik,
-                                ik_rot,
-                                local_trans,
-                                local_rot,
-                                model_trans,
-                                model_rot,
-                                angles,
-                                &err,
-                            )
-                            if err != 0:
-                                break
-                            if seed >= 0:
-                                dirty_since_save = True
-                                continue
-                        reason = _REASON_STALLED
-                        break
-                if err == 0:
-                    if dirty_since_save:
-                        for j in range(num_links):
-                            u = links[j].bone_local
-                            ik_rot[u] = saved[j]
-                            has_ik[u] = 1
-                        for i in range(num_minimal):
-                            _compute_bone_c(
-                                i,
-                                nodes,
-                                has_base,
-                                base_trans,
-                                base_rot,
-                                has_ik,
-                                ik_rot,
-                                local_trans,
-                                local_rot,
-                                model_trans,
-                                model_rot,
-                                &err,
-                            )
-                            if err != 0:
-                                break
-                    if err == 0:
-                        if best <= tolerance:
-                            reason = _REASON_CONVERGED
-                        final_residual = c_sqrt(
-                            _vec3_dist_sq(controller_pos, model_trans[target_local])
-                        )
+            _solve_chain_nogil(
+                controller_pos,
+                chain.target_pmx,
+                num_minimal,
+                num_links,
+                chain.loop_count,
+                chain.angle_limit,
+                tolerance,
+                nodes,
+                chain.links,
+                chain.update_orders,
+                minimal_union,
+                self._has_base,
+                self._base_trans,
+                self._base_rot,
+                self._has_ik,
+                self._ik_rot,
+                self._local_trans,
+                self._local_rot,
+                self._model_trans,
+                self._model_rot,
+                self._angles,
+                self._saved,
+                &iterations,
+                &initial_residual,
+                &final_residual,
+                &best,
+                &reason,
+                &err,
+            )
 
         if err != 0:
             raise ValueError("原生 IK 数值归一化遇到零长度向量或四元数")
 
-        # 仅写回本链 links 的局部 IK 旋转与 minimal_union 的扁平变换。
         for j in range(num_links):
-            u = links[j].bone_local
-            if has_ik[u] != 0:
-                local_ik_map[nodes[u].pmx_index] = (
-                    ik_rot[u].x,
-                    ik_rot[u].y,
-                    ik_rot[u].z,
-                    ik_rot[u].w,
+            u = chain.links[j].bone_local
+            if self._has_ik[u] != 0:
+                local_ik_map[u] = (
+                    self._ik_rot[u].x,
+                    self._ik_rot[u].y,
+                    self._ik_rot[u].z,
+                    self._ik_rot[u].w,
                 )
         for i in range(num_minimal):
-            pmx_idx = nodes[i].pmx_index
+            pmx_idx = minimal_union[i]
             local_trans_list[pmx_idx] = (
-                local_trans[i].x,
-                local_trans[i].y,
-                local_trans[i].z,
+                self._local_trans[pmx_idx].x,
+                self._local_trans[pmx_idx].y,
+                self._local_trans[pmx_idx].z,
             )
             local_rot_list[pmx_idx] = (
-                local_rot[i].x,
-                local_rot[i].y,
-                local_rot[i].z,
-                local_rot[i].w,
+                self._local_rot[pmx_idx].x,
+                self._local_rot[pmx_idx].y,
+                self._local_rot[pmx_idx].z,
+                self._local_rot[pmx_idx].w,
             )
             model_trans_list[pmx_idx] = (
-                model_trans[i].x,
-                model_trans[i].y,
-                model_trans[i].z,
+                self._model_trans[pmx_idx].x,
+                self._model_trans[pmx_idx].y,
+                self._model_trans[pmx_idx].z,
             )
             model_rot_list[pmx_idx] = (
-                model_rot[i].x,
-                model_rot[i].y,
-                model_rot[i].z,
-                model_rot[i].w,
+                self._model_rot[pmx_idx].x,
+                self._model_rot[pmx_idx].y,
+                self._model_rot[pmx_idx].z,
+                self._model_rot[pmx_idx].w,
             )
 
         if reason == _REASON_CONVERGED:
