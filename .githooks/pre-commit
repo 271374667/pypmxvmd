@@ -1,15 +1,17 @@
 #!/bin/sh
-# pre-commit —— 对本次暂存的文件跑 ruff（check + format --check）与 ty
+# pre-commit —— 拦截 AGENTS.md / .agents/ 入库，并对本次暂存的 .py 文件跑 ruff 与 ty
 #
 # 安装：由 project-ai-normalize 脚手架复制到项目的 .githooks/pre-commit，
 #       并执行 git config core.hooksPath .githooks（见 .agents/rules/05 §11）。
 # 跳过：PAI_SKIP_HOOKS=1
 #
 # 设计原则：
-#   1. 只检查本次暂存的文件——保护用户工作树里其它未提交改动（rules/06 §4）。
-#   2. 失败安全——非 Python 项目 / 缺 pyproject.toml / 缺 uv / 缺工具时
+#   1. AGENTS.md 与 .agents/ 是本机 AI 协作工作区，禁止入库（rules/05 §7.1）——
+#      这条是策略性硬拦截，只拦"把它们放进暂存区"的提交。
+#   2. 只检查本次暂存的 .py 文件——保护用户工作树里其它未提交改动（rules/06 §4）。
+#   3. 工具链失败安全——非 Python 项目 / 缺 pyproject.toml / 缺 uv / 缺工具时
 #      打印警告并放行，绝不因环境问题把提交堵死。
-#   3. 检查型，不自动改文件：报错后由 AI 跑 --fix 并重新 git add。
+#   4. 检查型，不自动改文件：报错后由 AI 跑 --fix 并重新 git add。
 set -u
 
 [ "${PAI_SKIP_HOOKS:-0}" = "1" ] && exit 0
@@ -17,17 +19,40 @@ set -u
 FAIL=0
 err()  { printf '%s\n' "$*" >&2; }
 warn() { printf '%s\n' "$*" >&2; }
+deny() {
+  err ""
+  err "提交被 .githooks/pre-commit 拒绝（规则见 .agents/rules/05 §7.1）。"
+  exit 1
+}
 
-FILES="$(git diff --cached --name-only --diff-filter=ACM -z 2>/dev/null | tr '\0' '\n' | grep -E '\.py$' || true)"
-[ -n "$FILES" ] || exit 0
+STAGED="$(git diff --cached --name-only --diff-filter=ACMRT -z 2>/dev/null | tr '\0' '\n' || true)"
+
+# 策略拦截：AGENTS.md 与 .agents/ 禁止提交、禁止追踪（rules/05 §7.1）
+# 只看新增/修改/改名（ACMRT）——取消追踪产生的删除记录要放行，否则没法提交移除动作。
+FORBIDDEN="$(printf '%s\n' "$STAGED" | grep -E '^(AGENTS\.md|\.agents/)' || true)"
+if [ -n "$FORBIDDEN" ]; then
+  err "[pre-commit] AGENTS.md 与 .agents/ 禁止提交入仓库（rules/05 §7.1）："
+  printf '%s\n' "$FORBIDDEN" | sed 's/^/  - /' >&2
+  err "先取消暂存（磁盘文件会保留）：git rm -r --cached --quiet -- .agents AGENTS.md"
+  FAIL=1
+fi
+
+FILES="$(printf '%s\n' "$STAGED" | grep -E '\.py$' || true)"
+
+if [ -z "$FILES" ]; then
+  [ "$FAIL" -eq 0 ] || deny
+  exit 0
+fi
 
 if [ ! -f pyproject.toml ]; then
   warn "[pre-commit] 未找到 pyproject.toml，跳过 Python 工具链检查（rules/05 §11）。"
+  [ "$FAIL" -eq 0 ] || deny
   exit 0
 fi
 
 if ! command -v uv >/dev/null 2>&1; then
   warn "[pre-commit] 未找到 uv，跳过 ruff / ty 检查（rules/05 §11）。"
+  [ "$FAIL" -eq 0 ] || deny
   exit 0
 fi
 
@@ -64,7 +89,7 @@ fi
 
 if [ "$FAIL" -ne 0 ]; then
   err ""
-  err "提交被 .githooks/pre-commit 拒绝（规则见 .agents/rules/05 §11）。"
+  err "提交被 .githooks/pre-commit 拒绝（规则见 .agents/rules/05 §11，入库禁令见 §7.1）。"
   err "确认是环境问题而非代码问题时，经用户同意可用 git commit --no-verify 绕过。"
   exit 1
 fi
