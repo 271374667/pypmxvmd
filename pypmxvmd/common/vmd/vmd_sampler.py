@@ -242,6 +242,8 @@ class VmdSampler:
         self, left: VmdBoneKey, right: VmdBoneKey, ratio: float, output: int
     ) -> VmdBoneKey:
         if left is right:
+            if left.frame_number == output:
+                return left
             return replace(left, frame_number=output)
         block = (right if self._bone_curve == "right" else left).interpolation
         curves = (

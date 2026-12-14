@@ -65,6 +65,9 @@ class VmdDocument:
     sections: tuple[VmdSectionInfo, ...] = field(init=False)
     tail_span: tuple[int, int] = field(init=False)
     diagnostics: tuple[VmdDiagnostic, ...] = field(init=False)
+    _bone_frame_cache: tuple[VmdBoneKey, ...] | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         """验证结构并写入不可变快照的派生字段。"""
@@ -149,11 +152,20 @@ class VmdDocument:
         return None if span is None else self.source_bytes[slice(*span)]
 
     def read_bone_frames(self) -> tuple[VmdBoneKey, ...]:
-        """读取原始 xyzw、完整插值和位移。"""
-        return tuple(
+        """读取原始 xyzw、完整插值和位移。
+
+        说明:
+            来源快照不可变, 首次解码后的元组会缓存复用, 避免绑定和采样多次重复扫描。
+        """
+        cached = self._bone_frame_cache
+        if cached is not None:
+            return cached
+        frames = tuple(
             VmdFrameCodec.read_bone(self.source_bytes, offset)
             for offset in self._bone_offsets()
         )
+        object.__setattr__(self, "_bone_frame_cache", frames)
+        return frames
 
     def read_camera_frames(self) -> tuple[VmdCameraKey, ...]:
         """读取原单位的相机关键帧。"""

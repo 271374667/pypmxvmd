@@ -65,6 +65,20 @@ def test_document_sections_and_morph_snapshots(tmp_path: Path) -> None:
         setattr(document, "model_name", "other")
 
 
+def test_document_caches_bone_frames_and_stays_immutable() -> None:
+    """不可变来源快照复用同一份骨骼帧元组, 且不改变相等性和不可变性。"""
+    data = VmdBuilder.build()
+    document = parse_vmd_document(data)
+    first = document.read_bone_frames()
+    second = document.read_bone_frames()
+    assert first == second
+    assert first is second
+    assert parse_vmd_document(data).read_bone_frames() == first
+    with pytest.raises(FrozenInstanceError):
+        setattr(document, "_bone_frame_cache", None)  # noqa: B010 - 冻结对象应拒绝写入
+    assert document.source_bytes == data
+
+
 def test_document_tail_policy() -> None:
     """区分缺失段、零计数、截断计数和未知尾缀。"""
     prefix = VmdBuilder.build()[: 50 + len(VmdBuilder.bone) + 4]

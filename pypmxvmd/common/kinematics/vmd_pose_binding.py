@@ -14,9 +14,7 @@ from ..io.vmd_codec import VmdCodec, VmdFormatError
 from ..io.vmd_layout import VmdSection
 from ..models.vmd import VmdMorphFrame
 from ..vmd.vmd_document import VmdDocument
-from ..vmd.vmd_edit_plan import VmdEditConflictError
 from ..vmd.vmd_frame_codec import VmdBoneKey, VmdFrameCodec, VmdIkKey
-from ..vmd.vmd_record_index import VmdRecordIndex
 from ..vmd.vmd_sampler import VmdSampler
 from ..vmd.vmd_track_operations import VmdSelection
 from .pmx_morph_dependencies import PmxMorphDependencies
@@ -160,10 +158,18 @@ class VmdPoseBinding:
         )
 
         bone_raw, bone_fields = cls._fixed_name_issues(
-            document, VmdSection.BONE, VmdFrameCodec.bone.size, bone_names
+            document,
+            VmdSection.BONE,
+            VmdFrameCodec.bone.size,
+            bone_names,
+            bone_frames,
         )
         morph_raw, morph_fields = cls._fixed_name_issues(
-            document, VmdSection.MORPH, VmdCodec.morph.size, morph_names
+            document,
+            VmdSection.MORPH,
+            VmdCodec.morph.size,
+            morph_names,
+            morph_frames,
         )
         ik_raw, ik_fields = cls._ik_name_issues(document) if ik_frames else ({}, {})
         bone_map = cls._map_tracks(
@@ -471,6 +477,7 @@ class VmdPoseBinding:
         section: VmdSection,
         width: int,
         names: tuple[str, ...],
+        decoded: tuple[VmdBoneKey, ...] | tuple[VmdMorphFrame, ...] | None = None,
     ) -> tuple[dict[str, str], dict[str, set[bytes]]]:
         if not names:
             return {}, {}
@@ -479,21 +486,45 @@ class VmdPoseBinding:
             return {}, {}
         start, end = info.span
         offsets = range(start + VmdCodec.uint32.size, end, width)
-        index = VmdRecordIndex(document.source_bytes, offsets, section)
-        issues: dict[str, str] = {}
         fields: dict[str, set[bytes]] = defaultdict(set)
-        for offset in offsets:
-            raw = document.source_bytes[offset : offset + VmdCodec.track_name_width]
-            name = VmdCodec.decode_name(raw, context=f"{section}.name @ {offset}")
+        first_raw: dict[str, bytes] = {}
+        seen_frames: dict[str, set[int]] = defaultdict(set)
+        conflicts: set[str] = set()
+        duplicates: set[str] = set()
+        source = document.source_bytes
+        can_reuse = decoded is not None and len(decoded) == len(offsets)
+
+        def observe(name: str, frame: int, raw: bytes) -> None:
             fields[name].add(raw)
+            trimmed = raw.partition(b"\0")[0]
+            previous = first_raw.setdefault(name, trimmed)
+            if previous != trimmed:
+                conflicts.add(name)
+            frames = seen_frames[name]
+            if frame in frames:
+                duplicates.add(name)
+            else:
+                frames.add(frame)
+
+        if can_reuse and decoded is not None:
+            for offset, key in zip(offsets, decoded, strict=True):
+                raw = source[offset : offset + VmdCodec.track_name_width]
+                if isinstance(key, VmdBoneKey):
+                    observe(key.bone_name, key.frame_number, raw)
+                else:
+                    observe(key.morph_name, key.frame_number, raw)
+        else:
+            for offset in offsets:
+                raw = source[offset : offset + VmdCodec.track_name_width]
+                name = VmdCodec.decode_name(raw, context=f"{section}.name @ {offset}")
+                frame = VmdCodec.read_count(source, offset + VmdCodec.track_name_width)
+                observe(name, frame, raw)
+        issues: dict[str, str] = {}
         for name in names:
-            try:
-                frames = index.track(name)
-            except VmdEditConflictError:
-                issues[name] = "name_encoding_conflict"
-                continue
-            if any(len(offsets_at_frame) > 1 for offsets_at_frame in frames.values()):
+            if name in duplicates:
                 issues[name] = "duplicate_frame"
+            if name in conflicts:
+                issues[name] = "name_encoding_conflict"
         return issues, fields
 
     @staticmethod
