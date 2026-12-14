@@ -13,6 +13,7 @@ Vec3 = tuple[float, float, float]
 Quaternion = tuple[float, float, float, float]
 
 _MAX_FLOAT32 = float.fromhex("0x1.fffffep127")
+_MIN_FLOAT32_NONZERO = 2.0**-150
 _LINEAR_POINTS = bytes((20,) * 8 + (107,) * 8)
 LINEAR_BONE_INTERPOLATION = (
     _LINEAR_POINTS[:2]
@@ -269,8 +270,19 @@ class VmdFrameCodec:
     @classmethod
     def validate_rotation(cls, rotation: Quaternion) -> None:
         """拒绝无法表示方向的零或非有限四元数，保留其余原始分量。"""
-        cls.validate_floats(rotation, 4, "bone.rotation_xyzw")
-        if not any(cls.quaternion.unpack(cls.quaternion.pack(*rotation))):
+        if len(rotation) != 4:
+            raise VmdEncodingError(
+                "bone.rotation_xyzw：需要 4 个有限 float32 值"
+            )
+        for value in rotation:
+            if type(value) not in (float, int) or not (
+                -_MAX_FLOAT32 <= value <= _MAX_FLOAT32
+            ):
+                raise VmdEncodingError(
+                    "bone.rotation_xyzw：需要 4 个有限 float32 值"
+                )
+        threshold = _MIN_FLOAT32_NONZERO
+        if not any(value > threshold or value < -threshold for value in rotation):
             raise VmdEncodingError("bone.rotation_xyzw：四元数不能为零")
 
     @staticmethod
