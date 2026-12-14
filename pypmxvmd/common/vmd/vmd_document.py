@@ -160,12 +160,32 @@ class VmdDocument:
         cached = self._bone_frame_cache
         if cached is not None:
             return cached
-        frames = tuple(
-            VmdFrameCodec.read_bone(self.source_bytes, offset)
-            for offset in self._bone_offsets()
-        )
-        object.__setattr__(self, "_bone_frame_cache", frames)
-        return frames
+        source = self.source_bytes
+        unpack = VmdFrameCodec.bone.unpack_from
+        names: dict[bytes, str] = {}
+        frames: list[VmdBoneKey] = []
+        for offset in self._bone_offsets():
+            name_field, frame_number, px, py, pz, qx, qy, qz, qw, interpolation = unpack(
+                source, offset
+            )
+            name = names.get(name_field)
+            if name is None:
+                name = VmdCodec.decode_name(
+                    name_field, context=f"bone.name @ {offset}"
+                )
+                names[name_field] = name
+            frames.append(
+                VmdBoneKey(
+                    name,
+                    frame_number,
+                    (px, py, pz),
+                    (qx, qy, qz, qw),
+                    interpolation,
+                )
+            )
+        result = tuple(frames)
+        object.__setattr__(self, "_bone_frame_cache", result)
+        return result
 
     def read_camera_frames(self) -> tuple[VmdCameraKey, ...]:
         """读取原单位的相机关键帧。"""
