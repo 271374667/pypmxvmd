@@ -2,7 +2,7 @@
 
 PyPMXVMD is a Python library for parsing and modifying MikuMikuDance (MMD) files.
 
-**Version**: 2.11.0
+**Version**: 2.12.0
 **Python**: >= 3.11, < 3.16 (CPython 3.11–3.15)
 **Acceleration**: Optional Cython fast paths for parsing, binary I/O and IK evaluation with automatic Python fallback.
 
@@ -181,6 +181,11 @@ If the extension is unavailable or a solve fails, the evaluator restores that ch
 and retries with the Python solver. On the bundled benchmark scenarios a single Windows
 machine measured roughly 18x-26x end-to-end and around 30x IK kernel speedup; treat those
 numbers as local trends, not as a cross-platform guarantee.
+Since 2.12.0, the resident native FK path is selected per query when the dependency closure
+contains no external-parent, post-physics, or invalid fixed-axis bones; matching closures
+keep the Python fallback and diagnostics. VMD bone frames and names are cached after first
+decode, PMX vertex/morph reads are streamlined, and `PmxEyeAim` reuses cached static
+constraints and aim bases. These are internal optimizations with no public API change.
 
 `skeleton.dependencies(indices)` returns prerequisites, affected bones, IK controllers,
 and morphs. `skeleton.name_indices(name)` and `skeleton.morph_name_indices(name)` resolve

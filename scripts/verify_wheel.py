@@ -24,6 +24,7 @@ EXPECTED_WHEEL_FILES = (
 )
 EXPECTED_SDIST_SUFFIXES = (
     "/README.md",
+    "/CHANGELOG.md",
     "/docs/API.md",
     "/docs/API_CN.md",
     "/pypmxvmd/common/kinematics/_fast_pmx_ik_solver.pyx",

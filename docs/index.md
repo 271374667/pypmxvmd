@@ -13,6 +13,9 @@ Cython extensions accelerate parsing, binary I/O and IK evaluation with Python f
   constrained CCD IK, VMD binding, camera sampling and bounded gaze rotation
 - Optional Cython acceleration for IK evaluation: the native kernel runs the CCD loop and the
   whole-skeleton FK/IK cascade in C, with state restoration and Python retry on solve failure
+- 2.12.0 performance internals: dependency-closure-scoped native FK activation, cached VMD
+  bone decoding/binding, compact VMD record indexing, streamlined PMX vertex/morph reads and
+  `PmxEyeAim` caches
 - Facial control with the built-in Tda V4X catalog and cross-model expression resolution
 - Outfit observation, weight transfer, motion diagnostics and protected repair plans
 

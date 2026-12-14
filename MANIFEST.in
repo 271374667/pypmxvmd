@@ -1,3 +1,4 @@
+include CHANGELOG.md
 include docs/API.md
 include docs/API_CN.md
 include docs/index.md
