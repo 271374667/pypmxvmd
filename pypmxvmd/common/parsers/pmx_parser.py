@@ -7,7 +7,7 @@ PyPMXVMD PMX解析器
 
 import struct
 from pathlib import Path
-from typing import List, Optional, Union
+from typing import Any, List, Optional, Union, cast
 
 from pypmxvmd.common.io.binary_io import BinaryIOHandler
 from pypmxvmd.common.models.pmx import (
@@ -68,6 +68,13 @@ try:
     _CYTHON_AVAILABLE = True
 except ImportError:
     _CYTHON_AVAILABLE = False
+
+_WEIGHT_MODES = {int(mode): mode for mode in WeightMode}
+_MORPH_PANELS = {int(panel): panel for panel in MorphPanel}
+_MORPH_TYPES = {int(morph_type): morph_type for morph_type in MorphType}
+_MORPH_MATERIAL_OPERATIONS = {
+    int(operation): operation for operation in MorphMaterialOperation
+}
 
 
 class PmxParser:
@@ -732,109 +739,112 @@ class PmxParser:
         """通过 Cursor 解析当前建模的顶点字段。"""
         cursor = self._require_cursor()
         vertex_count = cursor.read_count("vertex count")
-        vertices = []
+        vertices: List[PmxVertex] = []
 
         if more_info:
             print(f"解析 {vertex_count} 个顶点...")
 
         # 获取附加UV数量（默认为0）
         additional_uv_count = getattr(self, "_additional_uv_count", 0)
+        index_format = {1: "b", 2: "h", 4: "i"}[self._bone_index_size]
+        weight_formats = {
+            WeightMode.BDEF1: f"<{index_format}f",
+            WeightMode.BDEF2: f"<2{index_format}2f",
+            WeightMode.BDEF4: f"<4{index_format}5f",
+            WeightMode.SDEF: f"<2{index_format}11f",
+            WeightMode.QDEF: f"<4{index_format}5f",
+        }
+        unsafe_qdef = self._version < 2.1
+        weight_modes = _WEIGHT_MODES
+        vertex_cls = PmxVertex
+        mark_record = cursor.mark_record
+        report_progress = self._report_progress
+        section = cursor.section
 
         for i in range(vertex_count):
             # 报告进度
             if i % 1000 == 0:
-                self._report_progress(i, vertex_count)
+                report_progress(i, vertex_count)
             record_start = cursor.position
 
-            # 基础顶点数据
-            pos_x, pos_y, pos_z = cursor.unpack("<3f")
-            norm_x, norm_y, norm_z = cursor.unpack("<3f")
-            uv_u, uv_v = cursor.unpack("<2f")
+            # 基础顶点数据与权重模式
+            if additional_uv_count:
+                base = cursor.unpack("<8f")
+                pos_x, pos_y, pos_z, norm_x, norm_y, norm_z, uv_u, uv_v = base
+                additional_uvs = [
+                    list(cursor.unpack("<4f")) for _ in range(additional_uv_count)
+                ]
+                weight_mode_offset = cursor.position
+                weight_mode_value = int(cursor.unpack("<B")[0])
+            else:
+                base_and_mode = cursor.unpack("<8fB")
+                pos_x, pos_y, pos_z, norm_x, norm_y, norm_z, uv_u, uv_v = base_and_mode[
+                    :8
+                ]
+                additional_uvs = []
+                weight_mode_offset = cursor.position - 1
+                weight_mode_value = int(base_and_mode[8])
 
-            additional_uvs = [
-                list(cursor.unpack("<4f")) for _ in range(additional_uv_count)
-            ]
-
-            # 权重模式
-            weight_mode_offset = cursor.position
-            weight_mode_value = int(cursor.unpack("<B")[0])
-            try:
-                weight_mode = WeightMode(weight_mode_value)
-            except ValueError as exc:
+            weight_mode = weight_modes.get(weight_mode_value)
+            if weight_mode is None:
                 raise PmxFormatError(
                     f"Invalid PMX vertex weight mode {weight_mode_value}",
-                    section=cursor.section,
+                    section=section,
                     offset=weight_mode_offset,
-                ) from exc
-            if weight_mode == WeightMode.QDEF and self._version < 2.1:
+                )
+            if weight_mode == WeightMode.QDEF and unsafe_qdef:
                 raise PmxFormatError(
                     "QDEF requires PMX 2.1",
-                    section=cursor.section,
+                    section=section,
                     offset=weight_mode_offset,
                 )
 
-            # 权重数据
-            weight_data = []
+            # 权重数据与边缘倍率
+            weight_data: Any = []
             sdef_c = None
             sdef_r0 = None
             sdef_r1 = None
+            values = cursor.unpack(weight_formats[weight_mode])
             if weight_mode == WeightMode.BDEF1:
-                bone_idx = cursor.read_index(self._bone_index_size)
-                weight_data = [[bone_idx, 1.0]]
+                bone_idx, edge_scale = values
+                weight_data = [[int(bone_idx), 1.0]]
             elif weight_mode == WeightMode.BDEF2:
-                bone1_idx = cursor.read_index(self._bone_index_size)
-                bone2_idx = cursor.read_index(self._bone_index_size)
-                bone1_weight = float(cursor.unpack("<f")[0])
+                bone1_idx, bone2_idx, bone1_weight, edge_scale = values
                 weight_data = [
-                    [bone1_idx, bone1_weight],
-                    [bone2_idx, 1.0 - bone1_weight],
+                    [int(bone1_idx), float(bone1_weight)],
+                    [int(bone2_idx), 1.0 - float(bone1_weight)],
                 ]
-            elif weight_mode == WeightMode.BDEF4:
-                bone_indices = [
-                    cursor.read_index(self._bone_index_size) for _ in range(4)
-                ]
-                bone_weights = cursor.unpack("<4f")
-                weight_data = list(zip(bone_indices, bone_weights))
-            elif weight_mode == WeightMode.SDEF:
-                bone1_idx = cursor.read_index(self._bone_index_size)
-                bone2_idx = cursor.read_index(self._bone_index_size)
-                bone1_weight = float(cursor.unpack("<f")[0])
-                sdef_c = list(cursor.unpack("<3f"))
-                sdef_r0 = list(cursor.unpack("<3f"))
-                sdef_r1 = list(cursor.unpack("<3f"))
+            elif weight_mode in (WeightMode.BDEF4, WeightMode.QDEF):
+                weight_data = [(int(values[j]), float(values[4 + j])) for j in range(4)]
+                edge_scale = values[8]
+            else:
+                bone1_idx, bone2_idx, bone1_weight = values[0], values[1], values[2]
+                edge_scale = values[12]
+                sdef_c = [float(v) for v in values[3:6]]
+                sdef_r0 = [float(v) for v in values[6:9]]
+                sdef_r1 = [float(v) for v in values[9:12]]
                 weight_data = [
-                    [bone1_idx, bone1_weight],
-                    [bone2_idx, 1.0 - bone1_weight],
+                    [int(bone1_idx), float(bone1_weight)],
+                    [int(bone2_idx), 1.0 - float(bone1_weight)],
                 ]
-            elif weight_mode == WeightMode.QDEF:
-                # QDEF模式：类似BDEF4
-                bone_indices = [
-                    cursor.read_index(self._bone_index_size) for _ in range(4)
-                ]
-                bone_weights = cursor.unpack("<4f")
-                weight_data = list(zip(bone_indices, bone_weights))
 
-            # 边缘倍率
-            edge_scale = float(cursor.unpack("<f")[0])
-
-            # 创建顶点对象
-            vertex = PmxVertex(
-                position=[pos_x, pos_y, pos_z],
-                normal=[norm_x, norm_y, norm_z],
-                uv=[uv_u, uv_v],
-                additional_uvs=additional_uvs,
-                weight_mode=weight_mode,
-                weight=weight_data,
-                edge_scale=edge_scale,
-                sdef_c=sdef_c,
-                sdef_r0=sdef_r0,
-                sdef_r1=sdef_r1,
+            vertices.append(
+                vertex_cls(
+                    position=[pos_x, pos_y, pos_z],
+                    normal=[norm_x, norm_y, norm_z],
+                    uv=[uv_u, uv_v],
+                    additional_uvs=additional_uvs,
+                    weight_mode=weight_mode,
+                    weight=cast(Any, weight_data),
+                    edge_scale=float(edge_scale),
+                    sdef_c=sdef_c,
+                    sdef_r0=sdef_r0,
+                    sdef_r1=sdef_r1,
+                )
             )
+            mark_record(f"vertices[{i}]", record_start)
 
-            vertices.append(vertex)
-            cursor.mark_record(f"vertices[{i}]", record_start)
-
-        self._report_progress(vertex_count, vertex_count)
+        report_progress(vertex_count, vertex_count)
         return vertices
 
     def _parse_faces_fast(self, more_info: bool) -> List[List[int]]:
@@ -1175,25 +1185,23 @@ class PmxParser:
 
             panel_offset = cursor.position
             panel_value = int(cursor.unpack("<B")[0])
-            try:
-                panel = MorphPanel(panel_value)
-            except ValueError as exc:
+            panel = _MORPH_PANELS.get(panel_value)
+            if panel is None:
                 raise PmxFormatError(
                     f"Invalid PMX morph panel {panel_value}; expected 0..4",
                     section=cursor.section,
                     offset=panel_offset,
-                ) from exc
+                )
 
             type_offset = cursor.position
             morph_type_value = int(cursor.unpack("<B")[0])
-            try:
-                morph_type = MorphType(morph_type_value)
-            except ValueError as exc:
+            morph_type = _MORPH_TYPES.get(morph_type_value)
+            if morph_type is None:
                 raise PmxFormatError(
                     f"Invalid PMX morph type {morph_type_value}",
                     section=cursor.section,
                     offset=type_offset,
-                ) from exc
+                )
             if self._version < 2.1 and morph_type in (
                 MorphType.FLIP,
                 MorphType.IMPULSE,
@@ -1206,101 +1214,100 @@ class PmxParser:
 
             item_count = cursor.read_count("morph item count")
             items: List[object] = []
-            for _ in range(item_count):
-                if morph_type == MorphType.GROUP:
+            if morph_type == MorphType.VERTEX:
+                fmt = "<{0}3f".format({1: "B", 2: "H", 4: "I"}[self._vertex_index_size])
+                item_cls = PmxMorphItemVertex
+                for _ in range(item_count):
+                    values = cursor.unpack(fmt)
+                    items.append(item_cls(values[0], [values[1], values[2], values[3]]))
+            elif morph_type in (
+                MorphType.UV,
+                MorphType.EXTENDED_UV1,
+                MorphType.EXTENDED_UV2,
+                MorphType.EXTENDED_UV3,
+                MorphType.EXTENDED_UV4,
+            ):
+                fmt = "<{0}4f".format({1: "B", 2: "H", 4: "I"}[self._vertex_index_size])
+                item_cls = PmxMorphItemUv
+                for _ in range(item_count):
+                    values = cursor.unpack(fmt)
                     items.append(
-                        PmxMorphItemGroup(
-                            morph_index=cursor.read_index(self._morph_index_size),
-                            value=float(cursor.unpack("<f")[0]),
+                        item_cls(
+                            values[0],
+                            [values[1], values[2], values[3], values[4]],
                         )
                     )
-                elif morph_type == MorphType.VERTEX:
+            elif morph_type == MorphType.BONE:
+                fmt = "<{0}7f".format({1: "b", 2: "h", 4: "i"}[self._bone_index_size])
+                item_cls = PmxMorphItemBone
+                for _ in range(item_count):
+                    values = cursor.unpack(fmt)
                     items.append(
-                        PmxMorphItemVertex(
-                            vertex_index=cursor.read_index(
-                                self._vertex_index_size, signed=False
-                            ),
-                            offset=list(cursor.unpack("<3f")),
+                        item_cls(
+                            values[0],
+                            [values[1], values[2], values[3]],
+                            [values[4], values[5], values[6], values[7]],
                         )
                     )
-                elif morph_type == MorphType.BONE:
-                    items.append(
-                        PmxMorphItemBone(
-                            bone_index=cursor.read_index(self._bone_index_size),
-                            translation=list(cursor.unpack("<3f")),
-                            rotation=list(cursor.unpack("<4f")),
+            elif morph_type in (MorphType.GROUP, MorphType.FLIP):
+                fmt = "<{0}f".format({1: "b", 2: "h", 4: "i"}[self._morph_index_size])
+                item_cls = (
+                    PmxMorphItemGroup
+                    if morph_type == MorphType.GROUP
+                    else PmxMorphItemFlip
+                )
+                for _ in range(item_count):
+                    values = cursor.unpack(fmt)
+                    items.append(item_cls(values[0], float(values[1])))
+            else:
+                for _ in range(item_count):
+                    if morph_type == MorphType.MATERIAL:
+                        material_index = cursor.read_index(self._material_index_size)
+                        operation_offset = cursor.position
+                        operation_value = int(cursor.unpack("<B")[0])
+                        operation = _MORPH_MATERIAL_OPERATIONS.get(operation_value)
+                        if operation is None:
+                            raise PmxFormatError(
+                                "Invalid PMX material morph operation "
+                                f"{operation_value}; expected 0 or 1",
+                                section=cursor.section,
+                                offset=operation_offset,
+                            )
+                        items.append(
+                            PmxMorphItemMaterial(
+                                material_index=material_index,
+                                operation=operation,
+                                diffuse_color=list(cursor.unpack("<4f")),
+                                specular_color=list(cursor.unpack("<3f")),
+                                specular_strength=float(cursor.unpack("<f")[0]),
+                                ambient_color=list(cursor.unpack("<3f")),
+                                edge_color=list(cursor.unpack("<4f")),
+                                edge_size=float(cursor.unpack("<f")[0]),
+                                texture_tint=list(cursor.unpack("<4f")),
+                                sphere_tint=list(cursor.unpack("<4f")),
+                                toon_tint=list(cursor.unpack("<4f")),
+                            )
                         )
-                    )
-                elif morph_type in (
-                    MorphType.UV,
-                    MorphType.EXTENDED_UV1,
-                    MorphType.EXTENDED_UV2,
-                    MorphType.EXTENDED_UV3,
-                    MorphType.EXTENDED_UV4,
-                ):
-                    items.append(
-                        PmxMorphItemUv(
-                            vertex_index=cursor.read_index(
-                                self._vertex_index_size, signed=False
-                            ),
-                            offset=list(cursor.unpack("<4f")),
+                    elif morph_type == MorphType.IMPULSE:
+                        rigidbody_index = cursor.read_index(self._rigidbody_index_size)
+                        local_offset = cursor.position
+                        local_value = int(cursor.unpack("<B")[0])
+                        if local_value not in (0, 1):
+                            raise PmxFormatError(
+                                f"Invalid PMX impulse local flag {local_value}",
+                                section=cursor.section,
+                                offset=local_offset,
+                            )
+                        items.append(
+                            PmxMorphItemImpulse(
+                                rigidbody_index=rigidbody_index,
+                                is_local=bool(local_value),
+                                velocity=list(cursor.unpack("<3f")),
+                                torque=list(cursor.unpack("<3f")),
+                            )
                         )
-                    )
-                elif morph_type == MorphType.MATERIAL:
-                    material_index = cursor.read_index(self._material_index_size)
-                    operation_offset = cursor.position
-                    operation_value = int(cursor.unpack("<B")[0])
-                    try:
-                        operation = MorphMaterialOperation(operation_value)
-                    except ValueError as exc:
-                        raise PmxFormatError(
-                            "Invalid PMX material morph operation "
-                            f"{operation_value}; expected 0 or 1",
-                            section=cursor.section,
-                            offset=operation_offset,
-                        ) from exc
-                    items.append(
-                        PmxMorphItemMaterial(
-                            material_index=material_index,
-                            operation=operation,
-                            diffuse_color=list(cursor.unpack("<4f")),
-                            specular_color=list(cursor.unpack("<3f")),
-                            specular_strength=float(cursor.unpack("<f")[0]),
-                            ambient_color=list(cursor.unpack("<3f")),
-                            edge_color=list(cursor.unpack("<4f")),
-                            edge_size=float(cursor.unpack("<f")[0]),
-                            texture_tint=list(cursor.unpack("<4f")),
-                            sphere_tint=list(cursor.unpack("<4f")),
-                            toon_tint=list(cursor.unpack("<4f")),
-                        )
-                    )
-                elif morph_type == MorphType.FLIP:
-                    items.append(
-                        PmxMorphItemFlip(
-                            morph_index=cursor.read_index(self._morph_index_size),
-                            value=float(cursor.unpack("<f")[0]),
-                        )
-                    )
-                elif morph_type == MorphType.IMPULSE:
-                    rigidbody_index = cursor.read_index(self._rigidbody_index_size)
-                    local_offset = cursor.position
-                    local_value = int(cursor.unpack("<B")[0])
-                    if local_value not in (0, 1):
-                        raise PmxFormatError(
-                            f"Invalid PMX impulse local flag {local_value}",
-                            section=cursor.section,
-                            offset=local_offset,
-                        )
-                    items.append(
-                        PmxMorphItemImpulse(
-                            rigidbody_index=rigidbody_index,
-                            is_local=bool(local_value),
-                            velocity=list(cursor.unpack("<3f")),
-                            torque=list(cursor.unpack("<3f")),
-                        )
-                    )
-                else:  # pragma: no cover - enum cases above are exhaustive
-                    raise AssertionError(f"Unhandled morph type: {morph_type}")
+                    else:  # pragma: no cover - enum cases above are exhaustive
+                        raise AssertionError(f"Unhandled morph type: {morph_type}")
 
             morphs.append(
                 PmxMorph(
