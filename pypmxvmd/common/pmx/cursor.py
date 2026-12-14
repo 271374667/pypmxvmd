@@ -204,16 +204,17 @@ class PmxCursor:
         except (struct.error, ValueError) as exc:
             self._fail(f"Invalid PMX struct format {format_string!r}: {exc}")
         start = self._position
-        if record.size > self.remaining:
+        size = record.size
+        remaining = len(self._data) - start
+        if size > remaining:
             self._fail(
-                "Truncated PMX data: "
-                f"need {record.size} bytes, only {self.remaining} remain"
+                f"Truncated PMX data: need {size} bytes, only {remaining} remain"
             )
         try:
             values = record.unpack_from(self._data, start)
         except struct.error as exc:  # pragma: no cover - 边界检查已在上方完成
             self._fail(f"Could not unpack PMX record {format_string!r}: {exc}")
-        self._position = start + record.size
+        self._position = start + size
         return values
 
     def unpack_field(
@@ -291,10 +292,10 @@ class PmxCursor:
                 f"Truncated PMX data: need {size} bytes, only {self.remaining} remain"
             )
         end = start + total_size
-        values = [
-            [cast(int, item[0]), cast(int, item[1]), cast(int, item[2])]
-            for item in record.iter_unpack(self._data[start:end])
-        ]
+        values = cast(
+            list[list[int]],
+            [[a, b, c] for a, b, c in record.iter_unpack(self._data[start:end])],
+        )
         self._position = end
         return values
 
