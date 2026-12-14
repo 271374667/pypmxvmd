@@ -258,6 +258,32 @@ def _realistic_humanoid_model() -> tuple[PmxModel, dict[int, bool]]:
     return model, ik_enabled
 
 
+def _model_with_unrelated_special_bones() -> tuple[PmxModel, dict[int, bool]]:
+    """在合成人形上追加不在目标依赖闭包内的特殊骨骼。"""
+    model, ik_enabled = _realistic_humanoid_model()
+    root = next(
+        index for index, bone in enumerate(model.bones) if bone.name_jp == "全ての親"
+    )
+    model.bones.append(
+        PmxBone(
+            "无效固定轴",
+            parent_index=root,
+            position=[0.0, 14.0, 0.0],
+            bone_flags=BoneFlags(has_fixedaxis=True),
+            fixed_axis=[0.0, 0.0, 0.0],
+        )
+    )
+    model.bones.append(
+        PmxBone(
+            "物理后骨",
+            parent_index=root,
+            position=[0.0, 14.5, 0.0],
+            bone_flags=BoneFlags(deform_after_phys=True),
+        )
+    )
+    return model, ik_enabled
+
+
 def _evaluate(skeleton: PmxSkeleton, controller_index: int = 3):
     """以相同输入执行一次求值。"""
     return PmxPoseEvaluator(skeleton).evaluate(
@@ -534,6 +560,107 @@ def test_native_resident_partial_query_and_scene_root_parity(monkeypatch) -> Non
     assert tuple(actual_partial.bones.keys()) == partial_indices
     for bone_pose in actual_partial.bones.values():
         assert bone_pose.scene_transform is not None
+
+
+@pytest.mark.cython
+@pytest.mark.skipif(
+    _CompiledPmxIkSolver is None,
+    reason="Cython IK 扩展未编译 请先运行 python scripts/build_cython.py",
+)
+def test_native_resident_fk_allows_unrelated_special_bones(monkeypatch) -> None:
+    """依赖闭包不含特殊骨骼时仍启用原生常驻 FK, 并与纯 Python 结果一致。"""
+    model, ik_enabled = _model_with_unrelated_special_bones()
+    skeleton = PmxSkeleton.compile(model)
+    partial_indices = tuple(
+        bone.index
+        for bone in skeleton.bones
+        if bone.name_jp in ("左つま先", "右つま先", "左靴飾0_2", "右靴飾0_2")
+    )
+    pose = PmxPoseInput(ik_enabled=ik_enabled)
+    evaluator = PmxPoseEvaluator(skeleton)
+    real_ws = evaluator._get_native_workspace()
+    assert real_ws is not None
+    assert real_ws.supports_full_fk
+    calls = 0
+
+    class WatchingWorkspace:
+        supports_full_fk = True
+
+        def begin_frame_fk(self, order_tuple, base_map):
+            nonlocal calls
+            calls += 1
+            return real_ws.begin_frame_fk(order_tuple, base_map)
+
+        def solve_chain_in_place(self, *args, **kwargs):
+            return real_ws.solve_chain_in_place(*args, **kwargs)
+
+        def export_to_lists(self, *args, **kwargs):
+            return real_ws.export_to_lists(*args, **kwargs)
+
+        def materialize_bones(self, *args, **kwargs):
+            return real_ws.materialize_bones(*args, **kwargs)
+
+    monkeypatch.setattr(evaluator, "_get_native_workspace", WatchingWorkspace)
+    actual = evaluator.evaluate(pose, bone_indices=partial_indices)
+    assert calls == 1
+
+    monkeypatch.setattr(pmx_pose_evaluator, "_CythonPmxIkSolver", None)
+    expected = PmxPoseEvaluator(skeleton).evaluate(pose, bone_indices=partial_indices)
+    _assert_pose_equivalent(actual, expected)
+
+
+@pytest.mark.cython
+@pytest.mark.skipif(
+    _CompiledPmxIkSolver is None,
+    reason="Cython IK 扩展未编译 请先运行 python scripts/build_cython.py",
+)
+def test_native_resident_fk_falls_back_when_special_bone_in_closure(
+    monkeypatch,
+) -> None:
+    """请求特殊骨骼或其下游时回退 Python 路径并保留原诊断。"""
+    model, ik_enabled = _model_with_unrelated_special_bones()
+    skeleton = PmxSkeleton.compile(model)
+    special_indices = tuple(
+        bone.index
+        for bone in skeleton.bones
+        if bone.name_jp in ("无效固定轴", "物理后骨")
+    )
+    pose = PmxPoseInput(ik_enabled=ik_enabled)
+    evaluator = PmxPoseEvaluator(skeleton)
+    real_ws = evaluator._get_native_workspace()
+    assert real_ws is not None
+    calls = 0
+
+    class WatchingWorkspace:
+        supports_full_fk = True
+
+        def begin_frame_fk(self, order_tuple, base_map):
+            nonlocal calls
+            calls += 1
+            return real_ws.begin_frame_fk(order_tuple, base_map)
+
+        def solve_chain_in_place(self, *args, **kwargs):
+            return real_ws.solve_chain_in_place(*args, **kwargs)
+
+        def export_to_lists(self, *args, **kwargs):
+            return real_ws.export_to_lists(*args, **kwargs)
+
+        def materialize_bones(self, *args, **kwargs):
+            return real_ws.materialize_bones(*args, **kwargs)
+
+    monkeypatch.setattr(evaluator, "_get_native_workspace", WatchingWorkspace)
+    actual = evaluator.evaluate(pose, bone_indices=special_indices)
+    assert calls == 0
+    codes = {
+        diagnostic.code
+        for index in special_indices
+        for diagnostic in actual.bones[index].diagnostics
+    }
+    assert codes == {"invalid_fixed_axis", "after_physics_bone_deferred"}
+
+    monkeypatch.setattr(pmx_pose_evaluator, "_CythonPmxIkSolver", None)
+    expected = PmxPoseEvaluator(skeleton).evaluate(pose, bone_indices=special_indices)
+    _assert_pose_equivalent(actual, expected)
 
 
 @pytest.mark.cython

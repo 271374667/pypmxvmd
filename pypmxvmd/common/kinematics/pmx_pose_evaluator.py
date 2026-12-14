@@ -243,6 +243,17 @@ class PmxPoseEvaluator:
         self._skeleton = skeleton
         self._morph_graph = PmxMorphDependencies(skeleton)
         self._native_workspace: _FastNativeIkWorkspaceType | None = None
+        # 原生常驻 FK 只处理普通骨骼. 含外部父级, 物理后变形或无效固定轴的骨骼
+        # 及其依赖闭包继续走 Python 求值, 保留诊断与回退语义。
+        self._native_special_bones: frozenset[int] = frozenset(
+            index
+            for index, bone in enumerate(skeleton.bones)
+            if (
+                bone.external_parent_index is not None
+                or bone.deform_after_physics
+                or index in skeleton._invalid_fixed_axis
+            )
+        )
 
     def _get_native_workspace(self) -> _FastNativeIkWorkspaceType | None:
         """在未替换内置 Cython 求解器时返回可复用的原生 IK 工作缓冲。"""
@@ -314,6 +325,7 @@ class PmxPoseEvaluator:
             dep_entry,
             self._morph_graph,
             self._get_native_workspace(),
+            self._native_special_bones,
         )
         ik_results = frame.compute()
         result_bones = frame.materialize_requested(requested, settings.scene_root)
@@ -369,6 +381,7 @@ class _PoseFrame:
         dep_entry: _DependencyCacheEntry,
         morph_graph: PmxMorphDependencies,
         native_workspace: _FastNativeIkWorkspaceType | None = None,
+        native_special_bones: frozenset[int] = frozenset(),
     ) -> None:
         self.skeleton = skeleton
         self.pose = pose
@@ -378,6 +391,7 @@ class _PoseFrame:
         self.order = dep_entry.order
         self._order_set = dep_entry.order_set
         self._morph_graph = morph_graph
+        self._native_special_bones = native_special_bones
         bone_count = len(skeleton.bones)
         self._bone_diag: list[tuple[PmxPoseDiagnostic, ...]] = [()] * bone_count
         self._local_trans: list[Vec3 | None] = [None] * bone_count
@@ -456,6 +470,7 @@ class _PoseFrame:
             and self.options.phase == "before_physics"
             and not self.options.physics_transforms
             and getattr(workspace, "supports_full_fk", False)
+            and self._native_special_bones.isdisjoint(self.order)
             and all(
                 (not self.pose.ik_enabled.get(c, False))
                 or self.skeleton._ik_static_supported.get(c, False)

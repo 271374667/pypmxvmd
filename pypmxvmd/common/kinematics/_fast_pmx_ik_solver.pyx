@@ -1078,7 +1078,6 @@ cdef class _NativeSkeletonPlan:
     def __init__(self, skeleton):
         bones = skeleton.bones
         unit_fixed = skeleton._unit_fixed_axis
-        invalid_fixed = skeleton._invalid_fixed_axis
         ik_static = skeleton._ik_static_supported
         ik_minimal_orders = skeleton._ik_minimal_orders
         ik_minimal_union = skeleton._ik_minimal_union
@@ -1088,7 +1087,6 @@ cdef class _NativeSkeletonPlan:
         cdef int n_bones = len(bones)
         cdef int n_order = len(eval_order)
         cdef int i, j, pmx_idx, flags
-        cdef bint has_special = False
 
         self.num_all_bones = n_bones
         self.num_all_order = n_order
@@ -1107,12 +1105,6 @@ cdef class _NativeSkeletonPlan:
 
         for i in range(n_bones):
             b = bones[i]
-            if (
-                b.external_parent_index is not None
-                or b.deform_after_physics
-                or i in invalid_fixed
-            ):
-                has_special = True
             self.all_nodes[i].pmx_index = i
             self.all_nodes[i].parent_local = b.parent_index
             inh_idx = b.inherit_parent_index
@@ -1140,7 +1132,8 @@ cdef class _NativeSkeletonPlan:
             pos = b.position
             self.all_nodes[i].position = _vec3_make(pos[0], pos[1], pos[2])
 
-        self.supports_full_fk = (n_bones > 0) and (not has_special)
+        # 特殊骨骼由 Python 求值器按本次依赖闭包判断，闭包不含特殊骨骼时可复用原生 FK。
+        self.supports_full_fk = n_bones > 0
 
         for controller in skeleton.ik_order:
             if not ik_static.get(controller, False):
