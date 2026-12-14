@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from math import isfinite
 from struct import Struct
 from typing import ClassVar, cast
 
@@ -13,6 +12,7 @@ from ..io.vmd_codec import VmdCodec, VmdEncodingError
 Vec3 = tuple[float, float, float]
 Quaternion = tuple[float, float, float, float]
 
+_MAX_FLOAT32 = float.fromhex("0x1.fffffep127")
 _LINEAR_POINTS = bytes((20,) * 8 + (107,) * 8)
 LINEAR_BONE_INTERPOLATION = (
     _LINEAR_POINTS[:2]
@@ -258,21 +258,19 @@ class VmdFrameCodec:
     @staticmethod
     def validate_floats(values: Sequence[float], length: int, context: str) -> None:
         """要求指定长度且每项落在有限 float32 范围内。"""
-        max_float32 = float.fromhex("0x1.fffffep127")
-        if len(values) != length or any(
-            type(value) not in (float, int) or not -max_float32 <= value <= max_float32
-            for value in values
-        ):
+        if len(values) != length:
             raise VmdEncodingError(f"{context}：需要 {length} 个有限 float32 值")
+        for value in values:
+            if type(value) not in (float, int) or not (
+                -_MAX_FLOAT32 <= value <= _MAX_FLOAT32
+            ):
+                raise VmdEncodingError(f"{context}：需要 {length} 个有限 float32 值")
 
     @classmethod
     def validate_rotation(cls, rotation: Quaternion) -> None:
         """拒绝无法表示方向的零或非有限四元数，保留其余原始分量。"""
         cls.validate_floats(rotation, 4, "bone.rotation_xyzw")
-        if not any(
-            value != 0 and isfinite(value)
-            for value in cls.quaternion.unpack(cls.quaternion.pack(*rotation))
-        ):
+        if not any(cls.quaternion.unpack(cls.quaternion.pack(*rotation))):
             raise VmdEncodingError("bone.rotation_xyzw：四元数不能为零")
 
     @staticmethod

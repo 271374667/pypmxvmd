@@ -282,10 +282,10 @@ class VmdPoseBinding:
             for key in (() if morph_sample is None else morph_sample.morphs)
         }
         ik_enabled, sources, display_enabled = self._ik_timeline.sample(source_frame)
-        return PmxPoseInput(
-            bone_deltas=bone_deltas,
-            morph_weights=morph_weights,
-            ik_enabled=ik_enabled,
+        return PmxPoseInput._from_trusted(
+            bone_deltas,
+            morph_weights,
+            ik_enabled,
             skeleton_fingerprint=self._skeleton.fingerprint,
             source_sha256=self._document.source_sha256,
             display_enabled=display_enabled,

@@ -6,7 +6,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from math import isfinite
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol, Self
 
 from ..pmx.types import MorphType
 from ..vmd.vmd_frame_codec import Quaternion, Vec3
@@ -69,19 +69,23 @@ class PmxTransform:
 
     def __post_init__(self) -> None:
         """校验向量并把旋转规范化为单位四元数。"""
-        if len(self.translation) != 3 or any(
-            type(value) not in (int, float) or not isfinite(value)
-            for value in self.translation
-        ):
+        translation = self.translation
+        if len(translation) != 3:
             raise PmxKinematicsError("变换平移必须是三个有限数值")
-        if len(self.rotation) != 4:
+        for value in translation:
+            if type(value) not in (int, float) or not isfinite(value):
+                raise PmxKinematicsError("变换平移必须是三个有限数值")
+        rotation = self.rotation
+        if len(rotation) != 4:
             raise PmxKinematicsError("变换旋转必须是 xyzw 四元数")
         try:
-            normalized = VmdRotation.unit(self.rotation)
+            normalized = VmdRotation.unit(rotation)
         except (TypeError, ValueError) as exc:
             raise PmxKinematicsError(f"变换旋转无效: {exc}") from exc
         object.__setattr__(
-            self, "translation", tuple(float(x) for x in self.translation)
+            self,
+            "translation",
+            (float(translation[0]), float(translation[1]), float(translation[2])),
         )
         object.__setattr__(self, "rotation", normalized)
 
@@ -146,6 +150,31 @@ class PmxPoseInput:
             raise PmxKinematicsError("IK 开关来源需要对应的布尔状态")
         object.__setattr__(self, "ik_sources", MappingProxyType(sources))
         object.__setattr__(self, "binding_diagnostics", tuple(self.binding_diagnostics))
+
+    @classmethod
+    def _from_trusted(
+        cls,
+        bone_deltas: dict[int, PmxTransform],
+        morph_weights: dict[int, float],
+        ik_enabled: dict[int, bool],
+        *,
+        skeleton_fingerprint: str | None,
+        source_sha256: str | None,
+        display_enabled: bool | None,
+        ik_sources: dict[int, str],
+        binding_diagnostics: tuple[PmxPoseDiagnostic, ...],
+    ) -> Self:
+        """内部免复制校验通道, 仅接受由 VMD 绑定新构造并已校验的映射。"""
+        instance = object.__new__(cls)
+        object.__setattr__(instance, "bone_deltas", MappingProxyType(bone_deltas))
+        object.__setattr__(instance, "morph_weights", MappingProxyType(morph_weights))
+        object.__setattr__(instance, "ik_enabled", MappingProxyType(ik_enabled))
+        object.__setattr__(instance, "skeleton_fingerprint", skeleton_fingerprint)
+        object.__setattr__(instance, "source_sha256", source_sha256)
+        object.__setattr__(instance, "display_enabled", display_enabled)
+        object.__setattr__(instance, "ik_sources", MappingProxyType(ik_sources))
+        object.__setattr__(instance, "binding_diagnostics", binding_diagnostics)
+        return instance
 
 
 @dataclass(frozen=True, slots=True)
