@@ -12,20 +12,38 @@ class VmdRecordIndex:
 
     def __init__(self, data: bytes, offsets: range, section: VmdSection) -> None:
         self._section: VmdSection = section
-        self._tracks: dict[str, dict[int, list[int]]] = {}
+        self._tracks: dict[str, dict[int, int | list[int]]] = {}
         self._ambiguous: dict[str, tuple[int, int]] = {}
         self._raw_names: dict[str, tuple[bytes, int]] = {}
+        name_cache: dict[bytes, str] = {}
+        unpack_count = VmdCodec.uint32.unpack_from
+        width = VmdCodec.track_name_width
         for offset in offsets:
-            field = data[offset : offset + VmdCodec.track_name_width]
-            name = VmdCodec.decode_name(
-                field, context=f"{self._section}.name @ {offset}"
-            )
+            field = data[offset : offset + width]
             raw = field.partition(b"\0")[0]
-            previous, first_offset = self._raw_names.setdefault(name, (raw, offset))
-            if previous != raw:
-                self._ambiguous.setdefault(name, (first_offset, offset))
-            frame = VmdCodec.read_count(data, offset + VmdCodec.track_name_width)
-            self._tracks.setdefault(name, {}).setdefault(frame, []).append(offset)
+            name = name_cache.get(raw)
+            if name is None:
+                name = VmdCodec.decode_name(
+                    field, context=f"{self._section}.name @ {offset}"
+                )
+                name_cache[raw] = name
+            previous = self._raw_names.get(name)
+            if previous is None:
+                self._raw_names[name] = (raw, offset)
+            elif previous[0] != raw:
+                self._ambiguous.setdefault(name, (previous[1], offset))
+            frame = unpack_count(data, offset + width)[0]
+            track = self._tracks.get(name)
+            if track is None:
+                self._tracks[name] = {frame: offset}
+                continue
+            existing = track.get(frame)
+            if existing is None:
+                track[frame] = offset
+            elif isinstance(existing, int):
+                track[frame] = [existing, offset]
+            else:
+                existing.append(offset)
 
     def track(self, name: str) -> dict[int, list[int]]:
         """返回指定原名的记录索引。"""
@@ -34,16 +52,29 @@ class VmdRecordIndex:
             raise VmdEditConflictError(
                 f"{self._section} {name!r} @ {first}, {second}：不同来源名称字节解码为同名"
             )
-        return self._tracks.get(name, {})
+        result: dict[int, list[int]] = {}
+        for frame, offset in self._tracks.get(name, {}).items():
+            if isinstance(offset, int):
+                result[frame] = [offset]
+            else:
+                result[frame] = offset
+        return result
 
     def key(self, name: str, frame: int) -> int | None:
         """查找唯一的精确键，报告重复来源记录。"""
-        matches = self.track(name).get(frame, [])
-        if len(matches) > 1:
+        if name in self._ambiguous:
+            first, second = self._ambiguous[name]
             raise VmdEditConflictError(
-                f"{self._section} {name!r} @ frame {frame}：来源有重复键，偏移 {matches}"
+                f"{self._section} {name!r} @ {first}, {second}：不同来源名称字节解码为同名"
             )
-        return matches[0] if matches else None
+        matches = self._tracks.get(name, {}).get(frame)
+        if matches is None:
+            return None
+        if isinstance(matches, int):
+            return matches
+        raise VmdEditConflictError(
+            f"{self._section} {name!r} @ frame {frame}：来源有重复键，偏移 {matches}"
+        )
 
     def name_field(self, name: str) -> bytes | None:
         """返回已排除歧义的现有名称编码，使用零填充。"""
