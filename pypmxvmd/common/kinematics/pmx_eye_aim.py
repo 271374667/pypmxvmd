@@ -10,7 +10,7 @@ from ..vmd.vmd_frame_codec import Quaternion, Vec3, VmdFrameCodec
 from ..vmd.vmd_rotation import VmdRotation
 from .pmx_kinematics_math import PmxKinematicsMath as Math
 from .pmx_pose_evaluator import PmxPoseResult
-from .pmx_skeleton import PmxKinematicsError, PmxSkeleton
+from .pmx_skeleton import PmxBoneSnapshot, PmxKinematicsError, PmxSkeleton
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,11 +36,48 @@ class PmxEyeAimResult:
     limited: bool
 
 
+_DEFAULT_EYE_AIM_OPTIONS = PmxEyeAimOptions()
+
+
 class PmxEyeAim:
     """使用已求值眼骨中心与父级坐标计算目标方向。"""
 
     def __init__(self, skeleton: PmxSkeleton) -> None:
         self._skeleton = skeleton
+        self._bone_cache: dict[int, tuple[PmxBoneSnapshot, bool]] = {}
+        self._basis_cache: dict[tuple[Vec3, Vec3], tuple[Vec3, Vec3, Vec3]] = {}
+        self._ik_pose: PmxPoseResult | None = None
+        self._ik_blocked: frozenset[int] = frozenset()
+
+    def _bone_info(self, bone_index: int) -> tuple[PmxBoneSnapshot, bool]:
+        """缓存骨骼静态约束, 保持越界索引的原始异常。"""
+        if type(bone_index) is int:
+            cached = self._bone_cache.get(bone_index)
+            if cached is not None:
+                return cached
+        bone = self._skeleton.bone(bone_index)
+        unsupported = (
+            bone.parent_index < 0
+            or bone.fixed_axis is not None
+            or bone.external_parent_index is not None
+        )
+        if type(bone_index) is int:
+            self._bone_cache[bone_index] = (bone, unsupported)
+        return bone, unsupported
+
+    def _blocked_by_ik(self, pose: PmxPoseResult, bone_index: int) -> bool:
+        """按同一姿态缓存 IK 影响骨骼集合。"""
+        if pose is not self._ik_pose:
+            blocked: set[int] = set()
+            for result in pose.ik_results:
+                if not result.enabled:
+                    continue
+                controller = self._skeleton.bone(result.controller_index)
+                for link in controller.ik_links:
+                    blocked.add(link.bone_index)
+            self._ik_pose = pose
+            self._ik_blocked = frozenset(blocked)
+        return bone_index in self._ik_blocked
 
     def calculate(
         self,
@@ -63,30 +100,21 @@ class PmxEyeAim:
         """
         if pose.skeleton_fingerprint != self._skeleton.fingerprint:
             raise PmxKinematicsError("视线请求使用了不同骨架的姿态")
-        settings = options or PmxEyeAimOptions()
+        settings = options or _DEFAULT_EYE_AIM_OPTIONS
         if settings.space not in ("model", "scene") or not (
             0 < settings.yaw_limit_degrees < 180
             and 0 < settings.pitch_limit_degrees < 90
         ):
             raise PmxKinematicsError("视线空间或角度上限无效")
-        bone = self._skeleton.bone(bone_index)
+        bone, base_unsupported = self._bone_info(bone_index)
         local = pose.bone(bone_index)
         if (
-            bone.parent_index < 0
-            or bone.fixed_axis is not None
-            or bone.external_parent_index is not None
+            base_unsupported
             or (
                 pose.phase == "after_physics"
                 and bone_index in self._skeleton.physics_bones
             )
-            or any(
-                result.enabled
-                and any(
-                    link.bone_index == bone_index
-                    for link in self._skeleton.bone(result.controller_index).ik_links
-                )
-                for result in pose.ik_results
-            )
+            or self._blocked_by_ik(pose, bone_index)
         ):
             raise PmxKinematicsError(f"骨骼 {bone_index} 的当前约束不支持直接视线旋转")
         parent = pose.bone(bone.parent_index)
@@ -111,9 +139,15 @@ class PmxEyeAim:
         if hypot(*delta) <= 1e-8:
             raise PmxKinematicsError("视线目标过于靠近眼球中心")
         direction = Math.rotate(VmdRotation.conjugate(parent_transform.rotation), delta)
-        forward = VmdRotation.unit_vector(settings.forward)
-        right = VmdRotation.unit_vector(Math.cross(forward, settings.up))
-        up = Math.cross(right, forward)
+        basis_key = (tuple(settings.forward), tuple(settings.up))
+        basis = self._basis_cache.get(basis_key)
+        if basis is None:
+            forward = VmdRotation.unit_vector(settings.forward)
+            right = VmdRotation.unit_vector(Math.cross(forward, settings.up))
+            up = Math.cross(right, forward)
+            basis = (forward, right, up)
+            self._basis_cache[basis_key] = basis
+        forward, right, up = basis
         x, y, z = (
             Math.dot(direction, right),
             Math.dot(direction, up),
